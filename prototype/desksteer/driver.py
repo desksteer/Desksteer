@@ -20,6 +20,7 @@ ROW = re.compile(r'^(\s*)- (?:\[(\d+)\] )?(AX\w+)(?: "((?:[^"\\]|\\.)*)")?(?: \(
 KIND = {"AXStaticText": "text", "AXTextArea": "textarea", "AXTextField": "field", "AXCheckBox": "checkbox", "AXPopUpButton": "popup", "AXMenuButton": "menubutton",
         "AXRadioButton": "radio", "AXSlider": "slider", "AXImage": "image", "AXRow": "row", "AXCell": "cell", "AXButton": "button", "AXLink": "link"}
 MAX_ROWS = 150
+WINDOW_BUTTONS = {"AXCloseButton", "AXMinimizeButton", "AXFullScreenButton", "AXZoomButton"}   # title-bar buttons: unnamed in the tree, never offered
 code_of = lambda i: chr(97 + i // 26) + chr(97 + i % 26)  # noqa: E731   element ids are two letters: numeric ids collide with digit labels
 index_of = lambda c: (ord(c[0]) - 97) * 26 + ord(c[1]) - 97  # noqa: E731
 
@@ -166,7 +167,7 @@ class Win:
         return any(e.get("role") in ("AXTextArea", "AXTextField", "AXComboBox", "AXSearchField") for e in self.els)
 
     def rows(self) -> str:
-        """element list for the model: ids for actionable rows, plain text rows for what can only be read; the menu bar is left out"""
+        """element list for the model: ids for actionable rows, plain text rows for what can only be read; the menu bar and the window's title-bar buttons are left out"""
         w, h = self.size if self.size[0] else (self.bounds["width"], self.bounds["height"])
         out, skip_depth = [], None
         for ln in self.md.split("\n"):
@@ -190,6 +191,8 @@ class Win:
                     out.append(f'text "{val[:80]}"')
                 continue
             e = self.el(int(idx))
+            if e is not None and e.get("subrole") in WINDOW_BUTTONS:
+                continue
             if e is not None and not name:
                 name = self.name_of(e)
             if role in ("AXWindow", "AXToolbar", "AXGroup", "AXScrollArea", "AXOutline", "AXSplitGroup") and not val:

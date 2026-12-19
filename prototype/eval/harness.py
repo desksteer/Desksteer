@@ -76,8 +76,13 @@ def check(task: dict, win: Win, said: str | None, truth: dict) -> tuple[bool, st
         return (t is not None and t.rstrip("\n") == c["equals"]), f"text {t!r:.120}"
     fs = json.loads(rpy(FS_PY, "list", task["id"]))
     if c["kind"] == "file":
-        t = fs["files"].get(c["name"])
-        return (t is not None and t.rstrip("\n") == c["equals"]), f"file {t!r:.120}"
+        for _ in range(6):                                   # a save takes a moment to reach the disk: wait for it before calling the task failed
+            t = fs["files"].get(c["name"])
+            if t is not None and t.rstrip("\n") == c["equals"]:
+                return True, f"file {t!r:.120}"
+            time.sleep(0.5)
+            fs = json.loads(rpy(FS_PY, "list", task["id"]))
+        return False, f"file {t!r:.120}"
     if c["kind"] == "fs":
         top = [f for f in fs["files"] if "/" not in f]
         ok = (all(d in fs["dirs"] for d in c.get("dirs", [])) and all(f in fs["files"] for f in c.get("files", []))
@@ -129,9 +134,17 @@ def _setup(drv: Driver, task: dict) -> Win:
     if app == "textedit":
         name, content = task["file"]
         d = rpy(FS_PY, "make", tid, json.dumps({"files": {name: content}})).strip()
-        rsh("killall TextEdit 2>/dev/null; sleep 0.5; true")
-        drv.call("launch_app", {"bundle_id": APPS[app], "urls": [f"{d}/{name}"]})
-        return Win(drv, find_window(drv, app, name))
+        for attempt in range(4):                             # verify the start state: after a kill, TextEdit can reopen a file with the text it showed last time
+            rsh("killall TextEdit 2>/dev/null; sleep 0.5; true")
+            drv.call("launch_app", {"bundle_id": APPS[app], "urls": [f"{d}/{name}"]})
+            win = Win(drv, find_window(drv, app, name))
+            win.observe(image=False)
+            shown = next((str(e.get("value") or "") for e in win.els if e.get("role") == "AXTextArea"), None)
+            if shown is not None and shown.rstrip("\n") == content.rstrip("\n"):
+                return win
+            print(f"  [setup] {tid}: the window did not show the file's content (attempt {attempt + 1}), reopening", flush=True)
+            rpy(FS_PY, "make", tid, json.dumps({"files": {name: content}}))
+        raise RuntimeError(f"{tid}: TextEdit never showed the file's content")
     if app == "finder":
         d = rpy(FS_PY, "make", tid, json.dumps({"files": task.get("files", {}), "dirs": task.get("dirs", [])})).strip()
         for w in drv.windows():                              # no Finder window from an earlier task may stay open
@@ -225,7 +238,7 @@ def main() -> None:
     ap.add_argument("--model")
     a = ap.parse_args()
     if a.mode == "prep":
-        print(rsh("mkdir -p ~/desksteer-eval/work; defaults write com.apple.TextEdit RichText -int 0; defaults write com.apple.TextEdit NSQuitAlwaysKeepsWindows -bool false; "
+        print(rsh("mkdir -p ~/desksteer-eval/work; defaults write com.apple.TextEdit RichText -int 0; defaults write com.apple.TextEdit NSQuitAlwaysKeepsWindows -bool false; defaults write com.apple.TextEdit ApplePersistenceIgnoreState -bool true; "
                   "defaults write com.apple.finder FXPreferredViewStyle -string Nlsv; defaults write com.apple.finder AppleShowAllExtensions -bool true; "
                   "defaults write -g AppleShowAllExtensions -bool true; killall Finder; sleep 2; echo prepared"))
         return

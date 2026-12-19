@@ -37,7 +37,7 @@ Optional: `DESKSTEER_API_KEY` (bearer token), `DESKSTEER_EXTRA_BODY` (JSON merge
 The limits are enforced in the client ([`prototype/desksteer/policy.py`](prototype/desksteer/policy.py)), before a command reaches the desktop:
 
 - Every action carries the task window's process id and window id, so it cannot land in another app.
-- Menu bar items are never clickable.
+- Menu bar items and the window's close, minimise and full-screen buttons are never clickable.
 - Key combinations come from a short list per app. Anything else is refused.
 - System Settings is read-only: navigation only, no typing, no switches.
 - After every turn the window list is compared with the start. A window of another app ends the task.

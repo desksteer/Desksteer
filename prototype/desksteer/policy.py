@@ -3,7 +3,7 @@
 The limits live here, in code, and are checked before a command reaches the desktop:
 
   * every action carries the task window's process id and window id, so it cannot land in another app;
-  * menu bar items are never clickable;
+  * menu bar items and the window's close, minimise and full-screen buttons are never clickable;
   * key combinations come from a short list per app; anything else is refused;
   * a read-only policy (System Settings) allows navigation rows and a few named buttons only, and no typing.
 
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .driver import Win, kind_of
+from .driver import WINDOW_BUTTONS, Win, kind_of
 
 MODS = {"Meta": "cmd", "Control": "ctrl", "Alt": "option", "Shift": "shift"}
 KEYNAMES = {"Enter": "return", "Escape": "escape", "Backspace": "delete", "Delete": "forwarddelete", "Tab": "tab", " ": "space", "ArrowUp": "up", "ArrowDown": "down",
@@ -37,6 +37,8 @@ class Policy:
             return "the menu bar is not available"
         if e is None:
             return ""
+        if e.get("subrole") in WINDOW_BUTTONS:
+            return "the window's close, minimise and full-screen buttons are not available"
         role, name = e.get("role", ""), win.name_of(e).lower()
         if any(k in name for k in self.blocked):
             return "this element is not available"
