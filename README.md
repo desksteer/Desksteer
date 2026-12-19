@@ -1,0 +1,62 @@
+# Desksteer
+
+An open-source real-time computer-use client for open models: you give a task, a vision model reads a window and drives it, one command at a time, as fast as the model can write.
+
+**Status: early development.** What is here today is a Python prototype of the loop and a small evaluation set. It runs on macOS. There is no app, no voice input and no installer yet. Expect breaking changes.
+
+## What it does today
+
+- Reads one application window (screenshot plus accessibility elements) through [Cua Driver](https://github.com/trycua/cua) (MIT, installed separately, not bundled).
+- Sends that to an OpenAI-compatible chat endpoint that accepts images and streams its reply: your own server, a private deployment, or a hosted API. So far it has been run against a vLLM server only.
+- Executes each command line as it streams in: `click`, `double`, `type`, `press`, `scroll`, `wait`, `done`.
+- Refuses, in the client, what the model should not do. See [Safety](#safety).
+
+Three things the loop does beyond "screenshot in, click out":
+
+1. The model gets an element list (ids, labels, positions) next to the screenshot.
+2. `done` only counts in a turn of its own, after a fresh read of the window.
+3. Feedback after every turn: which element each click landed on, what changed in the window, what was refused and why.
+
+## Try it
+
+You need macOS, Python 3 (standard library only; developed on 3.14), Cua Driver with its two permissions granted, and a model endpoint.
+
+```bash
+export DESKSTEER_ENDPOINT=http://127.0.0.1:8000/v1     # your OpenAI-compatible endpoint
+export DESKSTEER_MODEL=your-model-name
+cd prototype
+python3 -m desksteer run --app com.apple.calculator "compute 47 + 58"
+```
+
+Optional: `DESKSTEER_API_KEY` (bearer token), `DESKSTEER_EXTRA_BODY` (JSON merged into each request, for example `{"reasoning_effort": "none"}`), `DESKSTEER_DRIVER_CMD` (how to start the Driver; the default is the app in `/Applications`).
+
+**Use a separate macOS account for experiments, not the one you work in.** Note that macOS grants Screen Recording and Accessibility per machine, not per account: an app allowed in a test account is allowed in every account on that Mac.
+
+## Safety
+
+The limits are enforced in the client ([`prototype/desksteer/policy.py`](prototype/desksteer/policy.py)), before a command reaches the desktop:
+
+- Every action carries the task window's process id and window id, so it cannot land in another app.
+- Menu bar items are never clickable.
+- Key combinations come from a short list per app. Anything else is refused.
+- System Settings is read-only: navigation only, no typing, no switches.
+- After every turn the window list is compared with the start. A window of another app ends the task.
+- Hardware serial numbers are removed from the element list before it goes to the model.
+
+Refused commands are logged and reported back to the model. They are never sent.
+
+This is a prototype. It has not had a security review. A model that drives a desktop can delete files and change settings inside the app it is given. Do not point it at data you care about.
+
+## Evaluation
+
+[`prototype/eval`](prototype/eval) holds two sets of 30 tasks on four built-in macOS apps, each with a check that reads real state (the display, the document, the files on disk) and a scripted solution that proves the task. See [`prototype/eval/README.md`](prototype/eval/README.md).
+
+Planned: results per model, published together with the raw records, including the tasks a model fails.
+
+## Roadmap
+
+Not promises, and in no fixed order: a native client, voice input, more apps and task families in the evaluation set, Windows and Linux.
+
+## License
+
+Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). The name and logo are covered by [TRADEMARKS.md](TRADEMARKS.md). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
