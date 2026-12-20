@@ -465,5 +465,290 @@
       "click #ab\npress Enter\npress cmd+Enter\npress cmd+Backspace\n",
       "done\n"
     ]
+  },
+  {
+    "name": "stale_moved",
+    "about": "a yes is for what the user was shown: the Send button is somewhere else when the window is read again, so the click is not sent; the model looks again, the user is asked again, and then it is",
+    "task": "send the form",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "confirm": true,
+    "changes": "moved",
+    "answers": [
+      "proceed",
+      "proceed"
+    ],
+    "replies": [
+      "click #ae\nclick #ag\n",
+      "click #ae\n",
+      "done \"sent\"\n"
+    ]
+  },
+  {
+    "name": "stale_nudged",
+    "about": "the button is a point or two off in the read after the yes: the same place, the click is sent",
+    "task": "send the form",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "confirm": true,
+    "changes": "nudged",
+    "answers": [
+      "proceed"
+    ],
+    "replies": [
+      "click #ae\n",
+      "done \"sent\"\n"
+    ]
+  },
+  {
+    "name": "stale_renamed",
+    "about": "the button has another name after the yes (a double click by position): not sent",
+    "task": "send the form",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "confirm": true,
+    "changes": "renamed",
+    "answers": [
+      "proceed"
+    ],
+    "replies": [
+      "double 100 490\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "stale_retitled",
+    "about": "the window has another title after the yes: not sent",
+    "task": "send the form",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "confirm": true,
+    "changes": "retitled",
+    "answers": [
+      "proceed"
+    ],
+    "replies": [
+      "click #ae\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "stale_key",
+    "about": "a yes to Enter is for the controls that were listed: one more control that sends is there afterwards, so the key is not pressed; asked again with the new list",
+    "task": "send the form",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "confirm": true,
+    "changes": "more",
+    "answers": [
+      "proceed",
+      "decline"
+    ],
+    "replies": [
+      "click #ab\npress Enter\n",
+      "press Enter\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "stale_password_gone",
+    "about": "the user says the password is entered, and the password field is no longer in the window",
+    "task": "sign up",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "changes": "gone",
+    "answers": [
+      "proceed"
+    ],
+    "replies": [
+      "type #ad \"{password}\"\n",
+      "done \"signed up\"\n"
+    ]
+  },
+  {
+    "name": "stale_closed",
+    "about": "the window cannot be read after the yes: nothing is sent, and the task ends at the next read",
+    "task": "send the form",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "confirm": true,
+    "changes": "closed",
+    "answers": [
+      "proceed"
+    ],
+    "replies": [
+      "click #ae\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "hold_before_turn",
+    "about": "the user is using the computer when a turn would start: nothing is read or asked until they stop",
+    "task": "press 4",
+    "bundle": "com.apple.calculator",
+    "hold": [
+      true,
+      true,
+      false
+    ],
+    "replies": [
+      "click #af\n",
+      "done \"4 is pressed\"\n"
+    ]
+  },
+  {
+    "name": "hold_mid_reply",
+    "about": "the user starts using the computer in the middle of a reply: the reply ends there, the command is not sent, the window is read again",
+    "task": "press 4, 5 and 6",
+    "bundle": "com.apple.calculator",
+    "hold": [
+      false,
+      false,
+      true,
+      true,
+      false
+    ],
+    "replies": [
+      "click #af\nclick #ag\nclick #ah\n",
+      "click #ag\nclick #ah\n",
+      "done \"pressed\"\n"
+    ]
+  },
+  {
+    "name": "hold_stop",
+    "about": "the stop flag is raised during a hold in the middle of a reply",
+    "task": "press 4 and 5",
+    "bundle": "com.apple.calculator",
+    "hold": [
+      false,
+      false,
+      true
+    ],
+    "stop_when_held": true,
+    "replies": [
+      "click #af\nclick #ag\n"
+    ]
+  },
+  {
+    "name": "hold_stop_first",
+    "about": "the stop flag is raised during a hold before the first turn: the window is never read",
+    "task": "press 4",
+    "bundle": "com.apple.calculator",
+    "hold": [
+      true
+    ],
+    "stop_when_held": true,
+    "replies": []
+  },
+  {
+    "name": "hold_after_yes",
+    "about": "the user is still using the computer after a yes: the loop waits, then reads the window again, then sends",
+    "task": "send the note",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "confirm": true,
+    "answers": [
+      "proceed"
+    ],
+    "hold": [
+      false,
+      true,
+      true,
+      false
+    ],
+    "replies": [
+      "click #ae\nclick #ag\n",
+      "done \"sent\"\n"
+    ]
+  },
+  {
+    "name": "hold_password_pair",
+    "about": "a hold at the click of type #id \"text\" on a password field: neither is sent, and the text is not kept",
+    "task": "sign in",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "hold": [
+      false,
+      true,
+      false
+    ],
+    "replies": [
+      "type #ac \"{password}\"\nclick #ae\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "hold_cursor",
+    "about": "after a hold the cursor's place is not known: in a window with a password field, text without a target is not sent until a click says where it goes",
+    "task": "fill in the form",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "hold": [
+      false,
+      false,
+      false,
+      true,
+      false
+    ],
+    "replies": [
+      "click #ab\ntype \"sam\"\n",
+      "type \"more\"\nclick #ab\ntype \"more\"\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "said",
+    "about": "an instruction given during the task: one feedback line in the next turn, on one line; an empty one is nothing",
+    "task": "press 4",
+    "bundle": "com.apple.calculator",
+    "inbox": [
+      null,
+      "now press 5 instead,\n  then stop  ",
+      "   "
+    ],
+    "replies": [
+      "click #af\n",
+      "click #ag\n",
+      "done \"5 is pressed\"\n"
+    ]
+  },
+  {
+    "name": "said_hidden",
+    "about": "an instruction with the machine's serial number and hardware UUID in it, and longer than is passed on",
+    "task": "press 4",
+    "bundle": "com.apple.calculator",
+    "inbox": [
+      "my serial is {serial} and the id is {uuid}; please press four and then nothing else, please press four and then nothing else, please press four and then nothing else, please press four and then nothing else, please press four and then nothing else, please press four and then nothing else, please press four and then nothing else, please press four and then nothing else, please press four and then nothing else, "
+    ],
+    "replies": [
+      "click #af\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "said_password",
+    "about": "an instruction that repeats what a password field of the window holds",
+    "task": "sign in",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "inbox": [
+      null,
+      "use {password} to sign in"
+    ],
+    "replies": [
+      "click #ab\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "paced",
+    "about": "a pause after every action: the same record, later",
+    "task": "press 4 and 5",
+    "bundle": "com.apple.calculator",
+    "pace_ms": 30,
+    "replies": [
+      "click #af\nclick #ag\nwait 1\n",
+      "done\n"
+    ]
   }
 ]

@@ -18,6 +18,12 @@
 //! window that has a password field, text without a target is not sent while that place is not known: the model is
 //! told to click the field it means first.
 //!
+//! A yes is bound to what the user was shown: the window is read again before anything is sent, and when the control,
+//! its place, the window's title or the controls a key may press are no longer the same, nothing is sent.
+//!
+//! [`Hooks`] holds what a window on the desktop needs on top of that: a hold while the user is using the computer, new
+//! instructions during a task, and a pause after every action.
+//!
 //! Port of `prototype/desksteer/loop.py`. The feedback texts go to the model and are copied from it; do not rephrase them.
 
 use std::thread::sleep;
@@ -26,13 +32,23 @@ use std::time::{Duration, Instant};
 use crate::driver::{failed, hide, index_of, is_secure, kind_of, Driver, Win, HIDDEN};
 use crate::engine::{ask, Engine, Line};
 use crate::grammar::{self, Arg, Command, Kind, Parsed};
-use crate::json::{py_eq, Json};
+use crate::json::{first_truthy, py_eq, Json};
 use crate::policy::{takes_text, text_fields, text_moves, Key, Policy, AREA, MOVES_ON, NOT_KNOWN};
-use crate::text::{fmt_g, head, is_word, lstrip, round, round1, strip};
+use crate::text::{fmt_g, head, is_space, is_word, lstrip, round, round1, strip};
 
 pub const TURNS: usize = 10;
 pub const PER_TURN: usize = 6;
 pub const SECONDS: f64 = 90.0;
+/// What "need_end" says when the user said yes and the window was no longer what they were shown.
+pub const STALE: &str = "stale";
+pub const CHANGED: &str = "the window changed while you were deciding: look again";
+/// Points a control's frame may differ between two reads and still be the same place.
+pub const FRAME_SLACK: f64 = 2.0;
+/// Between two looks at whether the user is still using the computer.
+pub const HOLD_POLL: Duration = Duration::from_millis(50);
+pub const HELD: &str = "the user was using the computer: look again";
+/// Characters of an instruction given during a task.
+pub const SAID_MAX: usize = 300;
 
 /// What a task run returns: why it stopped and the record of every turn.
 #[derive(Clone, Debug)]
@@ -49,6 +65,24 @@ pub struct TaskResult {
     pub done_said: Option<String>,
     /// the time spent waiting for the user (`None`: the user was never asked)
     pub waited_ms: Option<f64>,
+    /// the time spent on hold while the user was using the computer (`None`: there was no hold); not in `wall_ms`
+    pub held_ms: Option<f64>,
+}
+
+/// What a window on the desktop adds to a run. `Hooks::default()` changes nothing.
+#[derive(Default)]
+pub struct Hooks<'a> {
+    /// Asked before every turn and before every command that would be sent: while it returns true (the user is
+    /// using the computer) nothing is sent. Events "hold" and "hold_end"; the time counts like waiting for the user.
+    /// A command that was about to be sent when the hold began is not sent afterwards: the reply ends there and the
+    /// window is read again.
+    pub hold: Option<&'a dyn Fn() -> bool>,
+    /// Asked before every turn: a text it returns is an instruction given during the task. The model gets it as one
+    /// feedback line, `the user says: <text>`; event "said".
+    pub inbox: Option<&'a mut dyn FnMut() -> Option<String>>,
+    /// A pause after every action that was sent, in ms. It is on the task's clock, but not in the time to the first
+    /// action.
+    pub pace_ms: u64,
 }
 
 /// The user's answer to a need.
@@ -122,6 +156,71 @@ pub fn target<'a>(win: &'a Win, c: &Command, w: f64, h: f64, token: Option<i64>)
         return None;
     }
     win.hit(x / 1000.0 * w, y / 1000.0 * h)
+}
+
+/// The window's title in the last read.
+fn title_of(win: &Win) -> String {
+    let window = win.els.iter().find(|e| e.str_at("role") == Some("AXWindow"));
+    window.and_then(|e| first_truthy(&[e.get("title")])).map(Json::py_str).unwrap_or_default()
+}
+
+/// Two frames of one control in two reads: the same but for a point or two of rounding.
+pub fn same_frame(a: &Json, b: &Json) -> bool {
+    fn sides(f: &Json) -> Option<[f64; 4]> {
+        if !matches!(f, Json::Obj(_)) {
+            return None;
+        }
+        let mut out = [0.0; 4];
+        for (side, key) in out.iter_mut().zip(["x", "y", "w", "h"]) {
+            *side = match f.get(key) {
+                None => 0.0,
+                Some(Json::Int(v)) => *v as f64,
+                Some(Json::Float(v)) => *v,
+                Some(_) => return None,
+            };
+        }
+        Some(out)
+    }
+    match (sides(a), sides(b)) {
+        (Some(p), Some(q)) => p.iter().zip(q).all(|(x, y)| (x - y).abs() <= FRAME_SLACK),
+        _ => py_eq(Some(a), Some(b)), // not two frames in numbers: the same only when equal
+    }
+}
+
+/// What a yes is bound to: the control a click would operate (role, name, place) or the controls a key may press, and
+/// the window's title.
+struct Reviewed {
+    role: Json,
+    name: String,
+    frame: Json,
+    key: Option<String>,
+    controls: Vec<String>,
+    title: String,
+}
+
+impl Reviewed {
+    fn same(&self, now: &Reviewed) -> bool {
+        let rest = |r: &Reviewed| (r.name.clone(), r.key.clone(), r.controls.clone(), r.title.clone());
+        same_frame(&self.frame, &now.frame) && py_eq(Some(&self.role), Some(&now.role)) && rest(self) == rest(now)
+    }
+}
+
+/// The user is using the computer: send nothing until they stop (or stop the task). Where the cursor is afterwards is
+/// not known. -> the ms it took
+fn wait_out(turn: usize, task: &mut Task, hold: &dyn Fn() -> bool, should_stop: &dyn Fn() -> bool, on_event: &mut dyn FnMut(&str, &Json)) -> f64 {
+    on_event("hold", &Json::obj([("turn", Json::from(turn))]));
+    let t = Instant::now();
+    while !should_stop() {
+        sleep(HOLD_POLL);
+        if !hold() {
+            break;
+        }
+    }
+    let held = round1(t.elapsed().as_secs_f64() * 1000.0);
+    task.held = Some(round1(task.held.unwrap_or(0.0) + held));
+    task.cursor = Cursor::Unknown;
+    on_event("hold_end", &Json::obj([("turn", Json::from(turn)), ("held_ms", Json::from(held))]));
+    held
 }
 
 /// What a need says about the element the user is asked about: its name, where it is on the screen, and the window.
@@ -347,14 +446,16 @@ struct Task {
     has_secure: bool,
     /// ms spent waiting for the user so far (`None`: never asked)
     waited: Option<f64>,
+    /// ms spent on hold so far (`None`: never held)
+    held: Option<f64>,
     /// the user answered a need with [`Answer::Stop`]
     quit: bool,
 }
 
 impl Task {
-    /// The task's clock: it stands still while the user is asked.
+    /// The task's clock: it stands still while the user is asked and while the user is using the computer.
     fn ep(&self) -> f64 {
-        round1(self.started.elapsed().as_secs_f64() * 1000.0 - self.waited.unwrap_or(0.0))
+        round1(self.started.elapsed().as_secs_f64() * 1000.0 - self.waited.unwrap_or(0.0) - self.held.unwrap_or(0.0))
     }
 }
 
@@ -379,12 +480,23 @@ struct Pending {
     command: Option<(Command, String, Option<i64>)>,
 }
 
+/// The command of a turn that was about to be sent when the user began to use the computer.
+struct Held {
+    line: String,
+    got: f64,
+    /// the line as it is fed back
+    shown: String,
+    /// the text that came with the click in one command, as the records keep it
+    also: Option<String>,
+}
+
 type Ms<'a> = &'a dyn Fn() -> f64;
 
 /// One turn: the lines of one reply, as they arrive.
 struct Turn<'a> {
+    n: usize,
     drv: &'a mut Driver,
-    win: &'a Win,
+    win: &'a mut Win,
     policy: &'a Policy,
     w: f64,
     h: f64,
@@ -405,9 +517,58 @@ struct Turn<'a> {
     /// this turn's reply holds text that may be a password: it is not kept
     hide_raw: bool,
     on_need: Option<&'a mut dyn FnMut(&Need) -> Answer>,
+    /// the command of this turn that was not sent because the user is using the computer
+    held: Option<Held>,
+    hold: Option<&'a dyn Fn() -> bool>,
+    pace_ms: u64,
 }
 
 impl Turn<'_> {
+    /// The reply ends at this line: a command waits for the user, or the user is using the computer.
+    fn cut(&self) -> bool {
+        self.pending.is_some() || self.held.is_some()
+    }
+
+    fn holding(&self) -> bool {
+        self.hold.is_some_and(|hold| hold())
+    }
+
+    fn wait_out(&mut self) -> f64 {
+        match self.hold {
+            Some(hold) => wait_out(self.n, self.task, hold, self.should_stop, self.on_event),
+            None => 0.0,
+        }
+    }
+
+    /// What a yes to this command is bound to (`None`: the command would not ask any more).
+    fn reviewed(&self, c: &Command, token: Option<i64>) -> Option<Reviewed> {
+        let title = title_of(self.win);
+        if matches!(c.kind, Kind::Click | Kind::Double) {
+            let e = target(self.win, c, self.w, self.h, token);
+            let control = e.filter(|e| self.policy.click(self.win, Some(e)).is_empty()).and_then(|e| self.policy.consequential(self.win, Some(e)))?;
+            let part = |k: &str| control.get(k).cloned().unwrap_or(Json::Null);
+            return Some(Reviewed { role: part("role"), name: self.win.name_of(control), frame: part("frame"), key: None, controls: Vec::new(), title });
+        }
+        let (key, mut controls) = self.policy.key_need(self.win, c, matches!(self.task.cursor, Cursor::Ordinary { area: true }))?;
+        controls.sort();
+        Some(Reviewed { role: Json::Null, name: String::new(), frame: Json::Null, key: Some(key), controls, title })
+    }
+
+    /// Read the window again after a yes: is it still what the user was shown?
+    fn still(&mut self, p: &Pending, was: Option<&Reviewed>) -> Result<bool, String> {
+        if !self.win.check(self.drv)? {
+            return Ok(false);
+        }
+        Ok(match &p.command {
+            // the field the user was sent to
+            None => self.win.els.iter().any(|e| is_secure(Some(e)) && self.win.name_of(e) == p.need.name),
+            Some((c, _, token)) => match (was, self.reviewed(c, *token)) {
+                (Some(was), Some(now)) => was.same(&now),
+                _ => false,
+            },
+        })
+    }
+
     fn note(&mut self, line: &str, kind: &str, why: Option<&str>, got: f64) {
         let mut row = Json::obj([("line", Json::from(head(line, 200))), ("kind", Json::from(kind))]);
         if let Some(why) = why {
@@ -492,6 +653,11 @@ impl Turn<'_> {
                 return Ok(true);
             }
         }
+        if self.holding() {
+            // the user is using the computer: the reply ends here, nothing is sent
+            self.held = Some(Held { line: head(line, 200).to_string(), got, shown, also: None });
+            return Ok(true);
+        }
         self.perform(c, line, &shown, got, token, &[])?;
         Ok(true)
     }
@@ -550,12 +716,31 @@ impl Turn<'_> {
         }
         (self.on_event)("command", &row);
         self.cmds.push(row);
+        if self.pace_ms > 0 && why.is_empty() && c.kind.is_ui() {
+            // the user's chosen pace: a pause after every action that was sent
+            let (t, pace) = (Instant::now(), Duration::from_millis(self.pace_ms));
+            while t.elapsed() < pace && !(self.should_stop)() {
+                sleep(HOLD_POLL.min(pace));
+            }
+        }
         Ok(())
     }
 
     /// The reply stopped at a command that is the user's to do or to allow: ask, then act on the answer.
     fn settle(&mut self) -> Result<(), String> {
+        if let Some(h) = self.held.take() {
+            let held = self.wait_out();
+            self.note(&h.line, "not_sent", Some("held"), h.got);
+            let at = self.cmds.len() - 1;
+            self.cmds[at].set("held_ms", Json::from(held));
+            if let Some(also) = &h.also {
+                self.note(also, "not_sent", Some("held"), h.got); // the text that came with the click in one command
+            }
+            self.task.fb.push(format!("not sent: {} ({HELD})", head(&h.shown, 40)));
+            return Ok(());
+        }
         let Some(p) = self.pending.take() else { return Ok(()) };
+        let seen = p.command.as_ref().and_then(|(c, _, token)| self.reviewed(c, *token));
         (self.on_event)("need", &p.need.to_json());
         let t = Instant::now();
         let mut answer = match self.on_need.as_mut() {
@@ -564,10 +749,18 @@ impl Turn<'_> {
         };
         let waited = round1(t.elapsed().as_secs_f64() * 1000.0);
         self.task.waited = Some(round1(self.task.waited.unwrap_or(0.0) + waited));
-        if (self.should_stop)() {
-            answer = Answer::Stop;
+        let mut stale = false;
+        if answer == Answer::Proceed && !(self.should_stop)() {
+            if self.holding() {
+                self.wait_out(); // the user is still using the computer: wait until they are done
+            }
+            // a yes is for what the user was shown, nothing else
+            stale = !(self.should_stop)() && !self.still(&p, seen.as_ref())?;
         }
-        let extra = [("need", Json::from(p.need.kind)), ("answer", Json::from(answer.name())), ("waited_ms", Json::from(waited))];
+        if (self.should_stop)() {
+            (answer, stale) = (Answer::Stop, false);
+        }
+        let extra = [("need", Json::from(p.need.kind)), ("answer", Json::from(if stale { STALE } else { answer.name() })), ("waited_ms", Json::from(waited))];
         (self.on_event)("need_end", &Json::obj(extra.clone()));
         let mut row = Json::obj([("line", Json::from(p.line.as_str()))]);
         match (answer, p.command) {
@@ -579,15 +772,21 @@ impl Turn<'_> {
             }
             (_, None) => {
                 row.set("kind", Json::from("need"));
-                let entered = answer == Answer::Proceed;
-                self.task.fb.push(if entered { "the user entered the password themselves" } else { "the user did not enter the password" }.to_string());
+                let entered = answer == Answer::Proceed && !stale;
+                let fb = match (stale, entered) {
+                    (true, _) => "the password field is no longer there",
+                    (_, true) => "the user entered the password themselves",
+                    _ => "the user did not enter the password",
+                };
+                self.task.fb.push(fb.to_string());
                 self.task.refused += !entered as i64;
             }
-            (Answer::Decline, Some((c, shown, _))) => {
+            (decided, Some((c, shown, _))) if stale || decided == Answer::Decline => {
+                let why = if stale { CHANGED } else { "the user declined" };
                 row.set("kind", Json::from("reject"));
                 row.set("args", c.args_json());
-                row.set("why", Json::from("the user declined"));
-                self.task.fb.push(format!("not sent: {} (the user declined)", head(&shown, 40)));
+                row.set("why", Json::from(why));
+                self.task.fb.push(format!("not sent: {} ({why})", head(&shown, 40)));
                 self.task.refused += 1;
                 row.set("got_ms", Json::from(p.got));
                 extra.iter().for_each(|(k, v)| row.set(k, v.clone()));
@@ -595,7 +794,7 @@ impl Turn<'_> {
                 self.cmds.push(row);
                 return Ok(());
             }
-            (Answer::Proceed, Some((c, shown, token))) => return self.perform(&c, &p.line, &shown, p.got, token, &extra),
+            (_, Some((c, shown, token))) => return self.perform(&c, &p.line, &shown, p.got, token, &extra),
         }
         row.set("got_ms", Json::from(p.got));
         extra.iter().for_each(|(k, v)| row.set(k, v.clone()));
@@ -614,6 +813,16 @@ impl Turn<'_> {
             // `type #id "text"`: click the element, then type. The pair counts as one command against the turn's limit.
             self.run(&click, &format!("click #{code}"), ms, Some(token))?;
             let text = grammar::unquote(rest).filter(|t| !t.is_empty());
+            if let (Some(t), true) = (&text, self.held.is_some()) {
+                // the user is using the computer: the click was not sent, and neither is its text. Text meant for a
+                // password field is kept out of the records, as it is when it is asked for.
+                let Parsed::Command(click) = &click else { unreachable!("a click is a command") };
+                let secure = is_secure(target(self.win, click, self.w, self.h, Some(token)));
+                let line = if secure { format!("type \"{HIDDEN}\"") } else { head(&format!("type \"{t}\""), 200).to_string() };
+                self.held.as_mut().expect("checked above").also = Some(line);
+                self.hide_raw = self.hide_raw || secure;
+                return Ok(true);
+            }
             if let (Some(t), true) = (&text, self.pending.is_some()) {
                 // the click waits for the user's yes, and the reply stops there
                 let line = format!("type \"{t}\"");
@@ -687,7 +896,7 @@ impl Turn<'_> {
     }
 
     fn on_line(&mut self, line: &str, ms: Ms) -> Result<bool, String> {
-        if self.task.done.is_some() || self.pending.is_some() {
+        if self.task.done.is_some() || self.cut() {
             return Ok(false);
         }
         let s = strip(line.rsplit("</think>").next().unwrap_or(line));
@@ -722,7 +931,9 @@ impl Turn<'_> {
 /// model's turn is over) and "end". `should_stop()` is asked before every turn and before every command; once it
 /// returns true nothing more is sent to the desktop. `on_need(need)` is called between "need" and "need_end"; it may
 /// take as long as the user takes, and that time counts neither against the time limit nor in the time to the first
-/// action. Without `on_need` every need is declined.
+/// action. Without `on_need` every need is declined. A yes is bound to what the user was shown: the window is read
+/// again before anything is sent, and if the control, its place, the window's title or (for a key) the listed
+/// controls are no longer the same, nothing is sent and "need_end" says "stale".
 ///
 /// `Err` means the conversation with the Driver broke outside a turn (the prototype raises there).
 #[allow(clippy::too_many_arguments)]
@@ -735,11 +946,42 @@ pub fn run_task(
     titles: Option<&[String]>,
     on_event: &mut dyn FnMut(&str, &Json),
     should_stop: &dyn Fn() -> bool,
+    on_need: Option<&mut dyn FnMut(&Need) -> Answer>,
+) -> Result<TaskResult, String> {
+    run_task_with(eng, drv, win, policy, instruction, titles, on_event, should_stop, on_need, Hooks::default())
+}
+
+/// [`run_task`] with what a window on the desktop adds (see [`Hooks`]): more events, "hold", "hold_end" and "said".
+#[allow(clippy::too_many_arguments)]
+pub fn run_task_with(
+    eng: &mut Engine,
+    drv: &mut Driver,
+    win: &mut Win,
+    policy: &Policy,
+    instruction: &str,
+    titles: Option<&[String]>,
+    on_event: &mut dyn FnMut(&str, &Json),
+    should_stop: &dyn Fn() -> bool,
     mut on_need: Option<&mut dyn FnMut(&Need) -> Answer>,
+    mut hooks: Hooks,
 ) -> Result<TaskResult, String> {
     let base = open_windows(drv)?;
     let system = grammar::system_prompt(PER_TURN);
-    let mut task = Task { hist: Vec::new(), fb: Vec::new(), done: None, first: None, actions: 0, refused: 0, started: Instant::now(), cursor: Cursor::Unknown, fields: None, has_secure: false, waited: None, quit: false };
+    let mut task = Task {
+        hist: Vec::new(),
+        fb: Vec::new(),
+        done: None,
+        first: None,
+        actions: 0,
+        refused: 0,
+        started: Instant::now(),
+        cursor: Cursor::Unknown,
+        fields: None,
+        has_secure: false,
+        waited: None,
+        held: None,
+        quit: false,
+    };
     let mut turns: Vec<Json> = Vec::new();
     let mut stop = "turns".to_string();
     for n in 1..=TURNS {
@@ -750,6 +992,13 @@ pub fn run_task(
         if should_stop() {
             stop = "stopped".into();
             break;
+        }
+        if let Some(hold) = hooks.hold.filter(|hold| hold()) {
+            wait_out(n, &mut task, hold, should_stop, on_event);
+            if should_stop() {
+                stop = "stopped".into();
+                break;
+            }
         }
         let t0 = Instant::now();
         let since = if n > 1 { win.since(drv)? } else { None };
@@ -777,6 +1026,14 @@ pub fn run_task(
         if let Some(seen) = win.focused(since.as_ref()).filter(|e| is_secure(Some(e)) || takes_text(e)) {
             task.cursor = if is_secure(Some(seen)) { Cursor::Password(place(win, seen, "password", None)) } else { Cursor::Ordinary { area: seen.str_at("role") == Some(AREA) } };
         }
+        // an instruction given during the task: one feedback line, on one line
+        let told = hooks.inbox.as_mut().and_then(|inbox| inbox()).unwrap_or_default();
+        let told = hide(&told.split(is_space).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" "), &win.hidden);
+        let told = head(&told, SAID_MAX).to_string();
+        if !told.is_empty() {
+            task.fb.push(format!("the user says: {told}"));
+            on_event("said", &Json::obj([("turn", Json::from(n)), ("text", Json::from(told.as_str()))]));
+        }
         let rows = win.rows();
         let n_rows = if rows.is_empty() { 0 } else { rows.matches('\n').count() + 1 };
         // the last check on what the model reads: the machine's serial number and UUID are replaced wherever they turn up
@@ -784,8 +1041,9 @@ pub fn run_task(
         let body = eng.body(&system, &text, jpeg.as_deref());
         on_event("turn", &Json::obj([("turn", Json::from(n)), ("read_ms", Json::from(read_ms)), ("elements", Json::from(n_rows))]));
         let mut turn = Turn {
+            n,
             drv: &mut *drv,
-            win: &*win,
+            win: &mut *win,
             policy,
             w: w.as_f64().unwrap_or(0.0),
             h: h.as_f64().unwrap_or(0.0),
@@ -803,11 +1061,14 @@ pub fn run_task(
                 Some(ask_user) => Some(&mut **ask_user),
                 None => None,
             },
+            held: None,
+            hold: hooks.hold,
+            pace_ms: hooks.pace_ms,
         };
-        // a need ends the reading of this reply
-        let mut on_line = |line: &str, ms: &dyn Fn() -> f64| turn.on_line(line, ms).map(|counted| if turn.pending.is_some() { Line::Cut } else { Line::from(counted) });
+        // a need ends the reading of this reply, and so does a hold
+        let mut on_line = |line: &str, ms: &dyn Fn() -> f64| turn.on_line(line, ms).map(|counted| if turn.cut() { Line::Cut } else { Line::from(counted) });
         let asked = ask(eng, &body, PER_TURN, &mut on_line).and_then(|mut rec| {
-            if turn.tc.is_some() && turn.task.done.is_none() && turn.pending.is_none() {
+            if turn.tc.is_some() && turn.task.done.is_none() && !turn.cut() {
                 let end_ms = rec.num_at("end_ms").unwrap_or(0.0);
                 turn.flush_tc(&|| end_ms)?;
             }
@@ -826,7 +1087,7 @@ pub fn run_task(
                 break;
             }
         };
-        let acted = cmds.iter().any(|c| c.has("need") || c.str_at("kind").and_then(|k| Kind::from_name(k)).is_some_and(|k| k.is_ui() || k == Kind::Wait));
+        let acted = cmds.iter().any(|c| c.has("need") || c.str_at("why") == Some("held") || c.str_at("kind").and_then(|k| Kind::from_name(k)).is_some_and(|k| k.is_ui() || k == Kind::Wait));
         let reply = Json::obj([
             ("turn", Json::from(n)),
             ("first_token_ms", rec.get("first_token_ms").cloned().unwrap_or(Json::Null)),
@@ -839,6 +1100,9 @@ pub fn run_task(
         rec.set("img", Json::arr([w, h]));
         rec.set("rows", Json::from(n_rows));
         rec.set("cmds", Json::Arr(cmds));
+        if !told.is_empty() {
+            rec.set("said", Json::from(told.as_str()));
+        }
         turns.push(rec);
         on_event("reply", &reply);
         if task.done.is_some() {
@@ -871,6 +1135,9 @@ pub fn run_task(
     if let Some(waited) = task.waited {
         end.set("waited_ms", Json::from(waited)); // only when the user was asked: wall_ms does not include it
     }
+    if let Some(held) = task.held {
+        end.set("held_ms", Json::from(held)); // only when there was a hold: wall_ms does not include it either
+    }
     on_event("end", &end);
     Ok(TaskResult {
         stop,
@@ -882,6 +1149,7 @@ pub fn run_task(
         wall_ms, // the reading the end event carries
         done_said: task.done,
         waited_ms: task.waited,
+        held_ms: task.held,
     })
 }
 
@@ -893,10 +1161,26 @@ mod tests {
     #[test]
     fn the_clock_leaves_out_the_wait() {
         let Some(started) = Instant::now().checked_sub(Duration::from_secs(100)) else { return };
-        let mut task = Task { hist: Vec::new(), fb: Vec::new(), done: None, first: None, actions: 0, refused: 0, started, cursor: Cursor::Unknown, fields: None, has_secure: false, waited: None, quit: false };
+        let mut task = Task {
+            hist: Vec::new(),
+            fb: Vec::new(),
+            done: None,
+            first: None,
+            actions: 0,
+            refused: 0,
+            started,
+            cursor: Cursor::Unknown,
+            fields: None,
+            has_secure: false,
+            waited: None,
+            held: None,
+            quit: false,
+        };
         assert!(task.ep() > SECONDS * 1000.0, "100 s of work are over the limit");
         task.waited = Some(95_000.0);
         assert!((5_000.0..6_000.0).contains(&task.ep()), "5 s of work and 95 s of waiting are not: {}", task.ep());
+        (task.waited, task.held) = (Some(40_000.0), Some(57_000.0));
+        assert!((3_000.0..4_000.0).contains(&task.ep()), "nor are 3 s of work, 40 s of waiting and 57 s on hold: {}", task.ep());
     }
 
     #[test]

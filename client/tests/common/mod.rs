@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use desksteer::agent_loop::{run_task, Answer, Need, TaskResult};
+use desksteer::agent_loop::{run_task_with, Answer, Hooks, Need, TaskResult};
 use desksteer::driver::{Driver, Win};
 use desksteer::engine::Engine;
 use desksteer::json::Json;
@@ -183,6 +183,12 @@ pub fn fake_driver_cmd(log: &std::path::Path) -> String {
     format!("python3 '{}' --log '{}'", fixture("fake_driver.py").display(), log.display())
 }
 
+/// The fake Driver whose sign-up window changes after the first read without a picture (`fake_driver.CHANGES`).
+pub fn fake_driver_that_changes(log: &std::path::Path, how: Option<&str>) -> Driver {
+    let cmd = fake_driver_cmd(log) + &how.map(|how| format!(" --changes {how}")).unwrap_or_default();
+    Driver::with_hidden(Some(&cmd), machine()).expect("the fake Driver starts")
+}
+
 /// The tool calls the fake Driver received so far: `{"tool": ..., "args": {...}}` each.
 pub fn calls(log: &std::path::Path) -> Vec<Json> {
     let text = std::fs::read_to_string(log).unwrap_or_default();
@@ -258,7 +264,7 @@ pub fn scenario(name: &str) -> Json {
     all.items().iter().find(|s| s.str_at("name") == Some(name)).unwrap_or_else(|| panic!("no scenario {name}")).clone()
 }
 
-const CLOCK: [&str; 6] = ["read_ms", "first_token_ms", "end_ms", "wall_ms", "first_action_ms", "waited_ms"];
+const CLOCK: [&str; 7] = ["read_ms", "first_token_ms", "end_ms", "wall_ms", "first_action_ms", "waited_ms", "held_ms"];
 
 /// A record without its clock readings (as expected.py does it): durations become "ms", per-command times go.
 pub fn norm(record: &Json) -> Json {
@@ -291,6 +297,8 @@ pub struct Ran {
     pub calls: Vec<Json>,
     pub result: TaskResult,
     pub drops: u32,
+    /// for the scenarios with a hold: which of "held_ms" and "waited_ms" the result carries
+    pub clock: Option<Vec<String>>,
 }
 
 impl Ran {
@@ -305,6 +313,8 @@ impl Ran {
                     "command" => format!("command {} [{}]", e.str_at("line").unwrap_or(""), e.str_at("kind").unwrap_or("")),
                     "need" => format!("need {} {:?}", e.str_at("need").unwrap_or(""), e.str_at("name").unwrap_or("")),
                     "need_end" => format!("need_end {}", e.str_at("answer").unwrap_or("")),
+                    "hold" | "hold_end" => kind.to_string(),
+                    "said" => format!("said {:?}", e.str_at("text").unwrap_or("")),
                     _ => format!("{kind} {}", e.str_at("stop").unwrap_or("")),
                 }
             })
@@ -331,6 +341,9 @@ impl Ran {
             ),
             ("drops", Json::Int(self.drops as i64)),
         ]);
+        if let Some(clock) = &self.clock {
+            record.set("clock", Json::arr(clock.iter().map(|k| Json::from(k.as_str()))));
+        }
         if let Some(asked) = &self.asked {
             record.set("asked", Json::arr(asked.iter().cloned()));
         }
@@ -343,10 +356,23 @@ pub fn run_scenario(name: &str) -> Ran {
     let sc = scenario(name);
     let log = log_file(&format!("scenario-{name}"));
     let endpoint = Endpoint::serve(sc.get("replies").unwrap().items().iter().map(|r| sse_reply(&fill(r.as_str().unwrap()), 5)).collect());
-    let mut drv = fake_driver(&log);
+    let mut drv = fake_driver_that_changes(&log, sc.str_at("changes"));
     let mut win = window_of(&mut drv, sc.str_at("window"));
     let mut eng = engine(&endpoint);
     let policy = rules_of(sc.str_at("bundle").unwrap(), sc.get("allow"), sc.get("confirm").is_some_and(Json::truthy));
+    // "hold": what the loop is told each time it asks whether the user is using the computer (then: no);
+    // "inbox": what it gets each time it asks for a new instruction (then: nothing)
+    let holds: std::cell::RefCell<VecDeque<bool>> = std::cell::RefCell::new(sc.get("hold").map(Json::items).unwrap_or_default().iter().map(Json::truthy).collect());
+    let mut said: VecDeque<Option<String>> = sc.get("inbox").map(Json::items).unwrap_or_default().iter().map(|t| t.as_str().map(fill)).collect();
+    let hold = || holds.borrow_mut().pop_front().unwrap_or(false);
+    let mut inbox = || said.pop_front().flatten();
+    let hooks = Hooks {
+        hold: if sc.has("hold") { Some(&hold) } else { None },
+        inbox: if sc.has("inbox") { Some(&mut inbox) } else { None },
+        pace_ms: sc.get("pace_ms").and_then(Json::as_i64).unwrap_or(0) as u64,
+    };
+    let was_held = std::cell::Cell::new(false);
+    let stop_when_held = sc.get("stop_when_held").is_some_and(Json::truthy);
     let stop_after = sc.get("stop_after_commands").and_then(Json::as_i64);
     let commands = std::cell::Cell::new(0i64);
     let mut events = Vec::new();
@@ -361,7 +387,7 @@ pub fn run_scenario(name: &str) -> Ran {
         asked.push(Json::obj([("need", need.to_json()), ("requests", Json::from(endpoint.requests().len())), ("calls", Json::from(calls(&log).len()))]));
         answers.as_mut().and_then(VecDeque::pop_front).unwrap_or_else(|| panic!("{name}: the loop asked for more answers than the scenario gives"))
     };
-    let result = run_task(
+    let result = run_task_with(
         &mut eng,
         &mut drv,
         &mut win,
@@ -377,13 +403,19 @@ pub fn run_scenario(name: &str) -> Ran {
             if kind == "command" {
                 commands.set(commands.get() + 1);
             }
+            if kind == "hold" {
+                was_held.set(true);
+            }
         },
-        &|| stop_after.is_some_and(|n| commands.get() >= n) || (stop_when_asked && was_asked.get()),
+        &|| stop_after.is_some_and(|n| commands.get() >= n) || (stop_when_asked && was_asked.get()) || (stop_when_held && was_held.get()),
         if has_answers { Some(&mut on_need) } else { None },
+        hooks,
     )
     .expect("the loop runs");
     drv.close();
     assert!(answers.is_none_or(|a| a.is_empty()), "{name}: answers were never asked for");
+    assert!(holds.borrow().is_empty() && said.is_empty(), "{name}: hold answers or instructions were never asked for");
+    let clock = sc.has("hold").then(|| [("held_ms", result.held_ms), ("waited_ms", result.waited_ms)].iter().filter(|(_, v)| v.is_some()).map(|(k, _)| k.to_string()).collect());
     let prompts = endpoint
         .requests()
         .iter()
@@ -395,7 +427,7 @@ pub fn run_scenario(name: &str) -> Ran {
         .collect();
     let bodies = endpoint.requests().iter().map(|r| String::from_utf8_lossy(&r.body).into_owned()).collect();
     let asked = sc.has("window").then_some(asked);
-    let ran = Ran { events, prompts, bodies, asked, calls: calls(&log), result, drops: eng.drops };
+    let ran = Ran { events, prompts, bodies, asked, calls: calls(&log), result, drops: eng.drops, clock };
     let _ = std::fs::remove_file(&log);
     ran
 }

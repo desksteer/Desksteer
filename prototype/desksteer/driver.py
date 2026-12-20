@@ -143,6 +143,7 @@ class Win:
         self.drv, self.pid, self.wid, self.app_name = drv, w["pid"], w["window_id"], w.get("app_name")
         self.P = {"pid": self.pid, "window_id": self.wid}
         self.sid, self.els, self.md, self.bounds, self.size = None, [], "", w["bounds"], (0, 0)
+        self.base = None                                     # the read that `since` compares with: the last one with a picture
         self.hidden = tuple(drv.hidden)                      # strings that never go to the model: the Driver's, then what password fields held
 
     def observe(self, image: bool = True):
@@ -162,7 +163,19 @@ class Win:
             self.bounds = {"x": b.get("x"), "y": b.get("y"), "width": b.get("width", b.get("w")), "height": b.get("height", b.get("h"))}
         if image and img:
             self.size = (sc["screenshot_width"], sc["screenshot_height"])
+        if image:
+            self.base = self.sid
         return (img if image else None), self.size[0], self.size[1], ms
+
+    def check(self) -> bool:
+        """read the window again without a picture, to see whether it is still what the user was shown. The next `since`
+        still compares with the read before this one, so that what changed in between is not lost to the model.
+        False: the window could not be read."""
+        try:
+            self.observe(image=False)
+        except RuntimeError:
+            return False
+        return True
 
     def diff(self) -> str:
         """what changed since the last read, in the Driver's words (tree only)"""
@@ -170,9 +183,9 @@ class Win:
 
     def since(self) -> dict | None:
         """ask the Driver what changed since the last read (None before the first read); `changes` makes the line of it"""
-        if not self.sid:
+        if not self.base:
             return None
-        sc, _, _ = self.drv.call("get_window_state", dict(self.P, since=self.sid, include_screenshot=False, max_elements=400))
+        sc, _, _ = self.drv.call("get_window_state", dict(self.P, since=self.base, include_screenshot=False, max_elements=400))
         return sc
 
     def changes(self, sc: dict | None) -> str:

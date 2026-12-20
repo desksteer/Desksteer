@@ -382,7 +382,8 @@ fn on_a_terminal_the_user_answers() {
     assert!(!shown.contains("no terminal"));
     // sent: the click on Send (yes) and the click into the password field; not the click on Delete (no), no text,
     // and not the last click (stop)
-    assert_eq!(sent, [r#"click {"element_token": "s1:4", "post_action_wait": "none"}"#, r#"click {"element_token": "s3:2", "post_action_wait": "none"}"#]);
+    // (the click on Send goes against the read made after the yes, the second read; later reads count from there)
+    assert_eq!(sent, [r#"click {"element_token": "s2:4", "post_action_wait": "none"}"#, r#"click {"element_token": "s4:2", "post_action_wait": "none"}"#]);
 }
 
 /// Ctrl-C at the question stops the task: the question still waits for a line, but whatever that line says, the

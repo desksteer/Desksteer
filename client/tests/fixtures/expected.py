@@ -228,7 +228,7 @@ class StubEngine:
 # what no request to the model may contain: the invented identifiers, the start of each (a text cut to length must not keep
 # a piece of one), and the value of the row that is hidden by its name
 SECRET = MACHINE + (MACHINE[0][:4], MACHINE[1][:8], "QX-0000-TEST") + PASSWORDS + (PASSWORD[:6], NEW_PASSWORD[:6])
-MS = ("read_ms", "first_token_ms", "end_ms", "wall_ms", "first_action_ms", "waited_ms")
+MS = ("read_ms", "first_token_ms", "end_ms", "wall_ms", "first_action_ms", "waited_ms", "held_ms")
 
 
 def norm(d):
@@ -255,11 +255,14 @@ def rules_of(bundle, allow=None, confirm=False):
 
 
 def run_scenario(sc):
-    fake = Fake()
+    fake = Fake(changes=sc.get("changes"))
     drv = StubDriver(fake)
     win = window_of(drv, sc)
     eng = StubEngine([fill(r) for r in sc["replies"]], 5)
-    events, seen, asked, answers = [], {"commands": 0, "asked": False}, [], list(sc.get("answers") or [])
+    events, seen, asked, answers = [], {"commands": 0, "asked": False, "held": False}, [], list(sc.get("answers") or [])
+    # "hold": what the loop is told each time it asks whether the user is using the computer (then: no);
+    # "inbox": what it gets each time it asks for a new instruction (then: nothing)
+    holds, said = list(sc.get("hold") or []), list(sc.get("inbox") or [])
 
     def on_need(need):
         # what the user is asked, and what had happened by then: the requests sent to the model and the calls made to the Driver
@@ -270,15 +273,26 @@ def run_scenario(sc):
     def on_event(kind, data):
         events.append({"event": kind, **norm(data)})
         seen["commands"] += kind == "command"
+        seen["held"] = seen["held"] or kind == "hold"
+
+    def inbox():
+        text = said.pop(0) if said else None
+        return fill(text) if text else None
 
     stop_after = sc.get("stop_after_commands")
     rules = rules_of(sc["bundle"], sc.get("allow"), bool(sc.get("confirm")))
     out = loop.run_task(eng, drv, win, rules, fill(sc["task"]), on_event=on_event,
                         should_stop=(lambda: seen["commands"] >= stop_after) if stop_after is not None
-                        else (lambda: seen["asked"]) if sc.get("stop_when_asked") else None,
-                        on_need=on_need if "answers" in sc else None)
+                        else (lambda: seen["asked"]) if sc.get("stop_when_asked")
+                        else (lambda: seen["held"]) if sc.get("stop_when_held") else None,
+                        on_need=on_need if "answers" in sc else None,
+                        **({"hold": lambda: bool(holds and holds.pop(0))} if "hold" in sc else {}),
+                        **({"inbox": inbox} if "inbox" in sc else {}),
+                        **({"pace_ms": sc["pace_ms"]} if "pace_ms" in sc else {}))
     if answers:
         raise SystemExit("scenario %s: %d answers were never asked for" % (sc["name"], len(answers)))
+    if holds or said:
+        raise SystemExit("scenario %s: %d hold answers and %d instructions were never asked for" % (sc["name"], len(holds), len(said)))
     for body in eng.bodies:                                  # whatever the scenario, the identifiers never reach the model
         text = json.dumps(json.loads(body), ensure_ascii=False)
         leaked = [x for x in SECRET if x in text]
@@ -294,6 +308,7 @@ def run_scenario(sc):
         "calls": fake.log,
         "turns": [{**norm(t), "cmds": [norm(c) for c in t.get("cmds", [])]} for t in out["turns"]],
         "result": {k: out[k] for k in ("stop", "n_turns", "actions", "refused", "done_said")},
+        **({"clock": sorted(k for k in ("waited_ms", "held_ms") if k in out)} if "hold" in sc else {}),
         "drops": eng.drops,
         **({"asked": asked} if "window" in sc else {}),      # the older scenarios keep their record as it was
     }
@@ -415,6 +430,34 @@ def machine_facts():
     return [[t, list(driver.parse_machine_ids(t))] for t in texts]
 
 
+# two frames of one control in two reads: the same place or not
+FRAMES = [({"x": 120, "y": 330, "w": 80, "h": 30}, {"x": 120, "y": 330, "w": 80, "h": 30}), ({"x": 120, "y": 330, "w": 80, "h": 30}, {"x": 122, "y": 328, "w": 80.5, "h": 30}),
+          ({"x": 120, "y": 330, "w": 80, "h": 30}, {"x": 122.5, "y": 330, "w": 80, "h": 30}), ({"x": 120, "y": 330, "w": 80, "h": 30}, {"x": 120, "y": 330, "w": 83, "h": 30}),
+          ({"x": 120, "y": 330, "w": 80, "h": 30}, {"x": 120, "y": 327, "w": 80, "h": 30}), (None, None), (None, {"x": 1, "y": 2, "w": 3, "h": 4}),
+          ({"x": 1, "y": 2, "w": 3, "h": 4}, None), ({"x": 1, "y": 2}, {"x": 1, "y": 2, "w": 2, "h": 0}), ({"x": 1, "y": 2}, {"x": 1, "y": 2, "w": 3}),
+          ({"x": "1", "y": 2, "w": 3, "h": 4}, {"x": 1, "y": 2, "w": 3, "h": 4}), ({"x": "a", "y": 2, "w": 3, "h": 4}, {"x": "a", "y": 2, "w": 3, "h": 4}),
+          ({"x": "a", "y": 2, "w": 3, "h": 4}, {"x": "b", "y": 2, "w": 3, "h": 4}), ({}, {}), ([1, 2], [1, 2]), ([1, 2], [1, 3])]
+
+
+def clock_checks(scenarios):
+    """what the normalised records cannot show: a hold and a pause are where they belong on the task's clock"""
+    by_name = {sc["name"]: sc for sc in scenarios}
+
+    def timed(name):
+        sc, holds = by_name[name], list(by_name[name].get("hold") or [])
+        win = window_of(StubDriver(Fake()), sc)
+        eng = StubEngine([fill(r) for r in sc["replies"]], 5)
+        return loop.run_task(eng, win.drv, win, rules_of(sc["bundle"], sc.get("allow"), bool(sc.get("confirm"))), fill(sc["task"]),
+                             hold=lambda: bool(holds and holds.pop(0)), pace_ms=sc.get("pace_ms", 0))
+
+    out = timed("hold_before_turn")                          # two looks, 50 ms apart, before the first read
+    if not (out["held_ms"] >= 2 * loop.HOLD_POLL * 1000 - 5 and out["first_action_ms"] < out["held_ms"] / 2):
+        raise SystemExit("a hold is on the task's clock: %r" % {k: out[k] for k in ("held_ms", "first_action_ms", "wall_ms")})
+    out, pace = timed("paced"), by_name["paced"]["pace_ms"]  # two actions, a pause after each
+    if not (out["first_action_ms"] < pace and out["wall_ms"] >= 2 * pace and "held_ms" not in out):
+        raise SystemExit("the pause is not where it belongs: %r" % {k: out[k] for k in ("first_action_ms", "wall_ms")})
+
+
 def main():
     import inspect
     if "should_stop" not in inspect.signature(loop.run_task).parameters:
@@ -454,8 +497,10 @@ def main():
             {"need": "confirm", "line": "press Enter", "name": "return", "frame": None, "window": {"pid": 1, "window_id": 2, "app": "Notes"}, "controls": ["Send", "Delete note\u2026", "Pay now"]},
             {"need": "confirm", "line": "press cmd+Backspace", "name": "cmd+delete", "frame": None, "window": {"pid": 1, "window_id": 2, "app": None}, "controls": []},
             {"need": "confirm", "line": "type \"hi\\n\"", "name": "return", "frame": None, "window": {"pid": 1, "window_id": 2, "app": "Forms"}, "controls": ["Send"]})],
+        "same_frame": [[a, b, loop.same_frame(a, b)] for a, b in FRAMES],
         "scenarios": {sc["name"]: run_scenario(sc) for sc in scenarios},
     }
+    clock_checks(scenarios)
     with open(os.path.join(HERE, "expected.json"), "w") as fh:
         json.dump(expected, fh, ensure_ascii=False, indent=1)
         fh.write("\n")
