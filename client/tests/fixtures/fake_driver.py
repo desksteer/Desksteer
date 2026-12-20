@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""A stand-in for the Driver in tests (standard library only). It never touches a desktop.
+
+It speaks the same JSON-RPC over stdio and answers from a canned, invented calculator window:
+
+    python3 fake_driver.py [--log FILE]
+
+Every tool call is appended to FILE as one JSON line {"tool": ..., "args": {...}}, so a test can check what was sent.
+The window keeps one piece of state, the number of actions it has received; the display shows that number.
+Some rows show an invented serial number and hardware UUID (MACHINE): the client is told to treat them as its machine's.
+
+`Fake` can also be used in-process (see expected.py), which is how the expected records of the loop tests are made.
+"""
+import base64
+import json
+import sys
+
+# Invented identifiers. The tests hand them to the client as "this machine's" serial number and hardware UUID; the
+# window below shows them, and no text that goes to the model may contain them.
+SERIAL, UUID = "ZK7Q2W9XLM4T", "0A1B2C3D-0000-4000-8000-00000000F00D"
+MACHINE = (SERIAL, UUID)
+JPEG = b"\xff\xd8 not a real picture \xff\xd9"
+WINDOWS = [
+    {"pid": 4242, "window_id": 77, "app_name": "Calculator", "title": "Calculator", "layer": 0, "bounds": {"x": 200, "y": 120, "width": 240, "height": 400}},
+    {"pid": 4242, "window_id": 78, "app_name": "Calculator", "title": "", "layer": 0, "bounds": {"x": 0, "y": 0, "width": 60, "height": 20}},
+    {"pid": 510, "window_id": 3, "app_name": "Notes", "title": "Shopping list", "layer": 0, "bounds": {"x": 500, "y": 80, "width": 600, "height": 500}},
+    {"pid": 99, "window_id": 1, "app_name": "Menu Extras", "title": "", "layer": 25, "bounds": {"x": 0, "y": 0, "width": 1440, "height": 24}},
+]
+ELEMENTS = [
+    {"element_index": 0, "role": "AXWindow", "title": "Calculator", "frame": {"x": 200, "y": 120, "w": 240, "h": 400}, "depth": 0},
+    {"element_index": 1, "role": "AXButton", "subrole": "AXCloseButton", "frame": {"x": 207, "y": 126, "w": 14, "h": 16}, "parent_index": 0, "depth": 1},
+    {"element_index": 2, "role": "AXButton", "subrole": "AXMinimizeButton", "frame": {"x": 227, "y": 126, "w": 14, "h": 16}, "parent_index": 0, "depth": 1},
+    {"element_index": 4, "role": "AXGroup", "description": "keypad", "frame": {"x": 200, "y": 220, "w": 240, "h": 300}, "parent_index": 0, "depth": 1},
+    {"element_index": 5, "role": "AXButton", "title": "7", "frame": {"x": 210, "y": 230, "w": 50, "h": 50}, "parent_index": 4, "depth": 2},
+    {"element_index": 6, "role": "AXButton", "title": "8", "frame": {"x": 270, "y": 230, "w": 50, "h": 50}, "parent_index": 4, "depth": 2},
+    {"element_index": 7, "role": "AXButton", "description": "Add", "frame": {"x": 330, "y": 230, "w": 50, "h": 50}, "parent_index": 4, "depth": 2},
+    {"element_index": 8, "role": "AXButton", "description": "Equals", "frame": {"x": 390, "y": 230, "w": 40, "h": 50}, "parent_index": 4, "depth": 2},
+    {"element_index": 9, "role": "AXButton", "title": "Clear", "frame": {"x": 210, "y": 290, "w": 50, "h": 50}, "parent_index": 4, "depth": 2},
+    {"element_index": 10, "role": "AXMenuBar", "frame": {"x": 0, "y": 0, "w": 1440, "h": 24}, "parent_index": 0, "depth": 1},
+    {"element_index": 11, "role": "AXMenuBarItem", "title": "File", "frame": {"x": 60, "y": 0, "w": 40, "h": 24}, "parent_index": 10, "depth": 2},
+    {"element_index": 12, "role": "AXButton", "title": "History", "frame": {"x": 210, "y": 600, "w": 50, "h": 30}, "parent_index": 4, "depth": 2},
+    {"element_index": 13, "role": "AXStaticText", "title": "Serial number", "value": "QX-0000-TEST", "frame": {"x": 210, "y": 350, "w": 220, "h": 20}, "parent_index": 4, "depth": 2},
+    {"element_index": 14, "role": "AXRow", "frame": {"x": 210, "y": 375, "w": 220, "h": 20}, "parent_index": 4, "depth": 2},
+    {"element_index": 15, "role": "AXStaticText", "value": "Memory", "frame": {"x": 210, "y": 375, "w": 110, "h": 20}, "parent_index": 14, "depth": 3},
+    {"element_index": 16, "role": "AXStaticText", "value": "MR", "frame": {"x": 320, "y": 375, "w": 110, "h": 20}, "parent_index": 14, "depth": 3},
+    {"element_index": 17, "role": "AXRow", "frame": {"x": 210, "y": 400, "w": 220, "h": 20}, "parent_index": 4, "depth": 2},
+    {"element_index": 18, "role": "AXStaticText", "value": "About", "frame": {"x": 210, "y": 400, "w": 60, "h": 20}, "parent_index": 17, "depth": 3},
+    {"element_index": 19, "role": "AXStaticText", "value": "Unit " + SERIAL, "frame": {"x": 270, "y": 400, "w": 160, "h": 20}, "parent_index": 17, "depth": 3},
+    {"element_index": 20, "role": "AXStaticText", "title": "Build", "value": SERIAL + "-b2", "frame": {"x": 210, "y": 425, "w": 220, "h": 20}, "parent_index": 4, "depth": 2},
+    {"element_index": 21, "role": "AXRow", "frame": {"x": 210, "y": 450, "w": 220, "h": 20}, "parent_index": 4, "depth": 2},
+    {"element_index": 22, "role": "AXStaticText", "value": "About this invented calculator and its maker", "frame": {"x": 210, "y": 450, "w": 150, "h": 20}, "parent_index": 21, "depth": 3},
+    {"element_index": 23, "role": "AXStaticText", "value": SERIAL, "frame": {"x": 360, "y": 450, "w": 70, "h": 20}, "parent_index": 21, "depth": 3},
+    {"element_index": 24, "role": "AXButton", "title": "Stuck", "parent_index": 4, "depth": 2},
+]
+TREE = """- [0] AXWindow "Calculator" [id=main]
+  - [1] AXButton (close button) [actions=AXPress]
+  - [2] AXButton (minimize button) [actions=AXPress]
+  - AXStaticText = "{display}"
+  - [4] AXGroup (keypad)
+    - [5] AXButton "7" [actions=AXPress]
+    - [6] AXButton "8" [actions=AXPress]
+    - [7] AXButton (Add) [actions=AXPress]
+    - [8] AXButton (Equals) [actions=AXPress]
+    - [9] AXButton "Clear" [actions=AXPress enabled=false]
+    - [12] AXButton "History" [actions=AXPress]
+    - [13] AXStaticText "Serial number" = "QX-0000-TEST"
+    - [14] AXRow
+      - [15] AXStaticText = "Memory"
+      - [16] AXStaticText = "MR"
+    - [17] AXRow
+      - [18] AXStaticText = "About"
+      - [19] AXStaticText = "Unit {serial}"
+      - AXStaticText = "Hardware UUID {uuid}"
+    - [20] AXStaticText "Build" = "{serial}-b2"
+    - [21] AXRow
+      - [22] AXStaticText = "About this invented calculator and its maker"
+      - [23] AXStaticText = "{serial}"
+    - [24] AXButton "Stuck" [actions=AXPress]
+  - [10] AXMenuBar
+    - [11] AXMenuBarItem "File"
+"""
+SENT = {"effect": "sent", "delivery": "event"}
+
+
+class RpcError(Exception):
+    pass
+
+
+class Fake:
+    def __init__(self, log_path=None):
+        self.log_path, self.log, self.actions, self.reads, self.seen = log_path, [], 0, 0, 0
+
+    def tool(self, name, a):
+        self.log.append({"tool": name, "args": a})
+        if self.log_path:
+            with open(self.log_path, "a") as fh:
+                fh.write(json.dumps(self.log[-1]) + "\n")
+        if name == "list_windows":
+            return {"windows": WINDOWS}, None
+        if name == "launch_app":
+            if a.get("bundle_id") != "com.apple.calculator":
+                return None, "no app with the bundle id " + str(a.get("bundle_id"))
+            return {"name": "Calculator", "launch_state": {"pid": 4242}}, None
+        if name == "bring_to_front":
+            return dict(SENT), None
+        if name == "get_window_state":
+            if a.get("window_id") != 77:
+                return {"code": "window_not_found", "reason": "no window with this id"}, None
+            if "since" in a:
+                changed = self.actions != self.seen
+                diff = ("2 changes\n  ~ AXStaticText = \"%d\"   [id=display] [actions=AXShowMenu]\n  ~ [10] AXMenuBar\n  ~ [19] AXStaticText = \"Unit %s\"\n"
+                        % (self.actions, SERIAL) if changed else "")
+                return {"since_status": "diff", "tree_diff": diff}, None
+            self.reads, self.seen = self.reads + 1, self.actions
+            sc = {"snapshot_id": "s%d" % self.reads, "elements": ELEMENTS, "tree_markdown": TREE.format(display=self.actions, serial=SERIAL, uuid=UUID),
+                  "window_bounds": {"x": 200, "y": 120, "w": 240, "h": 400}}
+            if a.get("include_screenshot") is not False:
+                sc.update(screenshot_width=240, screenshot_height=400)
+            return sc, None
+        if name in ("click", "double_click"):
+            if str(a.get("element_token", "")).endswith((":12", ":24")):   # 24 has no frame: the client cannot fall back to a point
+                return {"code": "no_action", "effect": "refused", "reason": "the element takes no press action"}, None
+        if name == "type_text":
+            return {"code": "no_focused_text_input", "reason": "no text field has the focus"}, None
+        if name in ("click", "double_click", "press_key", "hotkey", "scroll"):
+            self.actions += 1
+            return dict(SENT), None
+        raise RpcError("unknown tool: " + name)
+
+    def handle(self, msg):
+        """one JSON-RPC message -> the answer, or None for a notification"""
+        if "id" not in msg:
+            return None
+        out = {"jsonrpc": "2.0", "id": msg["id"]}
+        if msg["method"] == "initialize":
+            out["result"] = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "fake-driver", "version": "0"}}
+        elif msg["method"] == "tools/call":
+            p = msg.get("params") or {}
+            try:
+                sc, error = self.tool(p.get("name"), p.get("arguments") or {})
+            except RpcError as e:
+                out["error"] = {"message": str(e), "code": -32602, "data": {"tool": p.get("name")}}
+                return out
+            if error:
+                out["result"] = {"isError": True, "content": [{"type": "text", "text": error}]}
+            else:
+                content = [{"type": "text", "text": "ok"}]
+                if "screenshot_width" in sc:
+                    content.append({"type": "image", "mimeType": "image/jpeg", "data": base64.b64encode(JPEG).decode()})
+                out["result"] = {"content": content, "structuredContent": sc}
+        else:
+            out["error"] = {"code": -32601, "message": "unknown method"}
+        return out
+
+
+def main():
+    fake = Fake(sys.argv[sys.argv.index("--log") + 1] if "--log" in sys.argv else None)
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        out = fake.handle(json.loads(line))
+        if out is not None:
+            # a notification first: the client has to skip lines that do not answer its request
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/message", "params": {"level": "info"}}) + "\n")
+            sys.stdout.write(json.dumps(out) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

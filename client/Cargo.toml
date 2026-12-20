@@ -1,0 +1,26 @@
+[package]
+name = "desksteer"
+version = "0.0.1"
+edition = "2021"
+license = "Apache-2.0"
+description = "A real-time computer-use client for open models"
+publish = false
+
+[lib]
+name = "desksteer"
+path = "src/lib.rs"
+
+[[bin]]
+name = "desksteer"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", default-features = false, features = ["std"] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+# Held at 3.5: from 3.6 the `rustls` feature builds aws-lc-rs instead of ring. See DEPENDENCIES.md.
+ureq = { version = "~3.5.2", default-features = false, features = ["rustls"] }
+
+# No debug information for the dependencies: it is most of the size of the build directory, and the client's own code
+# keeps its own.
+[profile.dev.package."*"]
+debug = false

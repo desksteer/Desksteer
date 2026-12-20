@@ -97,14 +97,20 @@ def parse(line: str):
     return ("done", [unquote(rest) or ""])
 
 
-def from_toolcall(buf: list[str]):
-    """the model's tool-call spelling -> a parsed command, or None"""
+def _toolcall(buf: list[str]):
+    """name, numbers and first text of a tool call"""
     name = {"left_click": "click", "doubleclick": "double", "double_click": "double", "key": "press", "hotkey": "press", "write": "type", "finish": "done",
             "sleep": "wait"}.get(buf[0].lower(), buf[0].lower())
     body = "\n".join(buf[1:])
     pv = re.findall(r"<parameter=([^>]*)>\s*(.*?)\s*(?:</parameter>|$)", body, re.S)
     nums = [float(x) for k, v in pv for x in ([k] if re.fullmatch(r"-?\d+(?:\.\d+)?", k.strip()) else []) + re.findall(r"-?\d+(?:\.\d+)?", v)]
     text = next((v for k, v in pv if v.strip()), "")
+    return name, nums, text
+
+
+def from_toolcall(buf: list[str]):
+    """the model's tool-call spelling -> a parsed command, or None"""
+    name, nums, text = _toolcall(buf)
     if name in ("click", "double"):
         return (name, nums[:2]) if len(nums) >= 2 else None
     if name == "scroll":
@@ -118,3 +124,12 @@ def from_toolcall(buf: list[str]):
     if name == "done":
         return ("done", [text])
     return None
+
+
+def toolcall_line(buf: list[str], c) -> str:
+    """the plain command line a tool call stands for: what is recorded and fed back for it"""
+    if c[0] == "reject":                                     # only a key press can be rejected: the line the parser was given, on one line
+        name, _, text = _toolcall(buf)
+        return " ".join(f"{name} {text}".split())
+    arg = f'"{c[1][0]}"' if c[0] in ("type", "done") else " ".join(f"{x:g}" if isinstance(x, float) else str(x) for x in c[1])
+    return f"{c[0]} {arg}"

@@ -3,6 +3,9 @@
 Cua Driver is installed separately and is not bundled. By default the local app is used; DESKSTEER_DRIVER_CMD overrides the
 command (for example an ssh prefix to reach a test account). Telemetry and update checks of the Driver are switched off for
 the processes started here.
+
+The machine's hardware serial number and hardware UUID are read once when the Driver is started (`ioreg`, read-only) and
+replaced by "[hidden]" in every text made here for the model: element rows, names, values, window changes.
 """
 from __future__ import annotations
 
@@ -21,6 +24,8 @@ KIND = {"AXStaticText": "text", "AXTextArea": "textarea", "AXTextField": "field"
         "AXRadioButton": "radio", "AXSlider": "slider", "AXImage": "image", "AXRow": "row", "AXCell": "cell", "AXButton": "button", "AXLink": "link"}
 MAX_ROWS = 150
 WINDOW_BUTTONS = {"AXCloseButton", "AXMinimizeButton", "AXFullScreenButton", "AXZoomButton"}   # title-bar buttons: unnamed in the tree, never offered
+HIDDEN = "[hidden]"
+MACHINE_IDS = ("IOPlatformSerialNumber", "IOPlatformUUID")   # the hardware serial number and the hardware UUID
 code_of = lambda i: chr(97 + i // 26) + chr(97 + i % 26)  # noqa: E731   element ids are two letters: numeric ids collide with digit labels
 index_of = lambda c: (ord(c[0]) - 97) * 26 + ord(c[1]) - 97  # noqa: E731
 
@@ -30,8 +35,33 @@ def kind_of(e: dict) -> str:
     return KIND.get(r, r[2:].lower())
 
 
+def parse_machine_ids(text: str) -> tuple[str, ...]:
+    """the identifiers in the output of `ioreg -rd1 -c IOPlatformExpertDevice`; very short values are left out, they would hide ordinary text"""
+    found = (re.search(r'"%s" = "([^"]*)"' % k, text) for k in MACHINE_IDS)
+    return tuple(m[1] for m in found if m and len(m[1]) >= 6)
+
+
+def machine_ids(program: str = "/usr/sbin/ioreg") -> tuple[str, ...]:
+    """this machine's hardware serial number and hardware UUID, read once at start-up; () when they cannot be read"""
+    try:
+        out = subprocess.run([program, "-rd1", "-c", "IOPlatformExpertDevice"], stdin=subprocess.DEVNULL, capture_output=True).stdout
+        return parse_machine_ids(out.decode(errors="replace"))
+    except OSError:
+        return ()
+
+
+def hide(s: str, hidden) -> str:
+    """`s` with every exact occurrence of a hidden string replaced: these strings never go to the model"""
+    for x in hidden:
+        if x:
+            s = s.replace(x, HIDDEN)
+    return s
+
+
 class Driver:
-    def __init__(self, cmd: str | None = None):
+    def __init__(self, cmd: str | None = None, hidden=None):
+        """`hidden`: strings that never go to the model; by default this machine's hardware serial number and UUID"""
+        self.hidden = machine_ids() if hidden is None else tuple(hidden)
         cmd = cmd or os.environ.get("DESKSTEER_DRIVER_CMD", DEFAULT_CMD)
         self.p = subprocess.Popen(shlex.split(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={**os.environ, **QUIET})
         self.n = 0
@@ -103,6 +133,7 @@ class Win:
         self.drv, self.pid, self.wid, self.app_name = drv, w["pid"], w["window_id"], w.get("app_name")
         self.P = {"pid": self.pid, "window_id": self.wid}
         self.sid, self.els, self.md, self.bounds, self.size = None, [], "", w["bounds"], (0, 0)
+        self.hidden = tuple(drv.hidden)                      # strings that never go to the model, from the Driver this window is read with
 
     def observe(self, image: bool = True):
         """one Driver read: screenshot (JPEG) + elements + tree. -> (jpeg | None, w, h, ms)"""
@@ -125,7 +156,7 @@ class Win:
             return ""
         sc, _, _ = self.drv.call("get_window_state", dict(self.P, since=self.sid, include_screenshot=False, max_elements=400))
         d = sc.get("tree_diff") or ""
-        rows = [clean(x) for x in d.split("\n")[1:] if x.strip() and "AXMenuBar" not in x]
+        rows = [clean(hide(x, self.hidden)) for x in d.split("\n")[1:] if x.strip() and "AXMenuBar" not in x]
         return "; ".join(r for r in rows if r)[:400] if rows else ("no change" if sc.get("since_status") == "diff" else "")
 
     def el(self, i: int) -> dict | None:
@@ -140,10 +171,11 @@ class Win:
         return False
 
     def name_of(self, e: dict) -> str:
+        """the element's name as the model may see it (hidden strings are replaced before anything is cut to length)"""
         n = e.get("label") or e.get("title") or e.get("description") or e.get("value") or e.get("placeholder") or ""
         if not n and e.get("role") in ("AXRow", "AXCell"):
-            n = " ".join(str(c.get("label") or c.get("value") or "") for c in self.els if c.get("parent_index") == e.get("element_index"))[:60]
-        return str(n).replace("‎", "").strip()
+            n = hide(" ".join(str(c.get("label") or c.get("value") or "") for c in self.els if c.get("parent_index") == e.get("element_index")), self.hidden)[:60]
+        return hide(str(n), self.hidden).replace("‎", "").strip()
 
     def centre(self, e: dict) -> tuple[float, float] | None:
         """centre of an element in window-screenshot pixels"""
@@ -181,11 +213,11 @@ class Win:
             if role.startswith("AXMenuBar"):
                 skip_depth = depth
                 continue
-            name = (title or desc or "").replace("‎", "")
+            name = hide(title or desc or "", self.hidden).replace("‎", "")
             ph = re.search(r'placeholder="([^"]*)"', attrs)
             if not name and ph:
-                name = ph[1]
-            val = (value or "").replace("‎", "")
+                name = hide(ph[1], self.hidden)
+            val = hide(value or "", self.hidden).replace("‎", "")
             if idx is None:
                 if role == "AXStaticText" and val:
                     out.append(f'text "{val[:80]}"')
@@ -202,7 +234,7 @@ class Win:
             if c and w and h and not (0 <= c[0] <= w and 0 <= c[1] <= h):
                 pos = " (not visible, scroll)"
             if "serial" in name.lower() or "序列号" in name:      # hardware serial numbers never go to the model
-                val = "[hidden]"
+                val = HIDDEN
             out.append(f'#{code_of(int(idx))} {KIND.get(role, role[2:].lower())} "{name[:48]}"' + (f' = "{val[:80]}"' if val and val != name else "")
                        + (" (disabled)" if "enabled=false" in attrs else "") + pos)
         return "\n".join(out[:MAX_ROWS])

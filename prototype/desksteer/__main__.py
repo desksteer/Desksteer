@@ -1,17 +1,44 @@
-"""python -m desksteer run --app com.apple.calculator "compute 47 + 58"
+"""Command line of the prototype.
 
-Opens (or reuses) one window of the app, makes it the key window, and runs the loop on it. Environment: see engine.py and driver.py.
+    python3 -m desksteer windows [--json]                               the windows a task can be given
+    python3 -m desksteer run --app com.apple.calculator "compute 47 + 58"   open (or reuse) a window of the app and work in it
+    python3 -m desksteer run --window PID:WINDOW_ID "..."               work in a window that is already open
+
+With --events every step is printed as one JSON object per line (this is what the menu-bar app reads). SIGINT or SIGTERM
+stops the task: nothing more is sent to the desktop after the signal. Environment: see engine.py and driver.py.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import plistlib
+import signal
+import subprocess
+import sys
 import time
 
 from .driver import Driver, Win
 from .engine import Engine
 from .loop import run_task
 from .policy import policy_for
+
+
+def bundle_of(pid: int) -> str:
+    """bundle id of a running app, read from the Info.plist of the app its executable sits in ("" when there is none)"""
+    try:
+        exe = subprocess.run(["/bin/ps", "-o", "comm=", "-p", str(pid)], capture_output=True, timeout=5).stdout.decode().strip()
+        k = exe.rfind(".app/")
+        if k < 0:
+            return ""
+        with open(exe[: k + 4] + "/Contents/Info.plist", "rb") as fh:
+            return str(plistlib.load(fh).get("CFBundleIdentifier") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def list_windows(drv: Driver) -> list[dict]:
+    return [{"pid": w["pid"], "window_id": w["window_id"], "app": w.get("app_name") or "", "title": w.get("title") or "", "width": w["bounds"]["width"], "height": w["bounds"]["height"]}
+            for w in drv.windows() if w["bounds"]["width"] > 120 and w["bounds"]["height"] > 80]
 
 
 def open_window(drv: Driver, bundle_id: str, urls: list[str] | None = None, title: str | None = None, tries: int = 25) -> Win | None:
@@ -23,32 +50,69 @@ def open_window(drv: Driver, bundle_id: str, urls: list[str] | None = None, titl
         ws = [w for w in drv.windows() if w["bounds"]["width"] > 120 and (title is None or w.get("title") == title)
               and ((pid and w["pid"] == pid) or (name and w.get("app_name") == name) or w["window_id"] not in before)]
         if ws:
-            win = Win(drv, ws[0])
-            drv.call("bring_to_front", dict(win.P))          # keys reach the app only when its window is the key window
-            time.sleep(0.4)
-            return win
+            return front(drv, Win(drv, ws[0]))
         time.sleep(0.3)
     return None
+
+
+def front(drv: Driver, win: Win) -> Win:
+    drv.call("bring_to_front", dict(win.P))                  # keys reach the app only when its window is the key window
+    time.sleep(0.4)
+    return win
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(prog="desksteer")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    w = sub.add_parser("windows", help="list the windows a task can be given")
+    w.add_argument("--json", action="store_true")
     r = sub.add_parser("run", help="run one task on one app window")
-    r.add_argument("--app", required=True, help="bundle id, for example com.apple.calculator")
-    r.add_argument("--open", action="append", default=[], help="a file or folder to open with the app")
+    g = r.add_mutually_exclusive_group(required=True)
+    g.add_argument("--app", help="bundle id, for example com.apple.calculator")
+    g.add_argument("--window", help="PID:WINDOW_ID of an open window, as printed by `windows`")
+    r.add_argument("--open", action="append", default=[], help="with --app: a file or folder to open")
     r.add_argument("--endpoint")
     r.add_argument("--model")
+    r.add_argument("--events", action="store_true", help="print one JSON object per step")
     r.add_argument("task")
     a = ap.parse_args()
-    eng, drv = Engine(a.endpoint, a.model), Driver()
+    drv = Driver()
     try:
-        win = open_window(drv, a.app, a.open or None)
-        if win is None:
-            raise SystemExit(f"no window of {a.app} appeared")
-        out = run_task(eng, drv, win, policy_for(a.app), a.task,
-                       on_event=lambda kind, row: print(f"  {row['line']}" + (f"   [not sent: {row['why']}]" if row.get("why") else "")) if kind == "command" else None)
-        print(json.dumps({k: out[k] for k in ("stop", "n_turns", "actions", "refused", "first_action_ms", "done_said")}, ensure_ascii=False))
+        if a.cmd == "windows":
+            ws = list_windows(drv)
+            if a.json:
+                print(json.dumps(ws, ensure_ascii=False))
+            else:
+                for x in ws:
+                    print(f'{x["pid"]}:{x["window_id"]}\t{x["app"]}\t{x["title"]}')
+            return
+        stop = {"now": False}
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, lambda *_: stop.update(now=True))
+
+        def emit(kind: str, data: dict) -> None:
+            if a.events:
+                print(json.dumps({"event": kind, **{k: v for k, v in data.items() if k not in ("got_ms", "exec_ms")}}, ensure_ascii=False), flush=True)
+            elif kind == "command":
+                print(f"  {data['line']}" + (f"   [not sent: {data['why']}]" if data.get("why") else ""), flush=True)
+
+        eng = Engine(a.endpoint, a.model)
+        if a.window:
+            pid, wid = (int(x) for x in a.window.split(":"))
+            mine = next((x for x in drv.windows() if x["pid"] == pid and x["window_id"] == wid), None)
+            if mine is None:
+                emit("end", {"stop": "no such window"})
+                raise SystemExit(2)
+            win, bundle = front(drv, Win(drv, mine)), bundle_of(pid)
+        else:
+            win, bundle = open_window(drv, a.app, a.open or None), a.app
+            if win is None:
+                emit("end", {"stop": f"no window of {a.app} appeared"})
+                raise SystemExit(2)
+        emit("start", {"app": win.app_name, "bundle": bundle, "pid": win.pid, "window_id": win.wid, "model": eng.model, "endpoint": f"{eng.host}:{eng.port}", "read_only": policy_for(bundle).read_only})
+        out = run_task(eng, drv, win, policy_for(bundle), a.task, on_event=emit, should_stop=lambda: stop["now"])
+        if not a.events:
+            print(json.dumps({k: out[k] for k in ("stop", "n_turns", "actions", "refused", "first_action_ms", "done_said")}, ensure_ascii=False))
     finally:
         drv.close()
 

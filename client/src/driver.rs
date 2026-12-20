@@ -1,0 +1,701 @@
+//! Cua Driver (https://github.com/trycua/cua, MIT) over MCP on stdio: window reads, element rows for the model, hit testing.
+//!
+//! Cua Driver is installed separately and is not bundled. By default the local app is used; `DESKSTEER_DRIVER_CMD`
+//! overrides the command (for example an ssh prefix to reach a test account). Telemetry and update checks of the Driver
+//! are switched off for the processes started here.
+//!
+//! The machine's hardware serial number and hardware UUID are read once when the Driver is started (`ioreg`, read-only)
+//! and replaced by "[hidden]" in every text made here for the model: element rows, names, values, window changes.
+//!
+//! Port of `prototype/desksteer/driver.py`: the same tool calls with the same arguments, the same element rows.
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use crate::json::{first_truthy, py_eq, Json};
+use crate::text::{b64_decode, digit, head, is_space, is_word, lstrip, round, round1, strip};
+
+pub const DEFAULT_CMD: &str = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver mcp --legacy-mcp";
+const QUIET: [(&str, &str); 3] = [("CUA_TELEMETRY_ENABLED", "0"), ("CUA_DRIVER_RS_TELEMETRY_ENABLED", "0"), ("CUA_DRIVER_RS_UPDATE_CHECK", "0")];
+pub const MAX_ROWS: usize = 150;
+/// title-bar buttons: unnamed in the tree, never offered
+pub const WINDOW_BUTTONS: [&str; 4] = ["AXCloseButton", "AXMinimizeButton", "AXFullScreenButton", "AXZoomButton"];
+/// left-to-right mark: some labels carry it, the model never sees it
+const LRM: char = '\u{200e}';
+/// What the model reads in place of a string that never goes to it.
+pub const HIDDEN: &str = "[hidden]";
+/// The hardware serial number and the hardware UUID, as `ioreg` names them.
+const MACHINE_IDS: [&str; 2] = ["IOPlatformSerialNumber", "IOPlatformUUID"];
+const IOREG: &str = "/usr/sbin/ioreg";
+
+/// Element ids are two letters: numeric ids collide with digit labels.
+pub fn code_of(i: u64) -> String {
+    let letter = |n: u64| u32::try_from(97 + n).ok().and_then(char::from_u32).unwrap_or('?');
+    [letter(i / 26), letter(i % 26)].iter().collect()
+}
+
+pub fn index_of(code: &str) -> i64 {
+    let mut c = code.chars().map(|c| c as i64 - 97);
+    c.next().unwrap_or(0) * 26 + c.next().unwrap_or(0)
+}
+
+fn kind_of_role(role: &str) -> String {
+    match role {
+        "AXStaticText" => "text".into(),
+        "AXTextArea" => "textarea".into(),
+        "AXTextField" => "field".into(),
+        "AXCheckBox" => "checkbox".into(),
+        "AXPopUpButton" => "popup".into(),
+        "AXMenuButton" => "menubutton".into(),
+        "AXRadioButton" => "radio".into(),
+        "AXSlider" => "slider".into(),
+        "AXImage" => "image".into(),
+        "AXRow" => "row".into(),
+        "AXCell" => "cell".into(),
+        "AXButton" => "button".into(),
+        "AXLink" => "link".into(),
+        other => other.chars().skip(2).collect::<String>().to_lowercase(),
+    }
+}
+
+/// The short word for an element's role that the model sees ("button", "field", ...).
+pub fn kind_of(e: &Json) -> String {
+    kind_of_role(&first_truthy(&[e.get("role")]).map(Json::py_str).unwrap_or_default())
+}
+
+/// Split a command line into words the way a POSIX shell does (quotes and backslashes; no expansion of any kind).
+pub fn shell_split(cmd: &str) -> Result<Vec<String>, String> {
+    let (mut out, mut word, mut in_word) = (Vec::new(), String::new(), false);
+    let mut chars = cmd.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' | '\r' | '\n' => {
+                if in_word {
+                    out.push(std::mem::take(&mut word));
+                    in_word = false;
+                }
+            }
+            '\\' => {
+                word.push(chars.next().ok_or("no escaped character")?);
+                in_word = true;
+            }
+            '\'' => {
+                in_word = true;
+                loop {
+                    match chars.next().ok_or("no closing quotation")? {
+                        '\'' => break,
+                        c => word.push(c),
+                    }
+                }
+            }
+            '"' => {
+                in_word = true;
+                loop {
+                    match chars.next().ok_or("no closing quotation")? {
+                        '"' => break,
+                        '\\' => match chars.next().ok_or("no closing quotation")? {
+                            c @ ('"' | '\\') => word.push(c),
+                            c => {
+                                word.push('\\');
+                                word.push(c);
+                            }
+                        },
+                        c => word.push(c),
+                    }
+                }
+            }
+            c => {
+                word.push(c);
+                in_word = true;
+            }
+        }
+    }
+    if in_word {
+        out.push(word);
+    }
+    Ok(out)
+}
+
+/// The identifiers in the output of `ioreg -rd1 -c IOPlatformExpertDevice`. Very short values are left out: they would
+/// hide ordinary text.
+pub fn parse_machine_ids(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for key in MACHINE_IDS {
+        // re.search(r'"KEY" = "([^"]*)"', text)
+        let value = text.split_once(&format!("\"{key}\" = \"")).and_then(|(_, rest)| rest.split_once('"')).map(|(value, _)| value);
+        if let Some(value) = value.filter(|v| v.chars().count() >= 6) {
+            out.push(value.to_string());
+        }
+    }
+    out
+}
+
+/// This machine's hardware serial number and hardware UUID, read once at start-up; empty when they cannot be read
+/// (the rows named "serial" are hidden all the same).
+pub fn machine_ids() -> Vec<String> {
+    machine_ids_from(IOREG)
+}
+
+/// [`machine_ids`] with the program to ask: tests name one that does not exist.
+pub fn machine_ids_from(program: &str) -> Vec<String> {
+    match Command::new(program).args(["-rd1", "-c", "IOPlatformExpertDevice"]).stdin(Stdio::null()).stderr(Stdio::null()).output() {
+        Ok(out) => parse_machine_ids(&String::from_utf8_lossy(&out.stdout)),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// `s` with every exact occurrence of a hidden string replaced: these strings never go to the model.
+pub fn hide(s: &str, hidden: &[String]) -> String {
+    let mut s = s.to_string();
+    for x in hidden.iter().filter(|x| !x.is_empty()) {
+        s = s.replace(x.as_str(), HIDDEN);
+    }
+    s
+}
+
+/// The Driver process and the JSON-RPC conversation with it.
+pub struct Driver {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    stdout: BufReader<ChildStdout>,
+    n: i64,
+    /// strings that never go to the model: this machine's hardware serial number and hardware UUID
+    pub hidden: Vec<String>,
+}
+
+impl Driver {
+    /// Start the Driver. `cmd` overrides `DESKSTEER_DRIVER_CMD`, which overrides the installed app. The machine's
+    /// serial number and hardware UUID are read here, once.
+    pub fn new(cmd: Option<&str>) -> Result<Driver, String> {
+        Driver::with_hidden(cmd, machine_ids())
+    }
+
+    /// [`Driver::new`] with the strings to hide given instead of read from the machine.
+    pub fn with_hidden(cmd: Option<&str>, hidden: Vec<String>) -> Result<Driver, String> {
+        let cmd = match cmd {
+            Some(c) if !c.is_empty() => c.to_string(),
+            _ => std::env::var("DESKSTEER_DRIVER_CMD").unwrap_or_else(|_| DEFAULT_CMD.to_string()),
+        };
+        let words = shell_split(&cmd).map_err(|e| format!("cannot read the Driver command: {e}"))?;
+        let (program, args) = words.split_first().ok_or("the Driver command is empty")?;
+        let mut child = Command::new(program)
+            .args(args)
+            .envs(QUIET)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("cannot start the Driver ({program}): {e}"))?;
+        let (stdin, stdout) = (child.stdin.take(), child.stdout.take().map(BufReader::new));
+        let mut drv = Driver { child, stdin, stdout: stdout.ok_or("the Driver has no output")?, n: 0, hidden };
+        let client = Json::obj([("name", Json::from("desksteer")), ("version", Json::from("0"))]);
+        drv.rpc("initialize", Json::obj([("protocolVersion", Json::from("2025-06-18")), ("capabilities", Json::empty()), ("clientInfo", client)]))?;
+        drv.send(&Json::obj([("jsonrpc", Json::from("2.0")), ("method", Json::from("notifications/initialized")), ("params", Json::empty())]))?;
+        Ok(drv)
+    }
+
+    fn send(&mut self, m: &Json) -> Result<(), String> {
+        let closed = "the Driver connection closed (is Cua Driver installed, and does DESKSTEER_DRIVER_CMD point at it?)";
+        let stdin = self.stdin.as_mut().ok_or(closed)?;
+        stdin.write_all((m.dumps(true) + "\n").as_bytes()).and_then(|_| stdin.flush()).map_err(|_| closed.to_string())
+    }
+
+    fn rpc(&mut self, method: &str, params: Json) -> Result<Json, String> {
+        self.n += 1;
+        self.send(&Json::obj([("jsonrpc", Json::from("2.0")), ("id", Json::Int(self.n)), ("method", Json::from(method)), ("params", params)]))?;
+        loop {
+            let mut line = String::new();
+            let got = self.stdout.read_line(&mut line).map_err(|e| format!("cannot read from the Driver: {e}"))?;
+            if got == 0 {
+                return Err("the Driver connection closed (is Cua Driver installed, and does DESKSTEER_DRIVER_CMD point at it?)".into());
+            }
+            let d = Json::parse(&line).map_err(|e| format!("the Driver sent a line that is not JSON: {e}"))?;
+            if py_eq(d.get("id"), Some(&Json::Int(self.n))) {
+                return Ok(d);
+            }
+        }
+    }
+
+    /// One tool call -> (structured result, first image, ms). A refusal or tool error comes back as `{"code": ...}`
+    /// or `{"error": ...}`; `Err` means the conversation with the Driver itself broke.
+    pub fn call(&mut self, tool: &str, args: Json) -> Result<(Json, Option<Vec<u8>>, f64), String> {
+        let t = Instant::now();
+        let d = self.rpc("tools/call", Json::obj([("name", Json::from(tool)), ("arguments", args)]))?;
+        let ms = round1(t.elapsed().as_secs_f64() * 1000.0);
+        let r = match d.get("result") {
+            Some(r) if *r != Json::Null => r,
+            _ => {
+                let error = d.get("error").unwrap_or(&Json::Null).dumps(true);
+                return Ok((Json::obj([("error", Json::from(head(&error, 300)))]), None, ms));
+            }
+        };
+        let content = r.get("content").map(Json::items).unwrap_or_default();
+        let img = content.iter().find(|c| c.str_at("type") == Some("image")).map(|c| b64_decode(c.str_at("data").unwrap_or("")));
+        let mut sc = match r.get("structuredContent") {
+            Some(sc) if *sc != Json::Null => sc.clone(),
+            _ => {
+                let texts: Vec<&str> = content.iter().filter(|c| c.str_at("type") == Some("text")).map(|c| c.str_at("text").unwrap_or("")).collect();
+                Json::obj([("text", Json::from(head(&texts.join(" "), 600)))])
+            }
+        };
+        if r.get("isError").is_some_and(Json::truthy) && !sc.has("code") {
+            let text = sc.get("text").cloned().unwrap_or(Json::from("tool error"));
+            sc.set("error", text);
+        }
+        Ok((sc, img, ms))
+    }
+
+    /// The normal application windows (layer 0).
+    pub fn windows(&mut self) -> Result<Vec<Json>, String> {
+        let (sc, _, _) = self.call("list_windows", Json::empty())?;
+        Ok(sc.get("windows").map(Json::items).unwrap_or_default().iter().filter(|w| py_eq(w.get("layer"), Some(&Json::Int(0)))).cloned().collect())
+    }
+
+    /// Close the Driver's input and wait for it to leave; after five seconds it is killed.
+    pub fn close(&mut self) {
+        if self.stdin.take().is_none() {
+            return;
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// "" when the Driver sent the action, else a short reason.
+pub fn failed(sc: &Json) -> String {
+    if let Some(error) = sc.get("error") {
+        return head(&error.py_str(), 160).to_string();
+    }
+    if sc.str_at("effect") == Some("refused") || (sc.has("code") && !sc.has("delivery")) {
+        let why = first_truthy(&[sc.get("escalation").and_then(|e| e.get("reason")), sc.get("reason"), sc.get("summary")]).map(Json::py_str).unwrap_or_default();
+        let code = sc.get("code").map_or("refused".to_string(), Json::py_str);
+        return format!("{}: {}", code, head(&why, 160)).trim_matches([':', ' ']).to_string();
+    }
+    String::new()
+}
+
+/// One line of the Driver's tree diff, without ids and action lists.
+fn clean(s: &str) -> String {
+    // re.sub(r"\s*\[(?:id=|actions=|help=|custom_actions=)[^\]]*\]", "", s.strip())
+    let s = strip(s);
+    let mut kept = String::with_capacity(s.len());
+    let mut at = 0;
+    while at < s.len() {
+        let rest = &s[at..];
+        let bracket = lstrip(rest);
+        let tagged = ["[id=", "[actions=", "[help=", "[custom_actions="].iter().any(|p| bracket.starts_with(p));
+        match bracket.find(']') {
+            Some(close) if tagged => at = s.len() - bracket.len() + close + 1,
+            _ => {
+                let c = rest.chars().next().unwrap_or(' ');
+                kept.push(c);
+                at += c.len_utf8();
+            }
+        }
+    }
+    // re.sub(r"\s+", " ", ...)[:120]
+    let mut out = String::with_capacity(kept.len());
+    let mut in_space = false;
+    for c in kept.chars().filter(|c| *c != LRM) {
+        if is_space(c) {
+            if !in_space {
+                out.push(' ');
+            }
+            in_space = true;
+        } else {
+            out.push(c);
+            in_space = false;
+        }
+    }
+    head(&out, 120).to_string()
+}
+
+/// One row of the Driver's tree text.
+struct Row<'a> {
+    depth: usize,
+    idx: Option<u64>,
+    role: &'a str,
+    title: Option<&'a str>,
+    desc: Option<&'a str>,
+    value: Option<&'a str>,
+    attrs: &'a str,
+}
+
+/// `((?:[^"\\]|\\.)*)"` after an opening quote: (the text up to the closing quote, what follows it)
+fn quoted(s: &str) -> Option<(&str, &str)> {
+    let mut it = s.char_indices();
+    while let Some((i, c)) = it.next() {
+        match c {
+            '"' => return Some((&s[..i], &s[i + 1..])),
+            '\\' => match it.next() {
+                Some((_, next)) if next != '\n' => {}
+                _ => return None,
+            },
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `^(\s*)- (?:\[(\d+)\] )?(AX\w+)(?: "(title)")?(?: \((description)\))?(?: = "(value)")?(?: \[(attributes)\])?`
+fn parse_row(line: &str) -> Option<Row<'_>> {
+    let rest = lstrip(line);
+    let depth = line[..line.len() - rest.len()].chars().count();
+    let mut rest = rest.strip_prefix("- ")?;
+    let mut idx = None;
+    if let Some(r) = rest.strip_prefix('[') {
+        let digits: Vec<u32> = r.chars().map_while(digit).collect();
+        let n: usize = r.chars().take(digits.len()).map(char::len_utf8).sum();
+        if let (true, Some(after)) = (n > 0, r[n..].strip_prefix("] ")) {
+            idx = Some(digits.iter().fold(0u64, |v, d| v.saturating_mul(10).saturating_add(*d as u64)));
+            rest = after;
+        }
+    }
+    let n: usize = rest.strip_prefix("AX")?.chars().take_while(|c| is_word(*c)).map(char::len_utf8).sum();
+    if n == 0 {
+        return None;
+    }
+    let role = &rest[..2 + n];
+    let mut rest = &rest[2 + n..];
+    let (mut title, mut desc, mut value, mut attrs) = (None, None, None, "");
+    if let Some((t, after)) = rest.strip_prefix(" \"").and_then(quoted) {
+        title = Some(t);
+        rest = after;
+    }
+    if let Some((d, after)) = rest.strip_prefix(" (").and_then(|r| r.split_once(')')) {
+        desc = Some(d);
+        rest = after;
+    }
+    if let Some((v, after)) = rest.strip_prefix(" = \"").and_then(quoted) {
+        value = Some(v);
+        rest = after;
+    }
+    if let Some((a, _)) = rest.strip_prefix(" [").and_then(|r| r.rsplit_once(']')) {
+        attrs = a;
+    }
+    Some(Row { depth, idx, role, title, desc, value, attrs })
+}
+
+fn num(v: Option<&Json>) -> f64 {
+    v.and_then(Json::as_f64).unwrap_or(0.0)
+}
+
+/// One application window: what the model sees of it and how points map to its elements.
+pub struct Win {
+    pub pid: Json,
+    pub wid: Json,
+    pub app_name: Json,
+    /// snapshot id of the last read (null before the first one)
+    pub sid: Json,
+    pub els: Vec<Json>,
+    pub md: String,
+    pub bounds: Json,
+    /// screenshot width and height in pixels, as the Driver reported them
+    pub size: (Json, Json),
+    /// strings that never go to the model, from the Driver this window is read with
+    pub hidden: Vec<String>,
+}
+
+impl Win {
+    /// `w` is one entry of [`Driver::windows`], `hidden` that Driver's list of strings that never go to the model.
+    pub fn new(w: &Json, hidden: &[String]) -> Result<Win, String> {
+        let need = |k: &str| w.get(k).cloned().ok_or(format!("the window entry has no {k}"));
+        Ok(Win {
+            pid: need("pid")?,
+            wid: need("window_id")?,
+            app_name: w.get("app_name").cloned().unwrap_or(Json::Null),
+            sid: Json::Null,
+            els: Vec::new(),
+            md: String::new(),
+            bounds: need("bounds")?,
+            size: (Json::Int(0), Json::Int(0)),
+            hidden: hidden.to_vec(),
+        })
+    }
+
+    /// Arguments of a tool call aimed at this window: its process id and window id first, then `more`.
+    pub fn target<const N: usize>(&self, more: [(&str, Json); N]) -> Json {
+        let mut pairs = vec![("pid".to_string(), self.pid.clone()), ("window_id".to_string(), self.wid.clone())];
+        pairs.extend(more.into_iter().map(|(k, v)| (k.to_string(), v)));
+        Json::Obj(pairs)
+    }
+
+    /// One Driver read: screenshot (JPEG) + elements + tree. -> (jpeg, width, height, ms)
+    pub fn observe(&mut self, drv: &mut Driver, image: bool) -> Result<(Option<Vec<u8>>, Json, Json, f64), String> {
+        let mut a = self.target([("tree_format", Json::from("both")), ("max_elements", Json::Int(400))]);
+        if image {
+            a.set("screenshot_format", Json::from("jpeg"));
+            a.set("screenshot_quality", Json::Int(70));
+        } else {
+            a.set("include_screenshot", Json::Bool(false));
+        }
+        let (sc, img, ms) = drv.call("get_window_state", a)?;
+        let Some(sid) = sc.get("snapshot_id") else {
+            return Err(format!("window read failed: {}", head(&sc.dumps(false), 200)));
+        };
+        self.sid = sid.clone();
+        self.els = first_truthy(&[sc.get("elements")]).map(Json::items).unwrap_or_default().to_vec();
+        self.md = first_truthy(&[sc.get("tree_markdown")]).map(Json::py_str).unwrap_or_default();
+        if let Some(b) = first_truthy(&[sc.get("window_bounds")]) {
+            let pick = |long: &str, short: &str| b.get(long).or(b.get(short)).cloned().unwrap_or(Json::Null);
+            self.bounds = Json::obj([("x", pick("x", "x")), ("y", pick("y", "y")), ("width", pick("width", "w")), ("height", pick("height", "h"))]);
+        }
+        if image && img.as_ref().is_some_and(|i| !i.is_empty()) {
+            // the Python reads both keys without a default; a read with an image and no size counts as a failed read here
+            let side = |k: &str| sc.get(k).cloned().ok_or(format!("window read failed: no {k}"));
+            self.size = (side("screenshot_width")?, side("screenshot_height")?);
+        }
+        Ok((if image { img } else { None }, self.size.0.clone(), self.size.1.clone(), ms))
+    }
+
+    /// What changed since the last read, in the Driver's words (tree only).
+    pub fn diff(&self, drv: &mut Driver) -> Result<String, String> {
+        if !self.sid.truthy() {
+            return Ok(String::new());
+        }
+        let (sc, _, _) = drv.call("get_window_state", self.target([("since", self.sid.clone()), ("include_screenshot", Json::Bool(false)), ("max_elements", Json::Int(400))]))?;
+        let d = first_truthy(&[sc.get("tree_diff")]).map(Json::py_str).unwrap_or_default();
+        let rows: Vec<String> = d.split('\n').skip(1).filter(|x| !strip(x).is_empty() && !x.contains("AXMenuBar")).map(|x| clean(&hide(x, &self.hidden))).collect();
+        Ok(if rows.is_empty() {
+            if sc.str_at("since_status") == Some("diff") { "no change" } else { "" }.to_string()
+        } else {
+            head(&rows.iter().filter(|r| !r.is_empty()).map(String::as_str).collect::<Vec<_>>().join("; "), 400).to_string()
+        })
+    }
+
+    /// The element with this index in the last read.
+    pub fn el(&self, i: i64) -> Option<&Json> {
+        self.els.iter().find(|e| py_eq(e.get("element_index"), Some(&Json::Int(i))))
+    }
+
+    fn parent(&self, e: &Json) -> Option<&Json> {
+        let p = e.get("parent_index").filter(|p| **p != Json::Null)?;
+        self.els.iter().find(|x| py_eq(x.get("element_index"), Some(p)))
+    }
+
+    pub fn in_menubar(&self, e: Option<&Json>) -> bool {
+        let mut e = e;
+        // the walk is bounded so that a malformed tree (a parent loop) cannot hang the client
+        for _ in 0..=self.els.len() {
+            let Some(cur) = e else { return false };
+            if cur.get("role").map(Json::py_str).unwrap_or_default().starts_with("AXMenuBar") {
+                return true;
+            }
+            e = self.parent(cur);
+        }
+        false
+    }
+
+    /// The element's name as the model may see it (hidden strings are replaced before anything is cut to length).
+    pub fn name_of(&self, e: &Json) -> String {
+        let named = first_truthy(&[e.get("label"), e.get("title"), e.get("description"), e.get("value"), e.get("placeholder")]);
+        let n = match named {
+            Some(n) => n.py_str(),
+            None if matches!(e.str_at("role"), Some("AXRow") | Some("AXCell")) => {
+                let cells: Vec<String> = self
+                    .els
+                    .iter()
+                    .filter(|c| py_eq(c.get("parent_index"), e.get("element_index")))
+                    .map(|c| first_truthy(&[c.get("label"), c.get("value")]).map(Json::py_str).unwrap_or_default())
+                    .collect();
+                head(&hide(&cells.join(" "), &self.hidden), 60).to_string()
+            }
+            None => String::new(),
+        };
+        strip(&hide(&n, &self.hidden).replace(LRM, "")).to_string()
+    }
+
+    /// Centre of an element in window-screenshot pixels.
+    pub fn centre(&self, e: &Json) -> Option<(f64, f64)> {
+        let f = first_truthy(&[e.get("frame")])?;
+        if !self.bounds.get("width").is_some_and(Json::truthy) {
+            return None;
+        }
+        Some((f.num_at("x")? + f.num_at("w")? / 2.0 - self.bounds.num_at("x")?, f.num_at("y")? + f.num_at("h")? / 2.0 - self.bounds.num_at("y")?))
+    }
+
+    /// Deepest listed element under a window-local point.
+    pub fn hit(&self, px: f64, py: f64) -> Option<&Json> {
+        let (sx, sy) = (px + num(self.bounds.get("x")), py + num(self.bounds.get("y")));
+        let mut best: Option<&Json> = None;
+        for e in &self.els {
+            let Some(f) = first_truthy(&[e.get("frame")]) else { continue };
+            let (x, y, w, h) = (num(f.get("x")), num(f.get("y")), num(f.get("w")), num(f.get("h")));
+            let inside = x <= sx && sx <= x + w && y <= sy && sy <= y + h;
+            if inside && e.str_at("role") != Some("AXWindow") && best.is_none_or(|b| num(e.get("depth")) >= num(b.get("depth"))) {
+                best = Some(e);
+            }
+        }
+        best
+    }
+
+    pub fn has_text_input(&self) -> bool {
+        self.els.iter().any(|e| matches!(e.str_at("role"), Some("AXTextArea") | Some("AXTextField") | Some("AXComboBox") | Some("AXSearchField")))
+    }
+
+    /// Element list for the model: ids for actionable rows, plain text rows for what can only be read; the menu bar
+    /// and the window's title-bar buttons are left out.
+    pub fn rows(&self) -> String {
+        let (w, h) = if self.size.0.truthy() { (num(Some(&self.size.0)), num(Some(&self.size.1))) } else { (num(self.bounds.get("width")), num(self.bounds.get("height"))) };
+        let mut out: Vec<String> = Vec::new();
+        let mut skip_depth: Option<usize> = None;
+        for line in self.md.split('\n') {
+            let Some(m) = parse_row(line) else { continue };
+            if skip_depth.is_some_and(|d| m.depth > d) {
+                continue;
+            }
+            skip_depth = None;
+            if m.role.starts_with("AXMenuBar") {
+                skip_depth = Some(m.depth);
+                continue;
+            }
+            let mut name = hide([m.title, m.desc].into_iter().flatten().find(|s| !s.is_empty()).unwrap_or(""), &self.hidden).replace(LRM, "");
+            if name.is_empty() {
+                // re.search(r'placeholder="([^"]*)"', attrs)
+                if let Some(ph) = m.attrs.split_once("placeholder=\"").and_then(|(_, r)| r.split_once('"')) {
+                    name = hide(ph.0, &self.hidden);
+                }
+            }
+            let mut val = hide(m.value.unwrap_or(""), &self.hidden).replace(LRM, "");
+            let Some(idx) = m.idx else {
+                if m.role == "AXStaticText" && !val.is_empty() {
+                    out.push(format!("text \"{}\"", head(&val, 80)));
+                }
+                continue;
+            };
+            let e = i64::try_from(idx).ok().and_then(|i| self.el(i));
+            if e.is_some_and(|e| e.str_at("subrole").is_some_and(|s| WINDOW_BUTTONS.contains(&s))) {
+                continue;
+            }
+            if let (Some(e), true) = (e, name.is_empty()) {
+                name = self.name_of(e);
+            }
+            if ["AXWindow", "AXToolbar", "AXGroup", "AXScrollArea", "AXOutline", "AXSplitGroup"].contains(&m.role) && val.is_empty() {
+                continue;
+            }
+            let c = e.and_then(|e| self.centre(e)).filter(|_| w != 0.0 && h != 0.0);
+            let pos = match c {
+                Some((cx, cy)) if !(0.0 <= cx && cx <= w && 0.0 <= cy && cy <= h) => " (not visible, scroll)".to_string(),
+                Some((cx, cy)) => format!(" {} {}", round(cx / w * 1000.0), round(cy / h * 1000.0)),
+                None => String::new(),
+            };
+            if name.to_lowercase().contains("serial") || name.contains("序列号") {
+                val = HIDDEN.to_string(); // hardware serial numbers never go to the model
+            }
+            out.push(format!(
+                "#{} {} \"{}\"{}{}{}",
+                code_of(idx),
+                kind_of_role(m.role),
+                head(&name, 48),
+                if !val.is_empty() && val != name { format!(" = \"{}\"", head(&val, 80)) } else { String::new() },
+                if m.attrs.contains("enabled=false") { " (disabled)" } else { "" },
+                pos
+            ));
+        }
+        out.truncate(MAX_ROWS);
+        out.join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn element_codes() {
+        assert_eq!(code_of(0), "aa");
+        assert_eq!(code_of(27), "bb");
+        assert_eq!(code_of(399), "pj");
+        assert_eq!(index_of("aa"), 0);
+        assert_eq!(index_of("pj"), 399);
+    }
+
+    #[test]
+    fn shell_words() {
+        assert_eq!(shell_split("a  b\tc").unwrap(), ["a", "b", "c"]);
+        assert_eq!(shell_split("python3 'my script.py' --log \"a \\\"b\\\" \\x\" c\\ d ''").unwrap(), ["python3", "my script.py", "--log", "a \"b\" \\x", "c d", ""]);
+        assert!(shell_split("a 'b").is_err());
+        assert!(shell_split("a \\").is_err());
+        assert!(shell_split("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn tree_rows() {
+        let m = parse_row("    - [12] AXButton \"Save \\\"all\\\"\" (toolbar button) = \"on\" [actions=AXPress enabled=false]").unwrap();
+        assert_eq!((m.depth, m.idx, m.role), (4, Some(12), "AXButton"));
+        assert_eq!((m.title, m.desc, m.value, m.attrs), (Some("Save \\\"all\\\""), Some("toolbar button"), Some("on"), "actions=AXPress enabled=false"));
+        let m = parse_row("- AXStaticText = \"0\"").unwrap();
+        assert_eq!((m.depth, m.idx, m.role, m.title, m.value), (0, None, "AXStaticText", None, Some("0")));
+        let m = parse_row("- [3] AXTextField [placeholder=\"Search\"] trailing").unwrap();
+        assert_eq!((m.idx, m.attrs), (Some(3), "placeholder=\"Search\""));
+        let m = parse_row("- [4] AXButton \"unclosed").unwrap();
+        assert_eq!((m.role, m.title), ("AXButton", None));
+        assert!(parse_row("- [5]AXButton").is_none());
+        assert!(parse_row("* [5] AXButton").is_none());
+        assert!(parse_row("- Button").is_none());
+    }
+
+    #[test]
+    fn diff_rows_are_cleaned() {
+        assert_eq!(clean("  ~ [4] AXStaticText = \"15\" [id=display] [actions=AXPress, AXShowMenu]  "), "~ [4] AXStaticText = \"15\"");
+        assert_eq!(clean("+ AXButton \"a\u{200e}\"   [help=More  info] end [x=1]"), "+ AXButton \"a\" end [x=1]");
+        assert_eq!(clean("a [id=unclosed"), "a [id=unclosed");
+    }
+
+    #[test]
+    fn machine_identifiers() {
+        let out = "+-o Root  <class IOPlatformExpertDevice>\n    {\n      \"IOPlatformUUID\" = \"11111111-AAAA-4BBB-8CCC-222222222222\"\n      \"serial-number\" = <00>\n      \"IOPlatformSerialNumber\" = \"INVENTED0001\"\n    }\n";
+        assert_eq!(parse_machine_ids(out), ["INVENTED0001", "11111111-AAAA-4BBB-8CCC-222222222222"]);
+        assert_eq!(parse_machine_ids("\"IOPlatformSerialNumber\" = \"0\"\n\"IOPlatformUUID\" = \"\""), Vec::<String>::new(), "too short to hide");
+        assert_eq!(parse_machine_ids("\"IOPlatformSerialNumber\" = \"INVENTED0001"), Vec::<String>::new(), "no closing quote");
+        assert_eq!(parse_machine_ids(""), Vec::<String>::new());
+        // the lookup fails: nothing to hide by value, and no error
+        assert_eq!(machine_ids_from("/nonexistent/desksteer-test-ioreg"), Vec::<String>::new());
+    }
+
+    /// The real lookup on the machine that runs the tests. Only the shape is checked, and no message here may ever
+    /// carry a value: the identifiers of this machine are not to be printed anywhere.
+    #[test]
+    fn the_lookup_on_this_machine() {
+        let ids = machine_ids();
+        assert!(ids.len() <= 2);
+        assert!(ids.iter().all(|x| x.chars().count() >= 6));
+        if std::path::Path::new(IOREG).exists() {
+            assert!(!ids.is_empty(), "the lookup program is there, and no identifier was read");
+        }
+    }
+
+    #[test]
+    fn hidden_strings() {
+        let hidden = ["INVENTED0001".to_string(), String::new(), "11111111-AAAA".to_string()];
+        assert_eq!(hide("unit INVENTED0001, id 11111111-AAAA-4BBB, again INVENTED0001", &hidden), "unit [hidden], id [hidden]-4BBB, again [hidden]");
+        assert_eq!(hide("INVENTED000 invented0001", &hidden), "INVENTED000 invented0001", "exact occurrences only");
+        assert_eq!(hide("nothing", &[]), "nothing");
+    }
+
+    #[test]
+    fn failure_reasons() {
+        let f = |s: &str| failed(&Json::parse(s).unwrap());
+        assert_eq!(f(r#"{"effect": "sent", "delivery": "ax"}"#), "");
+        assert_eq!(f(r#"{"code": "ok", "delivery": "event"}"#), "");
+        assert_eq!(f(r#"{"error": "boom"}"#), "boom");
+        assert_eq!(f(r#"{"effect": "refused"}"#), "refused");
+        assert_eq!(f(r#"{"code": "no_focused_text_input", "reason": "nothing takes text"}"#), "no_focused_text_input: nothing takes text");
+        assert_eq!(f(r#"{"code": "blocked", "escalation": {"reason": "needs the user"}, "reason": "other"}"#), "blocked: needs the user");
+        assert_eq!(f(r#"{"effect": "refused", "summary": "not now"}"#), "refused: not now");
+    }
+}
