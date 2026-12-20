@@ -103,10 +103,14 @@ class Engine:
         yield "end", None
 
 
+CUT = "cut"                          # what on_line returns for a command after which the rest of the reply is not read
+
+
 def ask(eng: Engine, body: bytes, limit: int, on_line) -> dict:
     """Send one request and call on_line(line, ms) for every complete line as it arrives; stop after `limit` commands.
 
-    on_line returns True when the line counted as a command. `ms` is a function giving milliseconds since the request started.
+    on_line returns True when the line counted as a command, CUT when it counted and the reply must not be read any further
+    (the connection is dropped, as at the limit). `ms` is a function giving milliseconds since the request started.
     """
     t0 = time.perf_counter()
     ms = lambda: round((time.perf_counter() - t0) * 1000, 1)  # noqa: E731
@@ -122,8 +126,9 @@ def ask(eng: Engine, body: bytes, limit: int, on_line) -> dict:
             while "\n" in buf and not cut:
                 ln, buf = buf.split("\n", 1)
                 if ln.strip():
-                    n += bool(on_line(ln, ms))
-                    cut = n >= limit
+                    r = on_line(ln, ms)
+                    n += bool(r)
+                    cut = n >= limit or r == CUT
             if cut:
                 break
         elif ev == "end" and buf.strip() and not cut:

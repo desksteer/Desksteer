@@ -3,7 +3,7 @@
 mod common;
 
 use common::{delta, engine, expected, sse_reply, Endpoint, Reply, DONE, USAGE};
-use desksteer::engine::{ask, Engine, Event};
+use desksteer::engine::{ask, Engine, Event, Line};
 use desksteer::json::Json;
 
 fn deltas(events: &[Event]) -> String {
@@ -145,6 +145,30 @@ fn ask_drops_the_reply_at_the_command_limit() {
     assert!(endpoint.wait_hung_up(1), "the endpoint saw the client close the connection");
 }
 
+/// The line handler can end the reading itself: the reply is dropped after that line, as at the limit.
+#[test]
+fn ask_drops_the_reply_when_the_line_handler_says_so() {
+    let lines = ["this is prose\n", "click 1 2\n", "click 3 4\n", "click 5 6\n"];
+    let open = Reply::Sse { pieces: lines.iter().map(|l| delta(l).into_bytes()).collect(), pause_ms: 0, finish: false };
+    let endpoint = Endpoint::serve(vec![open]);
+    let mut eng = engine(&endpoint);
+    let mut seen = Vec::new();
+    let rec = ask(&mut eng, b"{}", 6, &mut |line, _| {
+        seen.push(line.to_string());
+        Ok(match line {
+            "click 3 4" => Line::Cut,
+            l if l.starts_with("click") => Line::Command,
+            _ => Line::Other,
+        })
+    })
+    .unwrap();
+    assert_eq!(seen, ["this is prose", "click 1 2", "click 3 4"], "nothing after that line is handed over");
+    assert_eq!((rec.get("cut"), rec.get("lines")), (Some(&Json::Bool(true)), Some(&Json::Int(2))));
+    assert_eq!(eng.drops, 1);
+    assert!(endpoint.wait_hung_up(1), "the endpoint saw the client close the connection");
+    assert_eq!((Line::from(true), Line::from(false)), (Line::Command, Line::Other));
+}
+
 #[test]
 fn an_error_from_the_line_handler_ends_the_request() {
     let endpoint = Endpoint::serve(vec![sse_reply("click 1 2\nclick 3 4\n", 5)]);
@@ -152,7 +176,7 @@ fn an_error_from_the_line_handler_ends_the_request() {
     let mut seen = 0;
     let out = ask(&mut eng, b"{}", 6, &mut |_, _| {
         seen += 1;
-        Err("the Driver went away".to_string())
+        Err::<bool, String>("the Driver went away".to_string())
     });
     assert_eq!((out.err().as_deref(), seen), (Some("the Driver went away"), 1));
 }

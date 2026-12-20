@@ -5,7 +5,7 @@ mod common;
 
 use common::{call_lines, expected, fake_driver, fake_driver_cmd, log_file, machine, secret};
 use desksteer::agent_loop::execute;
-use desksteer::driver::{failed, hide, kind_of, parse_machine_ids, Driver, Win};
+use desksteer::driver::{failed, hide, is_secure, kind_of, parse_machine_ids, Driver, Win};
 use desksteer::grammar::{parse, Command, Kind, Parsed};
 use desksteer::json::Json;
 use desksteer::policy::policy_for;
@@ -143,6 +143,58 @@ fn without_the_identifiers_only_rows_named_serial_are_hidden() {
     assert_eq!(Json::Arr(names).dumps(false), facts.get("names").unwrap().dumps(false));
     drv.call("click", win.target([("x", Json::Int(1)), ("y", Json::Int(1))])).unwrap();
     assert_eq!(win.diff(&mut drv).unwrap(), facts.str_at("diff").unwrap());
+    drv.close();
+    let _ = std::fs::remove_file(&log);
+}
+
+/// What a password field holds is in no text made from a read: not as a value, not as a name, not in the changes of
+/// the window, and not where another element repeats it. The same texts as the prototype makes.
+#[test]
+fn what_a_password_field_holds_is_never_read_out() {
+    let (mut drv, log) = start("password-fields");
+    let mut win = common::window_of(&mut drv, Some("510:3"));
+    win.observe(&mut drv, true).unwrap();
+    let want = expected();
+    let facts = want.get("note").unwrap();
+    let (rows, password) = (win.rows(), common::password());
+    assert_eq!(rows, facts.str_at("rows").unwrap());
+    // by subrole and by role; a field that is not a password field keeps its value
+    for row in ["#ab field \"Account\" = \"sam@example.org\" 283 104", "#ac field \"Password\" = \"[hidden]\" 283 184", "#ad securetextfield \"\" = \"[hidden]\" 283 264"] {
+        assert!(rows.lines().any(|r| r == row), "the rows lack: {row}");
+    }
+    // the fake window does hold the values: the long one is hidden wherever it turns up from now on
+    assert!(win.els.iter().any(|e| e.str_at("value") == Some(password.as_str())) && win.els.iter().any(|e| e.str_at("value") == Some("~7~")));
+    assert_eq!(Json::arr(win.hidden.iter().map(|h| Json::from(h.as_str()))).dumps(false), facts.get("hidden").unwrap().dumps(false));
+    assert!(win.hidden.contains(&password) && !win.hidden.iter().any(|h| h == "~7~"), "a value of fewer than {} characters is hidden where it stands only", desksteer::driver::SECRET_MIN);
+    let names: Vec<Json> = win.els.iter().map(|e| Json::arr([e.get("element_index").unwrap().clone(), Json::from(win.name_of(e)), Json::Bool(is_secure(Some(e)))])).collect();
+    assert_eq!(Json::Arr(names).dumps(false), facts.get("names").unwrap().dumps(false));
+    assert_eq!(win.name_of(win.el(3).unwrap()), "", "a password field without a label has no name: its value is not one");
+    assert!(!is_secure(None) && !is_secure(win.el(1)) && is_secure(win.el(2)) && is_secure(win.el(3)));
+    // The window changes, and the field holds another value from the next read on (the user entered one). The loop
+    // asks for the changes, reads the window, and only then makes the line: the new value is hidden in it as well,
+    // also where a row without an id repeats it. A line made before the read could not know it.
+    drv.call("click", win.target([("x", Json::Int(1)), ("y", Json::Int(1))])).unwrap();
+    let next = want.str_at("new_password").unwrap();
+    let since = win.since(&mut drv).unwrap();
+    let early = win.changes(since.as_ref());
+    assert_eq!(early, facts.str_at("diff_before_the_read").unwrap());
+    assert!(early.contains(&format!("last entry {next}")) && early.contains("~ [2] AXTextField \"Password\" = \"[hidden]\""));
+    win.observe(&mut drv, false).unwrap();
+    let diff = win.changes(since.as_ref());
+    assert_eq!(diff, facts.str_at("diff").unwrap());
+    assert!(diff.contains("~ [3] AXSecureTextField = \"[hidden]\"") && diff.contains("last entry [hidden]"));
+    assert_eq!(Json::arr(win.hidden.iter().map(|h| Json::from(h.as_str()))).dumps(false), facts.get("hidden_after").unwrap().dumps(false));
+    // a further read does not add the same value twice
+    win.observe(&mut drv, false).unwrap();
+    assert_eq!((win.hidden.iter().filter(|h| **h == password).count(), win.hidden.iter().filter(|h| *h == next).count()), (1, 1));
+    for text in [&rows, &diff, &win.rows()] {
+        assert!(!text.contains(&password) && !text.contains(&password[..6]) && !text.contains(next) && !text.contains("~7~"));
+    }
+    // a row that says it is a password field loses its value even when its number is not one of the last read
+    win.els.clear();
+    assert_eq!(win.changes(since.as_ref()), "~ AXStaticText = \"1 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"");
+    win.hidden.clear();
+    assert_eq!(win.changes(since.as_ref()), format!("~ AXStaticText = \"1 steps\"; ~ [2] AXTextField \"Password\" = \"{next}\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry {next}\""));
     drv.close();
     let _ = std::fs::remove_file(&log);
 }

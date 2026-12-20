@@ -6,6 +6,9 @@ the processes started here.
 
 The machine's hardware serial number and hardware UUID are read once when the Driver is started (`ioreg`, read-only) and
 replaced by "[hidden]" in every text made here for the model: element rows, names, values, window changes.
+
+The value of a password field (role or subrole AXSecureTextField) is treated the same way: it is never a name, never a
+value in a row or in a window change, and every value seen in a read joins the strings that are replaced everywhere.
 """
 from __future__ import annotations
 
@@ -25,6 +28,8 @@ KIND = {"AXStaticText": "text", "AXTextArea": "textarea", "AXTextField": "field"
 MAX_ROWS = 150
 WINDOW_BUTTONS = {"AXCloseButton", "AXMinimizeButton", "AXFullScreenButton", "AXZoomButton"}   # title-bar buttons: unnamed in the tree, never offered
 HIDDEN = "[hidden]"
+SECURE = "AXSecureTextField"         # a password field: on macOS a text field with this subrole
+SECRET_MIN = 4                       # a password field's value shorter than this is hidden where it stands, but not searched for in other text
 MACHINE_IDS = ("IOPlatformSerialNumber", "IOPlatformUUID")   # the hardware serial number and the hardware UUID
 code_of = lambda i: chr(97 + i // 26) + chr(97 + i % 26)  # noqa: E731   element ids are two letters: numeric ids collide with digit labels
 index_of = lambda c: (ord(c[0]) - 97) * 26 + ord(c[1]) - 97  # noqa: E731
@@ -33,6 +38,11 @@ index_of = lambda c: (ord(c[0]) - 97) * 26 + ord(c[1]) - 97  # noqa: E731
 def kind_of(e: dict) -> str:
     r = str(e.get("role") or "")
     return KIND.get(r, r[2:].lower())
+
+
+def is_secure(e: dict | None) -> bool:
+    """a password field"""
+    return e is not None and SECURE in (e.get("role"), e.get("subrole"))
 
 
 def parse_machine_ids(text: str) -> tuple[str, ...]:
@@ -133,7 +143,7 @@ class Win:
         self.drv, self.pid, self.wid, self.app_name = drv, w["pid"], w["window_id"], w.get("app_name")
         self.P = {"pid": self.pid, "window_id": self.wid}
         self.sid, self.els, self.md, self.bounds, self.size = None, [], "", w["bounds"], (0, 0)
-        self.hidden = tuple(drv.hidden)                      # strings that never go to the model, from the Driver this window is read with
+        self.hidden = tuple(drv.hidden)                      # strings that never go to the model: the Driver's, then what password fields held
 
     def observe(self, image: bool = True):
         """one Driver read: screenshot (JPEG) + elements + tree. -> (jpeg | None, w, h, ms)"""
@@ -143,6 +153,10 @@ class Win:
         if "snapshot_id" not in sc:
             raise RuntimeError(f"window read failed: {json.dumps(sc, ensure_ascii=False)[:200]}")
         self.sid, self.els, self.md = sc["snapshot_id"], sc.get("elements") or [], sc.get("tree_markdown") or ""
+        for e in self.els:                                   # what a password field holds is hidden from now on, wherever it turns up
+            v = str(e.get("value") or "") if is_secure(e) else ""
+            if len(v) >= SECRET_MIN and v not in self.hidden:
+                self.hidden += (v,)
         if sc.get("window_bounds"):
             b = sc["window_bounds"]
             self.bounds = {"x": b.get("x"), "y": b.get("y"), "width": b.get("width", b.get("w")), "height": b.get("height", b.get("h"))}
@@ -152,12 +166,30 @@ class Win:
 
     def diff(self) -> str:
         """what changed since the last read, in the Driver's words (tree only)"""
+        return self.changes(self.since())
+
+    def since(self) -> dict | None:
+        """ask the Driver what changed since the last read (None before the first read); `changes` makes the line of it"""
         if not self.sid:
-            return ""
+            return None
         sc, _, _ = self.drv.call("get_window_state", dict(self.P, since=self.sid, include_screenshot=False, max_elements=400))
+        return sc
+
+    def changes(self, sc: dict | None) -> str:
+        """the Driver's answer to `since` in one line. The loop makes the line after the next read, so that what a password
+        field holds by then (the user may just have entered it) is hidden in it as well."""
+        if sc is None:
+            return ""
         d = sc.get("tree_diff") or ""
-        rows = [clean(hide(x, self.hidden)) for x in d.split("\n")[1:] if x.strip() and "AXMenuBar" not in x]
+        rows = [clean(hide(self._no_secret(x), self.hidden)) for x in d.split("\n")[1:] if x.strip() and "AXMenuBar" not in x]
         return "; ".join(r for r in rows if r)[:400] if rows else ("no change" if sc.get("since_status") == "diff" else "")
+
+    def _no_secret(self, row: str) -> str:
+        """a row of a window change without its value when the row is a password field: one of the last read, or by its role"""
+        m = re.search(r"\[(\d+)\]", row)
+        if SECURE in row or (m and is_secure(self.el(int(m[1])))):
+            return re.sub(r' = "(?:[^"\\]|\\.)*"', f' = "{HIDDEN}"', row)
+        return row
 
     def el(self, i: int) -> dict | None:
         return next((e for e in self.els if e.get("element_index") == i), None)
@@ -172,7 +204,7 @@ class Win:
 
     def name_of(self, e: dict) -> str:
         """the element's name as the model may see it (hidden strings are replaced before anything is cut to length)"""
-        n = e.get("label") or e.get("title") or e.get("description") or e.get("value") or e.get("placeholder") or ""
+        n = e.get("label") or e.get("title") or e.get("description") or (None if is_secure(e) else e.get("value")) or e.get("placeholder") or ""
         if not n and e.get("role") in ("AXRow", "AXCell"):
             n = hide(" ".join(str(c.get("label") or c.get("value") or "") for c in self.els if c.get("parent_index") == e.get("element_index")), self.hidden)[:60]
         return hide(str(n), self.hidden).replace("‎", "").strip()
@@ -234,6 +266,8 @@ class Win:
             if c and w and h and not (0 <= c[0] <= w and 0 <= c[1] <= h):
                 pos = " (not visible, scroll)"
             if "serial" in name.lower() or "序列号" in name:      # hardware serial numbers never go to the model
+                val = HIDDEN
+            if val and is_secure(e):                         # nor does what a password field holds
                 val = HIDDEN
             out.append(f'#{code_of(int(idx))} {KIND.get(role, role[2:].lower())} "{name[:48]}"' + (f' = "{val[:80]}"' if val and val != name else "")
                        + (" (disabled)" if "enabled=false" in attrs else "") + pos)

@@ -9,22 +9,28 @@
 //! With `--events` every step is printed as one JSON object per line. SIGINT or SIGTERM stops the task: nothing more is
 //! sent to the desktop after the signal. Environment: see the `engine` and `driver` modules.
 //!
+//! Some steps are the user's: entering a password, and (unless `--no-confirm` is given) allowing a click that sends,
+//! deletes, pays or publishes. `run` then prints one line on stderr and reads one line from stdin: empty or `y` = go
+//! on, `n` = no, `q` = stop the task. When stdin is not a terminal nobody can answer, and the answer is no.
+//!
 //! Port of `prototype/desksteer/__main__.py`.
 
-use std::io::Write;
+use std::io::{BufRead, IsTerminal, Write};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::Duration;
 
-use crate::agent_loop::run_task;
+use crate::agent_loop::{run_task, Answer, Need};
 use crate::driver::{Driver, Win};
 use crate::engine::Engine;
 use crate::json::{first_truthy, py_eq, Json};
-use crate::policy::policy_for;
+use crate::policy::{policy_for, Policy};
+use crate::text::strip;
 
 const USAGE: &str = "usage: desksteer windows [--json]
-       desksteer run (--app BUNDLE | --window PID:WINDOW_ID) [--open PATH] [--endpoint URL] [--model NAME] [--events] TASK";
+       desksteer run (--app BUNDLE | --window PID:WINDOW_ID) [--open PATH] [--endpoint URL] [--model NAME] [--events]
+                     [--no-confirm] TASK";
 
 const HELP: &str = "
 windows   list the windows a task can be given
@@ -36,7 +42,8 @@ run       run one task on one app window
   --open PATH            with --app: a file or folder to open (may be repeated)
   --endpoint URL         overrides DESKSTEER_ENDPOINT
   --model NAME           overrides DESKSTEER_MODEL
-  --events               print one JSON object per step";
+  --events               print one JSON object per step
+  --no-confirm           do not ask before a click that sends, deletes, pays or publishes";
 
 /// Set by SIGINT and SIGTERM; the loop asks for it before every turn and every command.
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -77,6 +84,7 @@ pub struct RunArgs {
     pub endpoint: Option<String>,
     pub model: Option<String>,
     pub events: bool,
+    pub no_confirm: bool,
     pub task: String,
 }
 
@@ -122,6 +130,7 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
             ("run", "--endpoint") => run.endpoint = Some(value()?),
             ("run", "--model") => run.model = Some(value()?),
             ("run", "--events") => run.events = true,
+            ("run", "--no-confirm") => run.no_confirm = true,
             _ => return Err(format!("unknown option {name}")),
         }
     }
@@ -138,6 +147,44 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
     }
     run.task = tasks.remove(0);
     Ok(Cli::Run(run))
+}
+
+/// A need in one plain line for the terminal.
+pub fn need_line(need: &Need) -> String {
+    let name = if need.name.is_empty() { "(no name)" } else { need.name.as_str() };
+    let app = if need.app.truthy() { need.app.py_str() } else { "the app".to_string() };
+    if need.kind == "password" {
+        format!("your turn: enter the password in \"{name}\" ({app}), then press Return here [Return = done, n = not entered, q = stop the task]")
+    } else {
+        format!("your turn: allow `{}` on \"{name}\" ({app})? [Return or y = yes, n = no, q = stop the task]", need.line.as_deref().unwrap_or(""))
+    }
+}
+
+/// The user's answer from one line of input ("" without a line end: the input ended, which is a no).
+pub fn read_answer(line: &str) -> Answer {
+    if line.is_empty() {
+        return Answer::Decline;
+    }
+    match strip(line).to_lowercase().as_str() {
+        "" | "y" => Answer::Proceed,
+        "q" => Answer::Stop,
+        _ => Answer::Decline,
+    }
+}
+
+/// Print the need on stderr and read the answer from stdin; without a terminal nobody can answer: no.
+fn ask_user(need: &Need) -> Answer {
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() {
+        eprintln!("desksteer: {} (no terminal: answered no)", need_line(need));
+        return Answer::Decline;
+    }
+    eprint!("desksteer: {} ", need_line(need));
+    let mut line = String::new();
+    match stdin.lock().read_line(&mut line) {
+        Ok(_) => read_answer(&line),
+        Err(_) => Answer::Decline,
+    }
 }
 
 /// Bundle id of a running app, read from the Info.plist of the app its executable sits in ("" when there is none).
@@ -265,7 +312,7 @@ fn run_command(drv: &mut Driver, a: &RunArgs) -> Result<i32, String> {
             }
         }
     };
-    let policy = policy_for(&bundle);
+    let policy = Policy { confirm: !a.no_confirm, ..policy_for(&bundle) };
     emit(
         "start",
         &Json::obj([
@@ -278,7 +325,7 @@ fn run_command(drv: &mut Driver, a: &RunArgs) -> Result<i32, String> {
             ("read_only", Json::Bool(policy.read_only)),
         ]),
     );
-    let out = run_task(&mut eng, drv, &mut win, &policy, &a.task, None, &mut emit, &|| STOP.load(Ordering::SeqCst))?;
+    let out = run_task(&mut eng, drv, &mut win, &policy, &a.task, None, &mut emit, &|| STOP.load(Ordering::SeqCst), Some(&mut ask_user))?;
     if !events {
         say(&Json::obj([
             ("stop", Json::from(out.stop)),
@@ -348,6 +395,10 @@ mod tests {
             run(RunArgs { window: Some((12, 34)), events: true, model: Some("m".into()), endpoint: Some("http://127.0.0.1:1/v1".into()), task: "task".into(), ..RunArgs::default() })
         );
         assert_eq!(
+            parse(&["run", "--no-confirm", "--app", "a.b", "task"]),
+            run(RunArgs { app: Some("a.b".into()), no_confirm: true, task: "task".into(), ..RunArgs::default() })
+        );
+        assert_eq!(
             parse(&["run", "--app", "a.b", "--open", "one", "--open", "two", "--", "-5 + 3"]),
             run(RunArgs { app: Some("a.b".into()), open: vec!["one".into(), "two".into()], task: "-5 + 3".into(), ..RunArgs::default() })
         );
@@ -360,6 +411,7 @@ mod tests {
             &["fly"],
             &["windows", "extra"],
             &["windows", "--events"],
+            &["windows", "--no-confirm"],
             &["run", "task"],
             &["run", "--app", "a.b"],
             &["run", "--app", "a.b", "--window", "1:2", "task"],

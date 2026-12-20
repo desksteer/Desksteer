@@ -4,10 +4,12 @@
 
 mod common;
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Output, Stdio};
 
 use common::{delta, expected, fake_driver_cmd, log_file, norm, scenario, sse_reply, Endpoint, Reply};
+use desksteer::agent_loop::{Answer, Need};
+use desksteer::cli::{need_line, read_answer};
 use desksteer::json::Json;
 
 /// The command with a clean environment: the fake Driver, the given endpoint, no settings from the caller's shell.
@@ -186,4 +188,168 @@ fn a_signal_stops_the_task_before_the_next_command() {
         assert_eq!(clicks, 1, "{signal}: nothing reached the desktop after the signal");
         let _ = std::fs::remove_file(&log);
     }
+}
+
+/// One line of input -> the user's answer, and a need -> the line the user reads: as the prototype's command does it.
+#[test]
+fn the_question_and_the_answer() {
+    assert_eq!((read_answer("\n"), read_answer("y\n"), read_answer("n\n"), read_answer("q\n")), (Answer::Proceed, Answer::Proceed, Answer::Decline, Answer::Stop));
+    // anything else is a no, and so is the end of the input
+    assert_eq!((read_answer("yes\n"), read_answer("ok\n"), read_answer("")), (Answer::Decline, Answer::Decline, Answer::Decline));
+    let want = expected();
+    let cases = want.get("answers").unwrap().items();
+    assert_eq!(cases.len(), 14);
+    for case in cases {
+        let line = case.items()[0].as_str().unwrap();
+        assert_eq!(read_answer(line).name(), case.items()[1].as_str().unwrap(), "{line:?}");
+    }
+    let cases = want.get("need_lines").unwrap().items();
+    assert_eq!(cases.len(), 3);
+    for case in cases {
+        let n = &case.items()[0];
+        let window = n.get("window").unwrap();
+        let need = Need {
+            kind: if n.str_at("need") == Some("password") { "password" } else { "confirm" },
+            line: n.str_at("line").map(str::to_string),
+            name: n.str_at("name").unwrap().to_string(),
+            frame: n.get("frame").unwrap().clone(),
+            pid: window.get("pid").unwrap().clone(),
+            window_id: window.get("window_id").unwrap().clone(),
+            app: window.get("app").unwrap().clone(),
+        };
+        assert_eq!(need.to_json().dumps(false), n.dumps(false), "the need as the event carries it");
+        assert_eq!(need_line(&need), case.items()[1].as_str().unwrap());
+    }
+}
+
+/// `run` asks the user on stderr. Here stdin is not a terminal, so nobody can answer: the answer is no, whatever
+/// stdin holds. Nothing consequential is clicked and no password is typed.
+#[test]
+fn without_a_terminal_the_answer_is_no() {
+    let replies = || vec![sse_reply("click #ae\nclick #ag\n", 5), sse_reply("type #ac \"guess-123\"\n", 5), sse_reply("click #ag\n", 5), sse_reply("done\n", 5)];
+    let args = ["run", "--app", "org.example.notes", "--events", "send the note"];
+    for input in [None, Some("y\ny\ny\n")] {
+        let log = log_file("cli-need");
+        let endpoint = Endpoint::serve(replies());
+        let mut cmd = desksteer(&args, Some(&endpoint), &log);
+        cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        if let Some(input) = input {
+            let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+        }
+        let out = child.wait_with_output().unwrap();
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string());
+        assert_eq!(out.status.code(), Some(0), "{stderr}");
+        assert_eq!(
+            stderr,
+            "desksteer: your turn: allow `click #ae` on \"Send\" (Notes)? [Return or y = yes, n = no, q = stop the task] (no terminal: answered no)\n\
+             desksteer: your turn: enter the password in \"Password\" (Notes), then press Return here [Return = done, n = not entered, q = stop the task] (no terminal: answered no)\n"
+        );
+        let got = events(&stdout);
+        let kinds: Vec<&str> = got.iter().filter_map(|e| e.str_at("event")).collect();
+        assert_eq!(
+            kinds,
+            ["start", "turn", "need", "need_end", "command", "reply", "turn", "command", "need", "need_end", "reply", "turn", "command", "reply", "turn", "command", "reply", "end"],
+            "{stdout}"
+        );
+        // a window can show and hide its overlay from these two lines alone
+        assert_eq!(
+            got[2].dumps(false),
+            r#"{"event": "need", "need": "confirm", "line": "click #ae", "name": "Send", "frame": {"x": 520, "y": 250, "w": 80, "h": 30}, "window": {"pid": 510, "window_id": 3, "app": "Notes"}}"#
+        );
+        assert_eq!(got[3].dumps(false), r#"{"event": "need_end", "need": "confirm", "answer": "decline", "waited_ms": "ms"}"#);
+        assert_eq!(got[4].dumps(false), r#"{"event": "command", "line": "click #ae", "kind": "reject", "args": [], "why": "the user declined", "need": "confirm", "answer": "decline", "waited_ms": "ms"}"#);
+        assert_eq!(got[9].dumps(false), r#"{"event": "need_end", "need": "password", "answer": "decline", "waited_ms": "ms"}"#);
+        assert_eq!(got[17].dumps(false), r#"{"event": "end", "stop": "done", "done_said": "", "actions": 2, "refused": 2, "first_action_ms": "ms", "wall_ms": "ms", "waited_ms": "ms"}"#);
+        // the Driver got the click into the password field and the click on Postpone: no click on Send, no text
+        let sent: Vec<String> = common::call_lines(&log).into_iter().filter(|c| !c.starts_with("list_windows") && !c.starts_with("get_window_state") && !c.starts_with("launch_app") && !c.starts_with("bring_to_front")).collect();
+        assert_eq!(sent, [r#"click {"element_token": "s2:2", "post_action_wait": "none"}"#, r#"click {"element_token": "s3:6", "post_action_wait": "none"}"#]);
+        assert!(!stdout.contains("guess-123"), "what the model wanted to type into the password field is not in the events");
+        let _ = std::fs::remove_file(&log);
+    }
+}
+
+/// With `--no-confirm` a click on Send is sent without a question; a password is still the user's to enter.
+#[test]
+fn no_confirm_switches_the_confirmations_off() {
+    let log = log_file("cli-no-confirm");
+    let endpoint = Endpoint::serve(vec![sse_reply("click #ae\ntype #ac \"guess-123\"\n", 5), sse_reply("done\n", 5)]);
+    let (out, stdout, stderr) = run(&["run", "--no-confirm", "--app", "org.example.notes", "send the note"], Some(&endpoint), &log);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(stderr, "desksteer: your turn: enter the password in \"Password\" (Notes), then press Return here [Return = done, n = not entered, q = stop the task] (no terminal: answered no)\n");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[..3], ["  click #ae", "  click #ac", "  done"]);
+    let calls = common::call_lines(&log);
+    assert!(calls.contains(&r#"click {"element_token": "s1:4", "post_action_wait": "none"}"#.to_string()), "the click on Send was sent");
+    assert!(!calls.iter().any(|c| c.starts_with("type_text")));
+    let _ = std::fs::remove_file(&log);
+}
+
+/// Run the command on a terminal of its own (`script`, part of the system, provides one) and type `answers[i]` when
+/// the i-th question has appeared; an answer in several pieces is typed with a pause between them.
+/// -> (everything the terminal showed, the event lines, the clicks and typed texts the fake Driver got)
+fn on_a_terminal(test: &str, replies: Vec<Reply>, answers: &[&[&str]]) -> (String, Vec<Json>, Vec<String>) {
+    let log = log_file(test);
+    let endpoint = Endpoint::serve(replies);
+    let mut cmd = Command::new("/usr/bin/script");
+    cmd.args(["-q", "/dev/null", env!("CARGO_BIN_EXE_desksteer"), "run", "--app", "org.example.notes", "--events", "send the note"]);
+    cmd.env("DESKSTEER_DRIVER_CMD", fake_driver_cmd(&log)).env("DESKSTEER_MODEL", "test-model").env("DESKSTEER_ENDPOINT", endpoint.url());
+    cmd.env_remove("DESKSTEER_API_KEY").env_remove("DESKSTEER_EXTRA_BODY");
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let (mut keys, mut screen) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+    let (mut shown, mut typed, mut buf) = (Vec::new(), 0, [0u8; 4096]);
+    loop {
+        let n = screen.read(&mut buf).unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        shown.extend_from_slice(&buf[..n]);
+        let questions = String::from_utf8_lossy(&shown).matches("q = stop the task] ").count();
+        while typed < questions.min(answers.len()) {
+            for (i, piece) in answers[typed].iter().enumerate() {
+                if i > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
+                keys.write_all(piece.as_bytes()).and_then(|_| keys.flush()).unwrap();
+            }
+            typed += 1;
+        }
+    }
+    drop(keys);
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    let shown = String::from_utf8_lossy(&shown).to_string();
+    let got = shown.lines().filter_map(|l| l.find("{\"event\"").map(|i| l[i..].trim())).map(|l| norm(&Json::parse(l).unwrap_or_else(|e| panic!("not a JSON line: {l:?}: {e}")))).collect();
+    let sent = common::call_lines(&log).into_iter().filter(|c| c.starts_with("click") || c.starts_with("type_text")).collect();
+    let _ = std::fs::remove_file(&log);
+    (shown, got, sent)
+}
+
+fn answers_of(events: &[Json]) -> Vec<String> {
+    events.iter().filter(|e| e.str_at("event") == Some("need_end")).map(|e| format!("{} {}", e.str_at("need").unwrap(), e.str_at("answer").unwrap())).collect()
+}
+
+/// On a terminal the user answers: yes, no, done, stop.
+#[test]
+fn on_a_terminal_the_user_answers() {
+    let replies = vec![sse_reply("click #ae\n", 5), sse_reply("click #af\n", 5), sse_reply("type #ac \"guess-123\"\n", 5), sse_reply("click #ai\n", 5)];
+    let (shown, got, sent) = on_a_terminal("cli-terminal", replies, &[&["y\n"], &["n\n"], &["\n"], &["q\n"]]);
+    assert_eq!(answers_of(&got), ["confirm proceed", "confirm decline", "password proceed", "confirm stop"], "{shown}");
+    assert_eq!(got.last().unwrap().str_at("stop"), Some("stopped"));
+    // the questions were put on the terminal, without the note that nobody can answer
+    assert!(shown.contains("desksteer: your turn: allow `click #ae` on \"Send\" (Notes)? [Return or y = yes, n = no, q = stop the task] "), "{shown}");
+    assert!(shown.contains("desksteer: your turn: enter the password in \"Password\" (Notes), then press Return here"), "{shown}");
+    assert!(!shown.contains("no terminal"));
+    // sent: the click on Send (yes) and the click into the password field; not the click on Delete (no), no text,
+    // and not the last click (stop)
+    assert_eq!(sent, [r#"click {"element_token": "s1:4", "post_action_wait": "none"}"#, r#"click {"element_token": "s3:2", "post_action_wait": "none"}"#]);
+}
+
+/// Ctrl-C at the question stops the task: the question still waits for a line, but whatever that line says, the
+/// click is not sent.
+#[test]
+fn ctrl_c_at_the_question_stops_the_task() {
+    let (shown, got, sent) = on_a_terminal("cli-terminal-stop", vec![sse_reply("click #ae\n", 5), sse_reply("done\n", 5)], &[&["\u{3}", "y\n"]]);
+    assert_eq!(answers_of(&got), ["confirm stop"], "{shown}");
+    assert_eq!(got.last().unwrap().str_at("stop"), Some("stopped"));
+    assert!(sent.is_empty(), "nothing was sent: {sent:?}");
 }

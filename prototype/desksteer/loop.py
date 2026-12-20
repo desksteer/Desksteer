@@ -5,6 +5,12 @@ Three things the loop does that a plain "screenshot in, click out" loop does not
   * the model gets an element list (ids, labels, positions) next to the screenshot;
   * "done" only counts in a turn of its own, after a fresh read of the window;
   * feedback after every turn: which element each click landed on, what changed in the window, what was refused and why.
+
+Some steps belong to the user. The loop then raises a need, stops reading the model's reply (no request is open while it
+waits), asks the user through on_need and goes on with a fresh read of the window:
+
+  * "password": text was about to go into a password field. It is never sent; the user enters it.
+  * "confirm":  with the policy's `confirm` on, a click on a control that sends, deletes, pays or publishes waits for a yes.
 """
 from __future__ import annotations
 
@@ -12,11 +18,29 @@ import re
 import time
 
 from . import grammar
-from .driver import Driver, Win, failed, hide, index_of, kind_of
-from .engine import Engine, ask
-from .policy import Policy
+from .driver import HIDDEN, Driver, Win, failed, hide, index_of, is_secure, kind_of
+from .engine import CUT, Engine, ask
+from .policy import Policy, takes_text
 
 TURNS, PER_TURN, SECONDS = 10, 6, 90
+PROCEED, DECLINE, STOP = "proceed", "decline", "stop"       # the user's answers to a need
+
+
+def target(win: Win, c, w: int, h: int, token: int | None = None) -> dict | None:
+    """the listed element a click would land on (None: not a click, a plain area, a point outside the screenshot, an unknown id)"""
+    if c[0] not in ("click", "double"):
+        return None
+    if token is not None:
+        return win.el(token)
+    a = c[1]
+    if not (0 <= a[0] <= 1000 and 0 <= a[1] <= 1000):
+        return None
+    return win.hit(a[0] / 1000 * w, a[1] / 1000 * h)
+
+
+def place(win: Win, e: dict) -> dict:
+    """what a need says about the element the user is asked about: its name, where it is on the screen, and the window"""
+    return {"name": win.name_of(e), "frame": e.get("frame"), "window": {"pid": win.pid, "window_id": win.wid, "app": win.app_name}}
 
 
 def execute(win: Win, policy: Policy, c, w: int, h: int, token: int | None = None) -> tuple[str, str]:
@@ -100,21 +124,30 @@ def watch(drv: Driver, win: Win, base: set, titles: list[str] | None = None) -> 
     return ""
 
 
-def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: str, titles: list[str] | None = None, on_event=None, should_stop=None) -> dict:
+def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: str, titles: list[str] | None = None, on_event=None, should_stop=None,
+             on_need=None) -> dict:
     """Drive one window until the model writes done, the turns or the time run out, the watch stops the task, or the user does.
 
     on_event(kind, data) is called with "turn" (a window read is about to be sent to the model), "command" (a command was sent or refused),
-    "reply" (the model's turn is over) and "end". should_stop() is asked before every turn and before every command; once it returns
-    True nothing more is sent to the desktop.
+    "need" (a step is the user's: the task waits), "need_end" (the user's answer), "reply" (the model's turn is over) and "end".
+    should_stop() is asked before every turn and before every command; once it returns True nothing more is sent to the desktop.
+    on_need(need) is called between "need" and "need_end" and returns PROCEED, DECLINE or STOP; it may take as long as the user
+    takes, and that time counts neither against the time limit nor in the time to the first action. Without on_need every
+    need is declined.
     """
     say = on_event or (lambda *_: None)
     halt = should_stop or (lambda: False)
+    answer = on_need or (lambda _need: DECLINE)
     base = {(w["app_name"], w.get("title")) for w in drv.windows()}
     system = grammar.system_prompt(PER_TURN)
     hist, fb, turns = [], [], []
-    st = {"done": None, "first": None, "actions": 0, "acted": False, "tc": None, "last": None, "stop": "turns", "refused": 0}
+    st = {"done": None, "first": None, "actions": 0, "acted": False, "tc": None, "last": None, "stop": "turns", "refused": 0,
+          "secure": None,            # the password field the last click of this task landed on: where typed text would go
+          "pending": None,           # the command of this turn that waits for the user
+          "waited": None,            # ms spent waiting for the user so far (None: never asked)
+          "quit": False}             # the user answered a need with STOP
     t_ep = time.perf_counter()
-    ep = lambda: round((time.perf_counter() - t_ep) * 1000, 1)  # noqa: E731
+    ep = lambda: round((time.perf_counter() - t_ep) * 1000 - (st["waited"] or 0), 1)  # noqa: E731   the task's clock stands still while the user is asked
     for n in range(1, TURNS + 1):
         if ep() > SECONDS * 1000:
             st["stop"] = "time"
@@ -123,22 +156,57 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
             st["stop"] = "stopped"
             break
         t0 = time.perf_counter()
-        if n > 1:
-            d = win.diff()
-            if d:
-                fb.append(f"after turn {n - 1}, changes in the window: {d}")
+        since = win.since() if n > 1 else None
         try:
             jpeg, w, h, _ = win.observe()
         except RuntimeError as e:
             st["stop"] = f"window_gone: {str(e)[:80]}"
             break
         read_ms = round((time.perf_counter() - t0) * 1000, 1)
+        d = win.changes(since)                               # made after the read: what a password field holds by now is hidden in it
+        if d:
+            fb.append(f"after turn {n - 1}, changes in the window: {d}")
+        if st["secure"] is not None and not any(is_secure(e) for e in win.els):
+            st["secure"] = None                              # the window has no password field any more
         rows = win.rows()
         # the last check on what the model reads: the machine's serial number and UUID are replaced wherever they turn up
         body = eng.body(system, hide(grammar.user_text(instruction, w, h, hist, fb, n, TURNS, rows), win.hidden), jpeg)
         say("turn", {"turn": n, "read_ms": read_ms, "elements": rows.count("\n") + 1 if rows else 0})
         cmds = []
-        st["acted"], st["tc"], st["last"], st["sent"] = False, None, None, None
+        st["acted"], st["tc"], st["last"], st["sent"], st["pending"] = False, None, None, None, None
+
+        def perform(c, ln: str, shown: str, got, token=None, extra=None) -> None:
+            """send one command that passed the checks, and write down what came of it"""
+            landed = target(win, c, w, h, token)
+            t = time.perf_counter()
+            why, hitname = execute(win, policy, c, w, h, token)
+            why = hide(why, win.hidden)                      # a Driver's reason is cut to length below: hide first
+            row = {"line": ln[:200], "kind": c[0], "args": c[1], "got_ms": got, "exec_ms": round((time.perf_counter() - t) * 1000, 1)}
+            if hitname:
+                row["hit"] = hitname
+                fb.append(f"{shown[:40]} -> {hitname}")
+            if why:
+                row["kind"], row["why"] = "reject", why
+                fb.append(f"not sent: {shown[:40]} ({why[:140]})")
+                st["refused"] += 1
+            else:
+                hist.append(shown[:120] + (f" ({hitname})" if hitname else ""))
+                st["last"], st["sent"] = c, True
+                if c[0] in ("click", "double"):
+                    # typed text goes where the cursor is: in the password field a click landed on, until a click lands on
+                    # another text field (a click on a button or on a plain area leaves the cursor where it was)
+                    if is_secure(landed):
+                        st["secure"] = place(win, landed)
+                    elif landed is not None and takes_text(landed):
+                        st["secure"] = None
+                if c[0] in grammar.UI:
+                    st["acted"] = True
+                    st["actions"] += 1
+                    if st["first"] is None:
+                        st["first"] = ep()
+            row.update(extra or {})
+            cmds.append(row)
+            say("command", row)
 
         def run(c, ln: str, ms, token=None) -> bool:
             """send one command; st["sent"] says afterwards whether it reached the desktop (None: the user stopped the task)"""
@@ -161,27 +229,51 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
                 cmds.append({"line": ln[:200], "kind": "done", "got_ms": got})
                 say("command", cmds[-1])
                 return True
-            why, hitname = execute(win, policy, c, w, h, token)
-            why = hide(why, win.hidden)                      # a Driver's reason is cut to length below: hide first
-            row = {"line": ln[:200], "kind": c[0], "args": c[1], "got_ms": got, "exec_ms": round(ms() - got, 1)}
-            if hitname:
-                row["hit"] = hitname
-                fb.append(f"{shown[:40]} -> {hitname}")
-            if why:
-                row["kind"], row["why"] = "reject", why
-                fb.append(f"not sent: {shown[:40]} ({why[:140]})")
-                st["refused"] += 1
-            else:
-                hist.append(shown[:120] + (f" ({hitname})" if hitname else ""))
-                st["last"], st["sent"] = c, True
-                if c[0] in grammar.UI:
-                    st["acted"] = True
-                    st["actions"] += 1
-                    if st["first"] is None:
-                        st["first"] = ep()
-            cmds.append(row)
-            say("command", row)
+            if st["secure"] is not None and policy.enters_text(c):
+                # the cursor is in a password field: the text is never sent, the user is asked to enter it. What the model
+                # wanted to put there is kept out of the records as well.
+                st["pending"] = {"need": "password", "line": f'type "{HIDDEN}"' if c[0] == "type" else f"press {HIDDEN}", "got": got, "info": st["secure"]}
+                return True
+            if policy.confirm and c[0] in ("click", "double"):
+                e = target(win, c, w, h, token)
+                control = policy.consequential(win, e) if e is not None and not policy.click(win, e) else None
+                if control is not None:                      # the click would be sent, and it has consequences: the user decides
+                    st["pending"] = {"need": "confirm", "line": ln[:200], "got": got, "info": {"line": ln.strip()[:200], **place(win, control)},
+                                     "c": c, "shown": shown, "token": token}
+                    return True
+            perform(c, ln, shown, got, token)
             return True
+
+        def settle() -> None:
+            """the reply stopped at a command that is the user's to do or to allow: ask, then act on the answer"""
+            p, st["pending"] = st["pending"], None
+            need = {"need": p["need"], **p["info"]}
+            say("need", need)
+            t = time.perf_counter()
+            ans = answer(need)
+            waited = round((time.perf_counter() - t) * 1000, 1)
+            st["waited"] = round((st["waited"] or 0) + waited, 1)
+            if ans not in (PROCEED, DECLINE, STOP):
+                ans = DECLINE
+            if halt():
+                ans = STOP
+            extra = {"need": p["need"], "answer": ans, "waited_ms": waited}
+            say("need_end", extra)
+            if ans == STOP:                                  # like the stop flag: nothing more is sent
+                st["quit"] = True
+                cmds.append({"line": p["line"], "kind": "not_sent", "why": "stopped", "got_ms": p["got"], **extra})
+            elif p["need"] == "password":
+                cmds.append({"line": p["line"], "kind": "need", "got_ms": p["got"], **extra})
+                fb.append("the user entered the password themselves" if ans == PROCEED else "the user did not enter the password")
+                st["refused"] += ans == DECLINE
+            elif ans == DECLINE:
+                row = {"line": p["line"], "kind": "reject", "args": p["c"][1], "why": "the user declined", "got_ms": p["got"], **extra}
+                fb.append(f"not sent: {p['shown'][:40]} (the user declined)")
+                st["refused"] += 1
+                cmds.append(row)
+                say("command", row)
+            else:
+                perform(p["c"], p["line"], p["shown"], p["got"], p["token"], extra)
 
         def plain(s: str, ms) -> bool:
             m = re.match(r"^(click|double|type)\s+#([a-z]{2})\b\s*(.*)$", s.strip(), re.I)
@@ -190,6 +282,12 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
                 ok = run(("click" if v == "type" else v, []), f"click #{m[2]}" if v == "type" else s, ms, token=index_of(m[2].lower()))
                 if v == "type":
                     t = grammar.unquote(m[3])
+                    if t and st["pending"] is not None:      # the click waits for the user's yes, and the reply stops there
+                        row = {"line": f'type "{t}"'[:200], "kind": "reject", "args": [t], "why": "not typed: the turn stopped at a click the user has to confirm", "got_ms": ms()}
+                        fb.append(f"not sent: {hide(row['line'], win.hidden)[:40]} ({row['why']})")
+                        cmds.append(row)
+                        say("command", row)
+                        return True
                     if t and st["sent"] is None:             # the user pressed stop before the click
                         cmds.append({"line": f'type "{t}"'[:200], "kind": "not_sent", "why": "stopped", "got_ms": ms()})
                         return True
@@ -219,7 +317,7 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
             return run(c, grammar.toolcall_line(buf, c), ms)
 
         def on_line(ln: str, ms) -> bool:
-            if st["done"] is not None:
+            if st["done"] is not None or st["pending"] is not None:
                 return False
             s = ln.split("</think>")[-1].strip()
             if st["tc"] is not None:
@@ -237,10 +335,18 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
             s = s.replace("<tool_call>", "").strip()
             return plain(s, ms) if s else False
 
+        def line(ln: str, ms):
+            r = on_line(ln, ms)
+            return CUT if st["pending"] is not None else r   # a need ends the reading of this reply
+
         try:
-            rec = ask(eng, body, PER_TURN, on_line)
-            if st["tc"] is not None and st["done"] is None:
+            rec = ask(eng, body, PER_TURN, line)
+            if st["tc"] is not None and st["done"] is None and st["pending"] is None:
                 flush_tc(lambda: rec["end_ms"])
+            if st["pending"] is not None:                    # the request is over and dropped: only now is the user asked
+                if st["pending"]["need"] == "password":
+                    rec["raw"] = HIDDEN                      # the reply holds what the model wanted to enter: it is not kept
+                settle()
         except Exception as e:  # noqa: BLE001
             turns.append({"turn": n, "error": f"{type(e).__name__}: {str(e)[:200]}"})
             st["stop"] = "error"
@@ -251,16 +357,17 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
         if st["done"] is not None:
             st["stop"] = "done"
             break
-        if halt():
+        if halt() or st["quit"]:
             st["stop"] = "stopped"
             break
-        if not any(c["kind"] in grammar.UI | {"wait"} for c in cmds):
+        if not any(c["kind"] in grammar.UI | {"wait"} or c.get("need") for c in cmds):
             fb.append(f"turn {n}: no command was executed")
         time.sleep(0.25)
         stop = watch(drv, win, base, titles)
         if stop:
             st["stop"] = stop
             break
-    say("end", {"stop": st["stop"], "done_said": st["done"], "actions": st["actions"], "refused": st["refused"], "first_action_ms": st["first"], "wall_ms": ep()})
+    waited = {} if st["waited"] is None else {"waited_ms": st["waited"]}    # only when the user was asked: wall_ms does not include it
+    say("end", {"stop": st["stop"], "done_said": st["done"], "actions": st["actions"], "refused": st["refused"], "first_action_ms": st["first"], "wall_ms": ep(), **waited})
     return {"stop": st["stop"], "turns": turns, "n_turns": len(turns), "actions": st["actions"], "refused": st["refused"], "first_action_ms": st["first"],
-            "wall_ms": ep(), "done_said": st["done"]}
+            "wall_ms": ep(), "done_said": st["done"], **waited}

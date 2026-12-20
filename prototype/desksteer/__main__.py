@@ -6,10 +6,15 @@
 
 With --events every step is printed as one JSON object per line (this is what the menu-bar app reads). SIGINT or SIGTERM
 stops the task: nothing more is sent to the desktop after the signal. Environment: see engine.py and driver.py.
+
+Some steps are the user's: entering a password, and (unless --no-confirm is given) allowing a click that sends, deletes,
+pays or publishes. `run` then prints one line on stderr and reads one line from stdin: empty or y = go on, n = no,
+q = stop the task. When stdin is not a terminal nobody can answer, and the answer is no.
 """
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import plistlib
 import signal
@@ -19,7 +24,7 @@ import time
 
 from .driver import Driver, Win
 from .engine import Engine
-from .loop import run_task
+from .loop import DECLINE, PROCEED, STOP, run_task
 from .policy import policy_for
 
 
@@ -61,6 +66,31 @@ def front(drv: Driver, win: Win) -> Win:
     return win
 
 
+def need_line(need: dict) -> str:
+    """a need in one plain line for the terminal"""
+    name, app = need["name"] or "(no name)", need["window"]["app"] or "the app"
+    if need["need"] == "password":
+        return f'your turn: enter the password in "{name}" ({app}), then press Return here [Return = done, n = not entered, q = stop the task]'
+    return f'your turn: allow `{need["line"]}` on "{name}" ({app})? [Return or y = yes, n = no, q = stop the task]'
+
+
+def read_answer(line: str) -> str:
+    """the user's answer from one line of input ("" without a line end: the input ended, which is a no)"""
+    if not line:
+        return DECLINE
+    s = line.strip().lower()
+    return PROCEED if s in ("", "y") else STOP if s == "q" else DECLINE
+
+
+def ask_user(need: dict) -> str:
+    """print the need on stderr and read the answer from stdin; without a terminal nobody can answer: no"""
+    if not sys.stdin.isatty():
+        print(f"desksteer: {need_line(need)} (no terminal: answered no)", file=sys.stderr, flush=True)
+        return DECLINE
+    print(f"desksteer: {need_line(need)} ", end="", file=sys.stderr, flush=True)
+    return read_answer(sys.stdin.readline())
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="desksteer")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -74,6 +104,7 @@ def main() -> None:
     r.add_argument("--endpoint")
     r.add_argument("--model")
     r.add_argument("--events", action="store_true", help="print one JSON object per step")
+    r.add_argument("--no-confirm", action="store_true", help="do not ask before a click that sends, deletes, pays or publishes")
     r.add_argument("task")
     a = ap.parse_args()
     drv = Driver()
@@ -109,8 +140,9 @@ def main() -> None:
             if win is None:
                 emit("end", {"stop": f"no window of {a.app} appeared"})
                 raise SystemExit(2)
-        emit("start", {"app": win.app_name, "bundle": bundle, "pid": win.pid, "window_id": win.wid, "model": eng.model, "endpoint": f"{eng.host}:{eng.port}", "read_only": policy_for(bundle).read_only})
-        out = run_task(eng, drv, win, policy_for(bundle), a.task, on_event=emit, should_stop=lambda: stop["now"])
+        policy = dataclasses.replace(policy_for(bundle), confirm=not a.no_confirm)
+        emit("start", {"app": win.app_name, "bundle": bundle, "pid": win.pid, "window_id": win.wid, "model": eng.model, "endpoint": f"{eng.host}:{eng.port}", "read_only": policy.read_only})
+        out = run_task(eng, drv, win, policy, a.task, on_event=emit, should_stop=lambda: stop["now"], on_need=ask_user)
         if not a.events:
             print(json.dumps({k: out[k] for k in ("stop", "n_turns", "actions", "refused", "first_action_ms", "done_said")}, ensure_ascii=False))
     finally:

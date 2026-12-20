@@ -168,7 +168,7 @@ fn the_stop_flag_is_asked_before_the_first_turn() {
     let mut win = desksteer::driver::Win::new(&drv.windows().unwrap()[0], &drv.hidden).unwrap();
     let mut eng = common::engine(&endpoint);
     let mut kinds = Vec::new();
-    let out = desksteer::agent_loop::run_task(&mut eng, &mut drv, &mut win, &desksteer::policy::policy_for(""), "anything", None, &mut |kind, _| kinds.push(kind.to_string()), &|| true).unwrap();
+    let out = desksteer::agent_loop::run_task(&mut eng, &mut drv, &mut win, &desksteer::policy::policy_for(""), "anything", None, &mut |kind, _| kinds.push(kind.to_string()), &|| true, None).unwrap();
     assert_eq!((out.stop.as_str(), out.n_turns), ("stopped", 0));
     assert_eq!(kinds, ["end"]);
     assert!(endpoint.requests().is_empty(), "no request is sent");
@@ -181,7 +181,31 @@ fn the_stop_flag_is_asked_before_the_first_turn() {
 #[test]
 fn scenarios_run_as_in_the_prototype() {
     let expected = expected();
-    let names = ["full", "refused", "limit", "stop", "toolcalls", "read_only", "turns", "type_into", "type_into_read_only", "type_into_stop", "toolcall_rejected", "about"];
+    let names = [
+        "full",
+        "refused",
+        "limit",
+        "stop",
+        "toolcalls",
+        "read_only",
+        "turns",
+        "type_into",
+        "type_into_read_only",
+        "type_into_stop",
+        "toolcall_rejected",
+        "about",
+        "password_by_id",
+        "password_click_then_type",
+        "password_stop",
+        "password_default",
+        "confirm_approved",
+        "confirm_declined",
+        "confirm_off",
+        "confirm_words",
+        "confirm_default",
+        "confirm_stop_flag",
+        "confirm_type_pair",
+    ];
     let known = match expected.get("scenarios") {
         Some(Json::Obj(pairs)) => pairs.len(),
         _ => 0,
@@ -189,7 +213,8 @@ fn scenarios_run_as_in_the_prototype() {
     assert_eq!(names.len(), known, "every scenario of expected.json is run");
     for name in names {
         let ran = run_scenario(name);
-        // whatever the scenario: the machine's identifiers (invented here) are in no request to the model
+        // whatever the scenario: the machine's identifiers and what the password fields hold (all invented here) are
+        // in no request to the model
         for (i, body) in ran.bodies.iter().enumerate() {
             for s in common::secret() {
                 assert!(!body.contains(&s), "{name}: request {} contains {s}", i + 1);
@@ -197,8 +222,9 @@ fn scenarios_run_as_in_the_prototype() {
         }
         let ran = ran.record();
         let want = expected.get("scenarios").and_then(|s| s.get(name)).unwrap_or_else(|| panic!("expected.json has no {name}"));
-        for part in ["events", "prompts", "calls", "turns", "result", "drops"] {
-            let (got, want) = (ran.get(part).unwrap(), want.get(part).unwrap());
+        assert_eq!(ran.has("asked"), want.has("asked"), "{name}: asked");
+        for part in ["events", "prompts", "calls", "turns", "result", "drops", "asked"] {
+            let (Some(got), Some(want)) = (ran.get(part), want.get(part)) else { continue };
             if let (Json::Arr(got), Json::Arr(want)) = (got, want) {
                 for (i, (g, w)) in got.iter().zip(want).enumerate() {
                     assert_eq!(g.dumps(false), w.dumps(false), "{name}: {part}[{i}]");
@@ -370,7 +396,7 @@ fn an_endpoint_error_ends_the_task() {
     let mut win = desksteer::driver::Win::new(&drv.windows().unwrap()[0], &drv.hidden).unwrap();
     let mut eng = common::engine(&endpoint);
     let mut kinds = Vec::new();
-    let out = desksteer::agent_loop::run_task(&mut eng, &mut drv, &mut win, &desksteer::policy::policy_for(""), "press 7", None, &mut |kind, _| kinds.push(kind.to_string()), &|| false).unwrap();
+    let out = desksteer::agent_loop::run_task(&mut eng, &mut drv, &mut win, &desksteer::policy::policy_for(""), "press 7", None, &mut |kind, _| kinds.push(kind.to_string()), &|| false, None).unwrap();
     assert_eq!(kinds, ["turn", "command", "reply", "turn", "end"]);
     assert_eq!((out.stop.as_str(), out.n_turns, out.actions), ("error", 2, 1));
     assert_eq!(out.turns[1].dumps(false), r#"{"turn": 2, "error": "endpoint HTTP 500: out of memory"}"#);
@@ -409,4 +435,335 @@ fn the_watch_after_a_turn() {
     }
     drv.close();
     let _ = std::fs::remove_file(&log);
+}
+
+/// The calls that act on the desktop, as `tool {arguments}` lines.
+fn acted(ran: &common::Ran) -> Vec<String> {
+    ran.calls.iter().filter(|c| !matches!(c.str_at("tool"), Some("list_windows" | "get_window_state"))).map(|c| format!("{} {}", c.str_at("tool").unwrap(), c.get("args").unwrap().dumps(false))).collect()
+}
+
+/// Text for a password field is never sent: the click that puts the cursor there is, then the task waits for the user.
+#[test]
+fn a_password_is_entered_by_the_user() {
+    let ran = run_scenario("password_by_id");
+    let password = common::password();
+    assert_eq!(
+        ran.outline(),
+        [
+            "turn 1",
+            "command click #ac [click]",
+            "need password \"Password\"",
+            "need_end proceed",
+            "reply 1",
+            "turn 2",
+            "command press Enter [press]",
+            "reply 2",
+            "turn 3",
+            "command done \"signed in\" [done]",
+            "reply 3",
+            "end done",
+        ]
+    );
+    // the Driver got the click and, a turn later, the key: no text, and not the `click #ae` that followed in the reply
+    assert_eq!(
+        acted(&ran),
+        [r#"click {"element_token": "s1:2", "post_action_wait": "none"}"#, r#"press_key {"pid": 510, "window_id": 3, "key": "return", "post_action_wait": "none"}"#]
+    );
+    // the need says which field, where it is on the screen, and in which window
+    assert_eq!(
+        ran.events[2].dumps(false),
+        r#"{"event": "need", "need": "password", "name": "Password", "frame": {"x": 520, "y": 160, "w": 300, "h": 24}, "window": {"pid": 510, "window_id": 3, "app": "Notes"}}"#
+    );
+    assert_eq!(ran.events[3].dumps(false), r#"{"event": "need_end", "need": "password", "answer": "proceed", "waited_ms": "ms"}"#);
+    // the model had the password (the scenario's reply types it): it is in no record, no event and no later request
+    assert!(common::scenario("password_by_id").get("replies").unwrap().items()[0].as_str().unwrap().contains("{password}"));
+    let rows: Vec<String> = ran.result.turns[0].get("cmds").unwrap().items().iter().map(|c| common::norm(c).dumps(false)).collect();
+    assert_eq!(
+        rows,
+        [
+            r#"{"line": "click #ac", "kind": "click", "args": [], "hit": "field \"Password\""}"#,
+            r#"{"line": "type \"[hidden]\"", "kind": "need", "need": "password", "answer": "proceed", "waited_ms": "ms"}"#,
+        ]
+    );
+    let everything = format!("{}{}{}", Json::arr(ran.events.iter().cloned()).dumps(false), Json::arr(ran.result.turns.iter().cloned()).dumps(false), ran.bodies.join(""));
+    assert!(!everything.contains(&password) && !everything.contains(&password[..6]));
+    // one request had been sent when the user was asked, and the window is read again afterwards
+    let asked = ran.asked.as_ref().unwrap();
+    assert_eq!((asked.len(), asked[0].get("requests").and_then(Json::as_i64)), (1, Some(1)));
+    let at = asked[0].get("calls").and_then(Json::as_i64).unwrap() as usize;
+    assert_eq!(ran.calls[at - 1].str_at("tool"), Some("click"));
+    assert_eq!(ran.calls[at].str_at("tool"), Some("list_windows"), "the check after the turn");
+    assert_eq!(ran.calls[at + 1].str_at("tool"), Some("get_window_state"), "then a fresh read");
+    assert!(prompt(&ran, 2).contains("\nFeedback:\nclick #ac -> field \"Password\"\nthe user entered the password themselves\n"));
+    assert!(prompt(&ran, 2).lines().any(|r| r == "#ac field \"Password\" = \"[hidden]\" 283 184"));
+    assert_eq!((ran.result.actions, ran.result.refused, ran.drops), (2, 0, 1));
+    assert!(ran.result.waited_ms.is_some());
+}
+
+/// Typed text, a tool call, a printable key and a paste all go where the cursor is: after a click on a password field
+/// every one of them is the user's. Keys that enter nothing are sent. A click on a button or on a plain area leaves
+/// the cursor where it was; a click on another text field moves it.
+#[test]
+fn text_after_a_click_on_a_password_field() {
+    let ran = run_scenario("password_click_then_type");
+    assert_eq!(
+        ran.outline(),
+        [
+            "turn 1",
+            "command click 283 184 [click]",
+            "need password \"Password\"",
+            "need_end proceed",
+            "reply 1",
+            "turn 2",
+            "need password \"Password\"",
+            "need_end decline",
+            "reply 2",
+            "turn 3",
+            "command press Backspace [press]",
+            "command click #ag [click]",
+            "command click 990 990 [click]",
+            "need password \"Password\"",
+            "need_end decline",
+            "reply 3",
+            "turn 4",
+            "command click #ab [click]",
+            "command type \"sam\" [type]",
+            "command press a [press]",
+            "reply 4",
+            "turn 5",
+            "command done [done]",
+            "reply 5",
+            "end done",
+        ]
+    );
+    assert_eq!(
+        acted(&ran),
+        [
+            r#"click {"pid": 510, "window_id": 3, "x": 170, "y": 92, "post_action_wait": "none"}"#,
+            r#"press_key {"pid": 510, "window_id": 3, "key": "delete", "post_action_wait": "none"}"#,
+            r#"click {"element_token": "s3:6", "post_action_wait": "none"}"#,
+            r#"click {"pid": 510, "window_id": 3, "x": 594, "y": 495, "post_action_wait": "none"}"#,
+            r#"click {"element_token": "s4:1", "post_action_wait": "none"}"#,
+            r#"type_text {"pid": 510, "window_id": 3, "text": "sam", "post_action_wait": "none"}"#,
+            r#"press_key {"pid": 510, "window_id": 3, "key": "a", "post_action_wait": "none"}"#,
+        ]
+    );
+    assert!(prompt(&ran, 3).contains("\nthe user did not enter the password\n"));
+    // a turn in which the user was asked is not reported as a turn without a command
+    assert!(!prompt(&ran, 3).contains("no command was executed"));
+    assert_eq!(ran.result.turns[2].get("cmds").unwrap().items()[3].str_at("line"), Some("press [hidden]"));
+    assert_eq!((ran.result.actions, ran.result.refused), (7, 2));
+
+    // without a callback nobody can enter it: declined, nothing typed
+    let ran = run_scenario("password_default");
+    assert_eq!(acted(&ran), [r#"click {"element_token": "s1:2", "post_action_wait": "none"}"#]);
+    assert_eq!(ran.outline()[2..4], ["need password \"Password\"", "need_end decline"]);
+    assert!(prompt(&ran, 2).contains("\nthe user did not enter the password\n"));
+
+    // the user stops the task instead: it ends there
+    let ran = run_scenario("password_stop");
+    assert_eq!(ran.outline(), ["turn 1", "command click #ad [click]", "need password \"\"", "need_end stop", "reply 1", "end stopped"]);
+    assert_eq!(common::norm(&ran.result.turns[0].get("cmds").unwrap().items()[1]).dumps(false), r#"{"line": "type \"[hidden]\"", "kind": "not_sent", "why": "stopped", "need": "password", "answer": "stop", "waited_ms": "ms"}"#);
+    assert_eq!((ran.result.stop.as_str(), ran.prompts.len()), ("stopped", 1));
+}
+
+/// With confirmations on, a click on a control that sends, deletes, pays or publishes waits for the user's yes.
+#[test]
+fn a_consequential_click_waits_for_a_yes() {
+    let ran = run_scenario("confirm_approved");
+    assert_eq!(
+        ran.outline(),
+        ["turn 1", "need confirm \"Send\"", "need_end proceed", "command click #ae [click]", "reply 1", "turn 2", "command done \"sent\" [done]", "reply 2", "end done"]
+    );
+    assert_eq!(
+        ran.events[1].dumps(false),
+        r#"{"event": "need", "need": "confirm", "line": "click #ae", "name": "Send", "frame": {"x": 520, "y": 250, "w": 80, "h": 30}, "window": {"pid": 510, "window_id": 3, "app": "Notes"}}"#
+    );
+    // the click is sent as usual, against the read of this turn; the reply ended at the question (`click #ag` is not run)
+    assert_eq!(acted(&ran), [r#"click {"element_token": "s1:4", "post_action_wait": "none"}"#]);
+    assert_eq!(
+        common::norm(&ran.result.turns[0].get("cmds").unwrap().items()[0]).dumps(false),
+        r#"{"line": "click #ae", "kind": "click", "args": [], "hit": "button \"Send\"", "need": "confirm", "answer": "proceed", "waited_ms": "ms"}"#
+    );
+    assert!(prompt(&ran, 2).contains("Confirmed commands:\nclick #ae (button \"Send\")\nFeedback:\nclick #ae -> button \"Send\"\n"));
+    assert_eq!((ran.result.actions, ran.result.refused), (1, 0));
+
+    // a no: nothing is sent, the model is told, and it counts as refused. By id and by position, click and double click.
+    let ran = run_scenario("confirm_declined");
+    assert!(acted(&ran).is_empty());
+    assert_eq!(ran.outline()[1..4], ["need confirm \"Send\"", "need_end decline", "command click #ae [reject]"]);
+    assert_eq!(ran.outline()[6..9], ["need confirm \"Delete note\u{2026}\"", "need_end decline", "command double 275 370 [reject]"]);
+    assert!(prompt(&ran, 2).contains("\nFeedback:\nnot sent: click #ae (the user declined)\n"));
+    assert!(prompt(&ran, 3).contains("\nnot sent: double 275 370 (the user declined)\n"));
+    assert_eq!((ran.result.actions, ran.result.refused, ran.result.first_action_ms), (0, 2, None));
+
+    // no callback: the same no
+    let ran = run_scenario("confirm_default");
+    assert!(acted(&ran).is_empty());
+    assert_eq!(ran.outline()[1..4], ["need confirm \"Delete note\u{2026}\"", "need_end decline", "command click #af [reject]"]);
+
+    // `type #id "text"` on such a control: the reply stops at the click, the text is not typed
+    let ran = run_scenario("confirm_type_pair");
+    assert_eq!(acted(&ran), [r#"click {"element_token": "s1:4", "post_action_wait": "none"}"#]);
+    assert!(prompt(&ran, 2).contains("\nnot sent: type \"hello\" (not typed: the turn stopped at a click the user has to confirm)\n"));
+}
+
+/// Confirmations are off unless the policy switches them on: the loop then behaves as it did before they existed.
+#[test]
+fn confirmations_are_off_by_default() {
+    let ran = run_scenario("confirm_off");
+    assert_eq!(
+        ran.outline(),
+        ["turn 1", "command click #ae [click]", "command click #ag [click]", "reply 1", "turn 2", "command done \"sent\" [done]", "reply 2", "end done"]
+    );
+    assert_eq!(acted(&ran).len(), 2);
+    // nobody was asked: no time is reported for it, in the end event or in the result
+    assert_eq!(end_of(&ran).dumps(false), r#"{"event": "end", "stop": "done", "done_said": "sent", "actions": 2, "refused": 0, "first_action_ms": "ms", "wall_ms": "ms"}"#);
+    assert_eq!((ran.result.waited_ms, ran.drops), (None, 0));
+    assert!(!Json::arr(ran.result.turns.iter().cloned()).dumps(false).contains("need"));
+}
+
+/// Which names ask. A listed word on its own does ("Resend later": resend is in the list); a word that only contains
+/// one does not ("Postpone", "Border style", "Design notes"). A click on a button's picture asks for the button, a
+/// name in Chinese asks, a text that is not a button asks too ("Order summary"); a text field never does.
+#[test]
+fn which_controls_ask() {
+    let ran = run_scenario("confirm_words");
+    assert_eq!(
+        ran.outline(),
+        [
+            "turn 1",
+            "command click #ag [click]",
+            "command click #an [click]",
+            "command click #al [click]",
+            "command click #ao [click]",
+            "need confirm \"Resend later\"",
+            "need_end proceed",
+            "command click #ah [click]",
+            "reply 1",
+            "turn 2",
+            "need confirm \"Pay now\"",
+            "need_end decline",
+            "command click 208 450 [reject]",
+            "reply 2",
+            "turn 3",
+            "need confirm \"\u{53d1}\u{9001}\u{90ae}\u{4ef6}\"",
+            "need_end proceed",
+            "command click #ai [click]",
+            "reply 3",
+            "turn 4",
+            "need confirm \"Order summary\"",
+            "need_end stop",
+            "reply 4",
+            "end stopped",
+        ]
+    );
+    let clicked: Vec<String> = acted(&ran).iter().map(|c| c.split('"').nth(3).unwrap_or("").to_string()).collect();
+    assert_eq!(clicked, ["s1:6", "s1:13", "s1:11", "s1:14", "s1:7", "s3:8"]);
+    assert_eq!((ran.result.stop.as_str(), ran.result.actions, ran.result.refused), ("stopped", 6, 1));
+}
+
+/// A run in the fake Driver's second window with confirmations on, for the tests that need their own callback.
+fn run_notes(test: &str, replies: Vec<common::Reply>, should_stop: &dyn Fn() -> bool, on_need: &mut dyn FnMut(&desksteer::agent_loop::Need, &common::Endpoint, &std::path::Path) -> desksteer::agent_loop::Answer) -> (Vec<Json>, desksteer::agent_loop::TaskResult, Vec<String>, u32) {
+    let log = common::log_file(test);
+    let endpoint = common::Endpoint::serve(replies);
+    let mut drv = common::fake_driver(&log);
+    let mut win = common::window_of(&mut drv, Some("510:3"));
+    let mut eng = common::engine(&endpoint);
+    let policy = desksteer::policy::Policy { confirm: true, ..desksteer::policy::policy_for("org.example.notes") };
+    let mut events = Vec::new();
+    let mut ask_user = |need: &desksteer::agent_loop::Need| on_need(need, &endpoint, &log);
+    let out = desksteer::agent_loop::run_task(
+        &mut eng,
+        &mut drv,
+        &mut win,
+        &policy,
+        "send the note",
+        None,
+        &mut |kind, data| {
+            let mut event = Json::obj([("event", Json::from(kind))]);
+            if let Json::Obj(pairs) = data {
+                pairs.iter().for_each(|(k, v)| event.set(k, v.clone()));
+            }
+            events.push(event);
+        },
+        should_stop,
+        Some(&mut ask_user),
+    )
+    .unwrap();
+    drv.close();
+    let calls = common::call_lines(&log);
+    let _ = std::fs::remove_file(&log);
+    (events, out, calls, eng.drops)
+}
+
+fn kinds(events: &[Json]) -> Vec<&str> {
+    events.iter().filter_map(|e| e.str_at("event")).collect()
+}
+
+/// While the user is asked no request to the model is open: the connection is closed before the callback is called,
+/// even when the model is still writing. Nothing was sent to the desktop for the command in question either.
+#[test]
+fn no_request_is_open_while_the_user_is_asked() {
+    use common::{delta, sse_reply, Reply};
+    // the model keeps the reply open after its second line: only the client can end it
+    let open_ended = Reply::Sse { pieces: vec![delta("click #ae\n").into_bytes(), delta("click #ag\n").into_bytes()], pause_ms: 300, finish: false };
+    let mut at_need = None;
+    let (events, out, calls, drops) = run_notes("need-hang-up", vec![open_ended, sse_reply("done\n", 5)], &|| false, &mut |need, endpoint, log| {
+        at_need = Some((need.to_json().dumps(false), endpoint.wait_hung_up(1), endpoint.requests().len(), common::call_lines(log)));
+        desksteer::agent_loop::Answer::Proceed
+    });
+    let (need, hung_up, requests, calls_then) = at_need.expect("the user was asked");
+    assert_eq!(need, r#"{"need": "confirm", "line": "click #ae", "name": "Send", "frame": {"x": 520, "y": 250, "w": 80, "h": 30}, "window": {"pid": 510, "window_id": 3, "app": "Notes"}}"#);
+    assert!(hung_up, "the connection to the model was closed before the user was asked");
+    assert_eq!((requests, drops), (1, 1));
+    assert!(!calls_then.iter().any(|c| c.starts_with("click")), "nothing was clicked before the yes");
+    assert_eq!(kinds(&events), ["turn", "need", "need_end", "command", "reply", "turn", "command", "reply", "end"]);
+    // after the yes: the click, the check after the turn, a fresh read; the second line of the reply was never run
+    let after: Vec<&str> = calls[calls_then.len()..].iter().map(|c| c.split(' ').next().unwrap()).collect();
+    assert_eq!(after[..4], ["click", "list_windows", "get_window_state", "get_window_state"]);
+    assert_eq!(calls.iter().filter(|c| c.starts_with("click")).count(), 1);
+    assert_eq!((out.stop.as_str(), out.actions), ("done", 1));
+}
+
+/// The time the user takes is not the task's: it counts neither against the time limit nor in the time to the first
+/// action, and it is reported on its own.
+#[test]
+fn waiting_for_the_user_is_off_the_clock() {
+    use common::sse_reply;
+    let pause = 1000.0;
+    let started = std::time::Instant::now();
+    let (events, out, _, _) = run_notes("need-clock", vec![sse_reply("click #ae\n", 5), sse_reply("done\n", 5)], &|| false, &mut |_, _, _| {
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        desksteer::agent_loop::Answer::Proceed
+    });
+    let total = started.elapsed().as_secs_f64() * 1000.0;
+    let waited = out.waited_ms.expect("the wait is reported");
+    assert!(waited >= pause, "waited {waited} ms");
+    // the click was the first action, and it came after the wait
+    let first = out.first_action_ms.expect("the click was sent");
+    assert!(out.wall_ms + waited <= total + 1.0, "wall {} + waited {waited} > total {total}", out.wall_ms);
+    assert!(first <= out.wall_ms && first + waited <= total + 1.0, "first action at {first} ms of {total} with {waited} waited");
+    let end = events.last().unwrap();
+    assert_eq!((end.num_at("waited_ms"), end.num_at("wall_ms"), end.num_at("first_action_ms")), (Some(waited), Some(out.wall_ms), Some(first)));
+    let need_end = events.iter().find(|e| e.str_at("event") == Some("need_end")).unwrap();
+    assert_eq!(need_end.num_at("waited_ms"), Some(waited));
+    assert_eq!(out.turns[0].get("cmds").unwrap().items()[0].num_at("waited_ms"), Some(waited));
+}
+
+/// The stop flag is raised while the user is asked (the window's stop button, a signal): whatever the answer, nothing
+/// more is sent.
+#[test]
+fn a_stop_while_the_user_is_asked_wins_over_the_answer() {
+    use common::sse_reply;
+    let stopped = std::cell::Cell::new(false);
+    let (events, out, calls, _) = run_notes("need-stop", vec![sse_reply("click #ae\n", 5), sse_reply("done\n", 5)], &|| stopped.get(), &mut |_, _, _| {
+        stopped.set(true);
+        desksteer::agent_loop::Answer::Proceed
+    });
+    assert_eq!(kinds(&events), ["turn", "need", "need_end", "reply", "end"]);
+    assert_eq!(events[2].str_at("answer"), Some("stop"));
+    assert!(!calls.iter().any(|c| c.starts_with("click")), "the click was not sent");
+    assert_eq!((out.stop.as_str(), out.actions, out.n_turns), ("stopped", 0, 1));
+    assert_eq!(common::norm(&out.turns[0].get("cmds").unwrap().items()[0]).dumps(false), r#"{"line": "click #ae", "kind": "not_sent", "why": "stopped", "need": "confirm", "answer": "stop", "waited_ms": "ms"}"#);
 }

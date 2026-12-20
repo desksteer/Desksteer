@@ -6,16 +6,23 @@
 //!   * "done" only counts in a turn of its own, after a fresh read of the window;
 //!   * feedback after every turn: which element each click landed on, what changed in the window, what was refused and why.
 //!
+//! Some steps belong to the user. The loop then raises a need, stops reading the model's reply (no request is open
+//! while it waits), asks the user through `on_need` and goes on with a fresh read of the window:
+//!
+//!   * "password": text was about to go into a password field. It is never sent; the user enters it.
+//!   * "confirm":  with the policy's `confirm` on, a click on a control that sends, deletes, pays or publishes waits
+//!     for a yes.
+//!
 //! Port of `prototype/desksteer/loop.py`. The feedback texts go to the model and are copied from it; do not rephrase them.
 
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use crate::driver::{failed, hide, index_of, kind_of, Driver, Win};
-use crate::engine::{ask, Engine};
+use crate::driver::{failed, hide, index_of, is_secure, kind_of, Driver, Win, HIDDEN};
+use crate::engine::{ask, Engine, Line};
 use crate::grammar::{self, Arg, Command, Kind, Parsed};
 use crate::json::{py_eq, Json};
-use crate::policy::{Key, Policy};
+use crate::policy::{takes_text, Key, Policy};
 use crate::text::{fmt_g, head, is_word, lstrip, round, round1, strip};
 
 pub const TURNS: usize = 10;
@@ -32,8 +39,84 @@ pub struct TaskResult {
     pub actions: i64,
     pub refused: i64,
     pub first_action_ms: Option<f64>,
+    /// without the time spent waiting for the user
     pub wall_ms: f64,
     pub done_said: Option<String>,
+    /// the time spent waiting for the user (`None`: the user was never asked)
+    pub waited_ms: Option<f64>,
+}
+
+/// The user's answer to a need.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// a password: "I have entered it"; a confirmation: "yes, send the click"
+    Proceed,
+    Decline,
+    /// end the task, like the stop flag
+    Stop,
+}
+
+impl Answer {
+    pub fn name(self) -> &'static str {
+        match self {
+            Answer::Proceed => "proceed",
+            Answer::Decline => "decline",
+            Answer::Stop => "stop",
+        }
+    }
+}
+
+/// A step that is the user's. The task waits until `on_need` has answered.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Need {
+    /// "password": the user enters it in the field named here. "confirm": the user allows or refuses the click.
+    pub kind: &'static str,
+    /// for "confirm": the command as the model wrote it
+    pub line: Option<String>,
+    /// the name of the password field, or of the control the click would operate
+    pub name: String,
+    /// where that element is on the screen, as the Driver reported it (`{x, y, w, h}`), or null
+    pub frame: Json,
+    pub pid: Json,
+    pub window_id: Json,
+    /// the app's name, as the Driver lists it
+    pub app: Json,
+}
+
+impl Need {
+    /// The need as the "need" event carries it.
+    pub fn to_json(&self) -> Json {
+        let mut need = Json::obj([("need", Json::from(self.kind))]);
+        if let Some(line) = &self.line {
+            need.set("line", Json::from(line.as_str()));
+        }
+        need.set("name", Json::from(self.name.as_str()));
+        need.set("frame", self.frame.clone());
+        need.set("window", Json::obj([("pid", self.pid.clone()), ("window_id", self.window_id.clone()), ("app", self.app.clone())]));
+        need
+    }
+}
+
+/// The listed element a click would land on (`None`: not a click, a plain area, a point outside the screenshot, an
+/// unknown id).
+pub fn target<'a>(win: &'a Win, c: &Command, w: f64, h: f64, token: Option<i64>) -> Option<&'a Json> {
+    if !matches!(c.kind, Kind::Click | Kind::Double) {
+        return None;
+    }
+    if let Some(token) = token {
+        return win.el(token);
+    }
+    let (x, y) = (c.args.first().map_or(0.0, Arg::num), c.args.get(1).map_or(0.0, Arg::num));
+    if !((0.0..=1000.0).contains(&x) && (0.0..=1000.0).contains(&y)) {
+        return None;
+    }
+    win.hit(x / 1000.0 * w, y / 1000.0 * h)
+}
+
+/// What a need says about the element the user is asked about: its name, where it is on the screen, and the window.
+fn place(win: &Win, e: &Json, kind: &'static str, line: Option<String>) -> Need {
+    let frame = e.get("frame").cloned().unwrap_or(Json::Null);
+    Need { kind, line, name: win.name_of(e), frame, pid: win.pid.clone(), window_id: win.wid.clone(), app: win.app_name.clone() }
 }
 
 fn none() -> Json {
@@ -245,12 +328,29 @@ struct Task {
     actions: i64,
     refused: i64,
     started: Instant,
+    /// the password field the last click of this task landed on: where typed text would go
+    secure: Option<Need>,
+    /// ms spent waiting for the user so far (`None`: never asked)
+    waited: Option<f64>,
+    /// the user answered a need with [`Answer::Stop`]
+    quit: bool,
 }
 
 impl Task {
+    /// The task's clock: it stands still while the user is asked.
     fn ep(&self) -> f64 {
-        round1(self.started.elapsed().as_secs_f64() * 1000.0)
+        round1(self.started.elapsed().as_secs_f64() * 1000.0 - self.waited.unwrap_or(0.0))
     }
+}
+
+/// The command of a turn that waits for the user.
+struct Pending {
+    need: Need,
+    /// the line as the records keep it
+    line: String,
+    got: f64,
+    /// for a confirmation: the click, the line as it is fed back, the element id it named
+    click: Option<(Command, String, Option<i64>)>,
 }
 
 type Ms<'a> = &'a dyn Fn() -> f64;
@@ -274,6 +374,9 @@ struct Turn<'a> {
     last: Option<Command>,
     /// whether the last line given to `run` reached the desktop (`None`: the user stopped the task)
     sent: Option<bool>,
+    /// the command of this turn that waits for the user
+    pending: Option<Pending>,
+    on_need: Option<&'a mut dyn FnMut(&Need) -> Answer>,
 }
 
 impl Turn<'_> {
@@ -316,6 +419,31 @@ impl Turn<'_> {
             (self.on_event)("command", &self.cmds[self.cmds.len() - 1]);
             return Ok(true);
         }
+        if let Some(field) = self.task.secure.as_ref().filter(|_| self.policy.enters_text(c)) {
+            // the cursor is in a password field: the text is never sent, the user is asked to enter it. What the model
+            // wanted to put there is kept out of the records as well.
+            let line = if c.kind == Kind::Type { format!("type \"{HIDDEN}\"") } else { format!("press {HIDDEN}") };
+            self.pending = Some(Pending { need: field.clone(), line, got, click: None });
+            return Ok(true);
+        }
+        if self.policy.confirm && matches!(c.kind, Kind::Click | Kind::Double) {
+            let e = target(self.win, c, self.w, self.h, token);
+            let control = e.filter(|e| self.policy.click(self.win, Some(e)).is_empty()).and_then(|e| self.policy.consequential(self.win, Some(e)));
+            if let Some(control) = control {
+                // the click would be sent, and it has consequences: the user decides
+                let need = place(self.win, control, "confirm", Some(head(strip(line), 200).to_string()));
+                self.pending = Some(Pending { need, line: head(line, 200).to_string(), got, click: Some((c.clone(), shown, token)) });
+                return Ok(true);
+            }
+        }
+        self.perform(c, line, &shown, got, token, &[])?;
+        Ok(true)
+    }
+
+    /// Send one command that passed the checks, and write down what came of it. `extra` goes into its record.
+    fn perform(&mut self, c: &Command, line: &str, shown: &str, got: f64, token: Option<i64>, extra: &[(&str, Json)]) -> Result<(), String> {
+        let landed = target(self.win, c, self.w, self.h, token);
+        let t = Instant::now();
         let (why, hitname) = execute(self.drv, self.win, self.policy, c, self.w, self.h, token)?;
         let why = hide(&why, &self.win.hidden); // a Driver's reason is cut to length below: hide first
         let mut row = Json::obj([
@@ -323,22 +451,31 @@ impl Turn<'_> {
             ("kind", Json::from(c.kind.name())),
             ("args", c.args_json()),
             ("got_ms", Json::from(got)),
-            ("exec_ms", Json::from(round1(ms() - got))),
+            ("exec_ms", Json::from(round1(t.elapsed().as_secs_f64() * 1000.0))),
         ]);
         if !hitname.is_empty() {
             row.set("hit", Json::from(hitname.as_str()));
-            self.task.fb.push(format!("{} -> {}", head(&shown, 40), hitname));
+            self.task.fb.push(format!("{} -> {}", head(shown, 40), hitname));
         }
         if !why.is_empty() {
             row.set("kind", Json::from("reject"));
             row.set("why", Json::from(why.as_str()));
-            self.task.fb.push(format!("not sent: {} ({})", head(&shown, 40), head(&why, 140)));
+            self.task.fb.push(format!("not sent: {} ({})", head(shown, 40), head(&why, 140)));
             self.task.refused += 1;
         } else {
             let hit = if hitname.is_empty() { String::new() } else { format!(" ({hitname})") };
-            self.task.hist.push(format!("{}{}", head(&shown, 120), hit));
+            self.task.hist.push(format!("{}{}", head(shown, 120), hit));
             self.last = Some(c.clone());
             self.sent = Some(true);
+            if matches!(c.kind, Kind::Click | Kind::Double) {
+                // typed text goes where the cursor is: in the password field a click landed on, until a click lands
+                // on another text field (a click on a button or on a plain area leaves the cursor where it was)
+                match landed {
+                    Some(e) if is_secure(Some(e)) => self.task.secure = Some(place(self.win, e, "password", None)),
+                    Some(e) if takes_text(e) => self.task.secure = None,
+                    _ => {}
+                }
+            }
             if c.kind.is_ui() {
                 self.acted = true;
                 self.task.actions += 1;
@@ -347,9 +484,62 @@ impl Turn<'_> {
                 }
             }
         }
+        for (k, v) in extra {
+            row.set(k, v.clone());
+        }
         (self.on_event)("command", &row);
         self.cmds.push(row);
-        Ok(true)
+        Ok(())
+    }
+
+    /// The reply stopped at a command that is the user's to do or to allow: ask, then act on the answer.
+    fn settle(&mut self) -> Result<(), String> {
+        let Some(p) = self.pending.take() else { return Ok(()) };
+        (self.on_event)("need", &p.need.to_json());
+        let t = Instant::now();
+        let mut answer = match self.on_need.as_mut() {
+            Some(ask_user) => ask_user(&p.need),
+            None => Answer::Decline,
+        };
+        let waited = round1(t.elapsed().as_secs_f64() * 1000.0);
+        self.task.waited = Some(round1(self.task.waited.unwrap_or(0.0) + waited));
+        if (self.should_stop)() {
+            answer = Answer::Stop;
+        }
+        let extra = [("need", Json::from(p.need.kind)), ("answer", Json::from(answer.name())), ("waited_ms", Json::from(waited))];
+        (self.on_event)("need_end", &Json::obj(extra.clone()));
+        let mut row = Json::obj([("line", Json::from(p.line.as_str()))]);
+        match (answer, p.click) {
+            (Answer::Stop, _) => {
+                // like the stop flag: nothing more is sent
+                self.task.quit = true;
+                row.set("kind", Json::from("not_sent"));
+                row.set("why", Json::from("stopped"));
+            }
+            (_, None) => {
+                row.set("kind", Json::from("need"));
+                let entered = answer == Answer::Proceed;
+                self.task.fb.push(if entered { "the user entered the password themselves" } else { "the user did not enter the password" }.to_string());
+                self.task.refused += !entered as i64;
+            }
+            (Answer::Decline, Some((c, shown, _))) => {
+                row.set("kind", Json::from("reject"));
+                row.set("args", c.args_json());
+                row.set("why", Json::from("the user declined"));
+                self.task.fb.push(format!("not sent: {} (the user declined)", head(&shown, 40)));
+                self.task.refused += 1;
+                row.set("got_ms", Json::from(p.got));
+                extra.iter().for_each(|(k, v)| row.set(k, v.clone()));
+                (self.on_event)("command", &row);
+                self.cmds.push(row);
+                return Ok(());
+            }
+            (Answer::Proceed, Some((c, shown, token))) => return self.perform(&c, &p.line, &shown, p.got, token, &extra),
+        }
+        row.set("got_ms", Json::from(p.got));
+        extra.iter().for_each(|(k, v)| row.set(k, v.clone()));
+        self.cmds.push(row);
+        Ok(())
     }
 
     /// A line in the plain spelling: `click #id`, `type #id "text"`, or anything the grammar parses.
@@ -363,6 +553,22 @@ impl Turn<'_> {
             // `type #id "text"`: click the element, then type. The pair counts as one command against the turn's limit.
             self.run(&click, &format!("click #{code}"), ms, Some(token))?;
             let text = grammar::unquote(rest).filter(|t| !t.is_empty());
+            if let (Some(t), true) = (&text, self.pending.is_some()) {
+                // the click waits for the user's yes, and the reply stops there
+                let line = format!("type \"{t}\"");
+                let why = "not typed: the turn stopped at a click the user has to confirm";
+                self.task.fb.push(format!("not sent: {} ({})", head(&hide(head(&line, 200), &self.win.hidden), 40), why));
+                let row = Json::obj([
+                    ("line", Json::from(head(&line, 200))),
+                    ("kind", Json::from("reject")),
+                    ("args", Json::arr([Json::from(t.as_str())])),
+                    ("why", Json::from(why)),
+                    ("got_ms", Json::from(ms())),
+                ]);
+                (self.on_event)("command", &row);
+                self.cmds.push(row);
+                return Ok(true);
+            }
             return match (text, self.sent) {
                 (Some(t), Some(true)) => {
                     let line = format!("type \"{t}\"");
@@ -420,7 +626,7 @@ impl Turn<'_> {
     }
 
     fn on_line(&mut self, line: &str, ms: Ms) -> Result<bool, String> {
-        if self.task.done.is_some() {
+        if self.task.done.is_some() || self.pending.is_some() {
             return Ok(false);
         }
         let s = strip(line.rsplit("</think>").next().unwrap_or(line));
@@ -451,8 +657,11 @@ impl Turn<'_> {
 /// Drive one window until the model writes done, the turns or the time run out, the watch stops the task, or the user does.
 ///
 /// `on_event(kind, data)` is called with "turn" (a window read is about to be sent to the model), "command" (a command
-/// was sent or refused), "reply" (the model's turn is over) and "end". `should_stop()` is asked before every turn and
-/// before every command; once it returns true nothing more is sent to the desktop.
+/// was sent or refused), "need" (a step is the user's: the task waits), "need_end" (the user's answer), "reply" (the
+/// model's turn is over) and "end". `should_stop()` is asked before every turn and before every command; once it
+/// returns true nothing more is sent to the desktop. `on_need(need)` is called between "need" and "need_end"; it may
+/// take as long as the user takes, and that time counts neither against the time limit nor in the time to the first
+/// action. Without `on_need` every need is declined.
 ///
 /// `Err` means the conversation with the Driver broke outside a turn (the prototype raises there).
 #[allow(clippy::too_many_arguments)]
@@ -465,10 +674,11 @@ pub fn run_task(
     titles: Option<&[String]>,
     on_event: &mut dyn FnMut(&str, &Json),
     should_stop: &dyn Fn() -> bool,
+    mut on_need: Option<&mut dyn FnMut(&Need) -> Answer>,
 ) -> Result<TaskResult, String> {
     let base = open_windows(drv)?;
     let system = grammar::system_prompt(PER_TURN);
-    let mut task = Task { hist: Vec::new(), fb: Vec::new(), done: None, first: None, actions: 0, refused: 0, started: Instant::now() };
+    let mut task = Task { hist: Vec::new(), fb: Vec::new(), done: None, first: None, actions: 0, refused: 0, started: Instant::now(), secure: None, waited: None, quit: false };
     let mut turns: Vec<Json> = Vec::new();
     let mut stop = "turns".to_string();
     for n in 1..=TURNS {
@@ -481,12 +691,7 @@ pub fn run_task(
             break;
         }
         let t0 = Instant::now();
-        if n > 1 {
-            let d = win.diff(drv)?;
-            if !d.is_empty() {
-                task.fb.push(format!("after turn {}, changes in the window: {}", n - 1, d));
-            }
-        }
+        let since = if n > 1 { win.since(drv)? } else { None };
         let (jpeg, w, h) = match win.observe(drv, true) {
             Ok((jpeg, w, h, _)) => (jpeg, w, h),
             Err(e) => {
@@ -495,6 +700,14 @@ pub fn run_task(
             }
         };
         let read_ms = round1(t0.elapsed().as_secs_f64() * 1000.0);
+        // made after the read: what a password field holds by now is hidden in it
+        let d = win.changes(since.as_ref());
+        if !d.is_empty() {
+            task.fb.push(format!("after turn {}, changes in the window: {}", n - 1, d));
+        }
+        if task.secure.is_some() && !win.els.iter().any(|e| is_secure(Some(e))) {
+            task.secure = None; // the window has no password field any more
+        }
         let rows = win.rows();
         let n_rows = if rows.is_empty() { 0 } else { rows.matches('\n').count() + 1 };
         // the last check on what the model reads: the machine's serial number and UUID are replaced wherever they turn up
@@ -515,12 +728,23 @@ pub fn run_task(
             tc: None,
             last: None,
             sent: None,
+            pending: None,
+            on_need: match on_need.as_mut() {
+                Some(ask_user) => Some(&mut **ask_user),
+                None => None,
+            },
         };
-        let asked = ask(eng, &body, PER_TURN, &mut |line: &str, ms: &dyn Fn() -> f64| turn.on_line(line, ms)).and_then(|rec| {
-            if turn.tc.is_some() && turn.task.done.is_none() {
+        // a need ends the reading of this reply
+        let mut on_line = |line: &str, ms: &dyn Fn() -> f64| turn.on_line(line, ms).map(|counted| if turn.pending.is_some() { Line::Cut } else { Line::from(counted) });
+        let asked = ask(eng, &body, PER_TURN, &mut on_line).and_then(|mut rec| {
+            if turn.tc.is_some() && turn.task.done.is_none() && turn.pending.is_none() {
                 let end_ms = rec.num_at("end_ms").unwrap_or(0.0);
                 turn.flush_tc(&|| end_ms)?;
             }
+            if turn.pending.as_ref().is_some_and(|p| p.need.kind == "password") {
+                rec.set("raw", Json::from(HIDDEN)); // the reply holds what the model wanted to enter: it is not kept
+            }
+            turn.settle()?; // the request is over and dropped: only now is the user asked
             Ok(rec)
         });
         let cmds = turn.cmds;
@@ -532,7 +756,7 @@ pub fn run_task(
                 break;
             }
         };
-        let acted = cmds.iter().any(|c| c.str_at("kind").and_then(|k| Kind::from_name(k)).is_some_and(|k| k.is_ui() || k == Kind::Wait));
+        let acted = cmds.iter().any(|c| c.has("need") || c.str_at("kind").and_then(|k| Kind::from_name(k)).is_some_and(|k| k.is_ui() || k == Kind::Wait));
         let reply = Json::obj([
             ("turn", Json::from(n)),
             ("first_token_ms", rec.get("first_token_ms").cloned().unwrap_or(Json::Null)),
@@ -551,7 +775,7 @@ pub fn run_task(
             stop = "done".into();
             break;
         }
-        if should_stop() {
+        if should_stop() || task.quit {
             stop = "stopped".into();
             break;
         }
@@ -566,23 +790,44 @@ pub fn run_task(
         }
     }
     let wall_ms = task.ep();
-    on_event(
-        "end",
-        &Json::obj([
-            ("stop", Json::from(stop.as_str())),
-            ("done_said", Json::from(task.done.clone())),
-            ("actions", Json::Int(task.actions)),
-            ("refused", Json::Int(task.refused)),
-            ("first_action_ms", Json::from(task.first)),
-            ("wall_ms", Json::from(wall_ms)),
-        ]),
-    );
-    Ok(TaskResult { stop, n_turns: turns.len(), turns, actions: task.actions, refused: task.refused, first_action_ms: task.first, wall_ms: task.ep(), done_said: task.done })
+    let mut end = Json::obj([
+        ("stop", Json::from(stop.as_str())),
+        ("done_said", Json::from(task.done.clone())),
+        ("actions", Json::Int(task.actions)),
+        ("refused", Json::Int(task.refused)),
+        ("first_action_ms", Json::from(task.first)),
+        ("wall_ms", Json::from(wall_ms)),
+    ]);
+    if let Some(waited) = task.waited {
+        end.set("waited_ms", Json::from(waited)); // only when the user was asked: wall_ms does not include it
+    }
+    on_event("end", &end);
+    Ok(TaskResult {
+        stop,
+        n_turns: turns.len(),
+        turns,
+        actions: task.actions,
+        refused: task.refused,
+        first_action_ms: task.first,
+        wall_ms, // the reading the end event carries
+        done_said: task.done,
+        waited_ms: task.waited,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The task's clock stands still while the user is asked: a long wait does not use up the time limit.
+    #[test]
+    fn the_clock_leaves_out_the_wait() {
+        let Some(started) = Instant::now().checked_sub(Duration::from_secs(100)) else { return };
+        let mut task = Task { hist: Vec::new(), fb: Vec::new(), done: None, first: None, actions: 0, refused: 0, started, secure: None, waited: None, quit: false };
+        assert!(task.ep() > SECONDS * 1000.0, "100 s of work are over the limit");
+        task.waited = Some(95_000.0);
+        assert!((5_000.0..6_000.0).contains(&task.ep()), "5 s of work and 95 s of waiting are not: {}", task.ep());
+    }
 
     #[test]
     fn id_commands() {

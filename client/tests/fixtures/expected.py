@@ -9,14 +9,21 @@ Writes, next to this file and one level up:
     expected.json        prompts, a request body, element rows, policy answers, and the records of the scenarios in
                          scenarios.json as the prototype's loop produces them
 
-In scenarios.json, {serial} and {uuid} in a task or a reply stand for the invented identifiers of fake_driver.MACHINE.
-The script stops when a request to the model contains one of them.
+In scenarios.json, {serial} and {uuid} in a task or a reply stand for the invented identifiers of fake_driver.MACHINE,
+and {password} for the invented value of the fake window's password field. The script stops when a request to the model
+contains one of them.
+
+A scenario may name the window it runs in ("window": "PID:WINDOW_ID", default the first one), switch the policy's
+confirmations on ("confirm": true) and give the user's answers to the needs the loop raises ("answers", in order;
+without the key the loop gets no callback and uses its own default). With "stop_when_asked": true the stop flag is
+raised from the moment the user is asked.
 
 The scenario records need the prototype's loop with events and a stop flag: run_task(..., on_event, should_stop).
 
 Nothing here starts a Driver or opens a connection: the prototype's Driver class talks to fake_driver.Fake in-process,
 and the engine is a stub that hands out the scenario's replies.
 """
+import dataclasses
 import json
 import os
 import sys
@@ -28,7 +35,8 @@ sys.path.insert(0, os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path
 sys.path.insert(0, HERE)
 
 from desksteer import driver, engine, grammar, loop, policy  # noqa: E402
-from fake_driver import MACHINE, Fake  # noqa: E402
+from desksteer import __main__ as cli  # noqa: E402
+from fake_driver import MACHINE, NEW_PASSWORD, PASSWORD, PASSWORDS, Fake  # noqa: E402
 
 LINES = [
     # click and double
@@ -218,8 +226,8 @@ class StubEngine:
 
 # what no request to the model may contain: the invented identifiers, the start of each (a text cut to length must not keep
 # a piece of one), and the value of the row that is hidden by its name
-SECRET = MACHINE + (MACHINE[0][:4], MACHINE[1][:8], "QX-0000-TEST")
-MS = ("read_ms", "first_token_ms", "end_ms", "wall_ms", "first_action_ms")
+SECRET = MACHINE + (MACHINE[0][:4], MACHINE[1][:8], "QX-0000-TEST") + PASSWORDS + (PASSWORD[:6], NEW_PASSWORD[:6])
+MS = ("read_ms", "first_token_ms", "end_ms", "wall_ms", "first_action_ms", "waited_ms")
 
 
 def norm(d):
@@ -228,29 +236,51 @@ def norm(d):
 
 
 def fill(text):
-    """a task or a reply of scenarios.json with the invented identifiers in place of {serial} and {uuid}"""
-    return text.replace("{serial}", MACHINE[0]).replace("{uuid}", MACHINE[1])
+    """a task or a reply of scenarios.json with the invented identifiers and password in place of {serial}, {uuid}, {password}"""
+    return text.replace("{serial}", MACHINE[0]).replace("{uuid}", MACHINE[1]).replace("{password}", PASSWORD)
+
+
+def window_of(drv, sc=None):
+    """the window a scenario runs in: "PID:WINDOW_ID", or the first one"""
+    ws = drv.windows()
+    want = (sc or {}).get("window")
+    return driver.Win(drv, next(w for w in ws if "%d:%d" % (w["pid"], w["window_id"]) == want) if want else ws[0])
 
 
 def run_scenario(sc):
     fake = Fake()
     drv = StubDriver(fake)
-    win = driver.Win(drv, drv.windows()[0])
+    win = window_of(drv, sc)
     eng = StubEngine([fill(r) for r in sc["replies"]], 5)
-    events, seen = [], {"commands": 0}
+    events, seen, asked, answers = [], {"commands": 0, "asked": False}, [], list(sc.get("answers") or [])
+
+    def on_need(need):
+        # what the user is asked, and what had happened by then: the requests sent to the model and the calls made to the Driver
+        asked.append({"need": need, "requests": len(eng.bodies), "calls": len(fake.log)})
+        seen["asked"] = True
+        return answers.pop(0)
 
     def on_event(kind, data):
         events.append({"event": kind, **norm(data)})
         seen["commands"] += kind == "command"
 
     stop_after = sc.get("stop_after_commands")
-    out = loop.run_task(eng, drv, win, policy.policy_for(sc["bundle"]), fill(sc["task"]), on_event=on_event,
-                        should_stop=(lambda: seen["commands"] >= stop_after) if stop_after is not None else None)
+    rules = dataclasses.replace(policy.policy_for(sc["bundle"]), confirm=bool(sc.get("confirm")))
+    out = loop.run_task(eng, drv, win, rules, fill(sc["task"]), on_event=on_event,
+                        should_stop=(lambda: seen["commands"] >= stop_after) if stop_after is not None
+                        else (lambda: seen["asked"]) if sc.get("stop_when_asked") else None,
+                        on_need=on_need if "answers" in sc else None)
+    if answers:
+        raise SystemExit("scenario %s: %d answers were never asked for" % (sc["name"], len(answers)))
     for body in eng.bodies:                                  # whatever the scenario, the identifiers never reach the model
         text = json.dumps(json.loads(body), ensure_ascii=False)
         leaked = [x for x in SECRET if x in text]
         if leaked:
             raise SystemExit("scenario %s: a request to the model contains %r" % (sc["name"], leaked))
+    kept = json.dumps([events, out["turns"]], ensure_ascii=False)   # what a window shows and what is kept on disk
+    leaked = [x for x in PASSWORDS if len(x) >= driver.SECRET_MIN and x in kept]
+    if leaked:
+        raise SystemExit("scenario %s: an event or a record contains %r" % (sc["name"], leaked))
     return {
         "events": events,
         "prompts": [json.loads(b)["messages"][1]["content"][-1]["text"] for b in eng.bodies],
@@ -258,7 +288,39 @@ def run_scenario(sc):
         "turns": [{**norm(t), "cmds": [norm(c) for c in t.get("cmds", [])]} for t in out["turns"]],
         "result": {k: out[k] for k in ("stop", "n_turns", "actions", "refused", "done_said")},
         "drops": eng.drops,
+        **({"asked": asked} if "window" in sc else {}),      # the older scenarios keep their record as it was
     }
+
+
+NAMES = ["Send", "send\u2026", "SEND", "Re-send", "Resend later", "Postpone", "Border style", "Sign in", "Design notes", "\u53d1\u9001\u90ae\u4ef6", "SEND_NOW",
+         "Send\u00e9", "resends", "Pay now", "Repay", "order2", "Order #2", "\u017fend", "Buy", "", "Delete note\u2026", "Deleted items", "\u5220\u9664",
+         "\u53d6\u6d88", "Submit order", "Compose", "Transfer\u00a0funds", "\u212aonfirm", "confirm3", "3confirm", "x.post(y)"]
+
+
+def note_facts():
+    """the window with the password fields and the consequential buttons: what the model may read of it, and what the policy says"""
+    fake = Fake()
+    drv = StubDriver(fake)
+    win = window_of(drv, {"window": "510:3"})
+    win.observe()
+    rules = policy.policy_for("")
+    facts = {
+        "rows": win.rows(),
+        "hidden": list(win.hidden),
+        "names": [[e["element_index"], win.name_of(e), driver.is_secure(e)] for e in win.els],
+        "consequential": [[e["element_index"], (rules.consequential(win, e) or {}).get("element_index")] for e in win.els],
+        "targets": [[line, (loop.target(win, grammar.parse(line), 600, 500) or {}).get("element_index")]
+                    for line in ("click 283 184", "click 208 450", "double 100 370", "click 990 990", "click 1001 5", "press a", "type \"x\"")],
+    }
+    drv.call("click", dict(win.P, x=1, y=1))
+    # as the loop does it: ask for the changes, read the window, then make the line. The changes show a value that only the
+    # second read reveals as a password field's; a line made before that read keeps it where no password field stands.
+    since = win.since()
+    facts["diff_before_the_read"] = win.changes(since)
+    win.observe()
+    facts["diff"] = win.changes(since)
+    facts["hidden_after"] = list(win.hidden)
+    return facts
 
 
 def window_facts(hidden=MACHINE):
@@ -334,6 +396,8 @@ def main():
         "body_with_image": engine.Engine.body(stub, system, text + " 日本", b"\xff\xd8 not a real picture \xff\xd9").decode(),
         "body_without_image": engine.Engine.body(types.SimpleNamespace(model="m", extra={}), "s", "t", None).decode(),
         "machine": list(MACHINE),
+        "password": PASSWORD,
+        "new_password": NEW_PASSWORD,
         "secret": list(SECRET),
         "machine_ids": machine_facts(),
         "hide": [[t, driver.hide(t, MACHINE)] for t in ("", "nothing here", MACHINE[0], "a %s b %s c %s" % (MACHINE[0], MACHINE[1], MACHINE[0]), MACHINE[0][:-1],
@@ -343,6 +407,15 @@ def main():
         "keys": {b: [[k, list(policy.policy_for(b).key(k))] for k in KEYS] for b in BUNDLES},
         "watch": watch_facts(),
         "typing": {b: policy.policy_for(b).typing() for b in BUNDLES},
+        "note": note_facts(),
+        "confirm_names": [[n, policy.says_consequences(n)] for n in NAMES],
+        "enters_text": {b: [[k, policy.policy_for(b).enters_text(("press", [k]))] for k in KEYS] + [["type", policy.policy_for(b).enters_text(("type", ["x"]))]]
+                        for b in BUNDLES},
+        "answers": [[line, cli.read_answer(line)] for line in ("\n", "y\n", " Y \n", "n\n", "q\n", "Q", "yes\n", "quit\n", "x\n", "", "\r\n", "y y\n", " \n", "N\n")],
+        "need_lines": [[n, cli.need_line(n)] for n in (
+            {"need": "password", "name": "Password", "frame": None, "window": {"pid": 1, "window_id": 2, "app": "Notes"}},
+            {"need": "password", "name": "", "frame": None, "window": {"pid": 1, "window_id": 2, "app": None}},
+            {"need": "confirm", "line": "click #ae", "name": "Send", "frame": {"x": 1, "y": 2, "w": 3, "h": 4}, "window": {"pid": 1, "window_id": 2, "app": "Notes"}})],
         "scenarios": {sc["name"]: run_scenario(sc) for sc in scenarios},
     }
     with open(os.path.join(HERE, "expected.json"), "w") as fh:
