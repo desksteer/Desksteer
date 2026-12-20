@@ -43,13 +43,14 @@ fn windows_lists_the_windows() {
     let log = log_file("cli-windows");
     let (out, stdout, _) = run(&["windows"], None, &log);
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(stdout, "4242:77\tCalculator\tCalculator\n510:3\tNotes\tShopping list\n");
+    assert_eq!(stdout, "4242:77\tCalculator\tCalculator\n510:3\tNotes\tShopping list\n620:9\tForms\tSign-up\n");
     let (out, stdout, _) = run(&["windows", "--json"], None, &log);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         stdout,
         "[{\"pid\": 4242, \"window_id\": 77, \"app\": \"Calculator\", \"title\": \"Calculator\", \"width\": 240, \"height\": 400}, \
-         {\"pid\": 510, \"window_id\": 3, \"app\": \"Notes\", \"title\": \"Shopping list\", \"width\": 600, \"height\": 500}]\n"
+         {\"pid\": 510, \"window_id\": 3, \"app\": \"Notes\", \"title\": \"Shopping list\", \"width\": 600, \"height\": 500}, \
+         {\"pid\": 620, \"window_id\": 9, \"app\": \"Forms\", \"title\": \"Sign-up\", \"width\": 600, \"height\": 500}]\n"
     );
     let _ = std::fs::remove_file(&log);
 }
@@ -204,7 +205,7 @@ fn the_question_and_the_answer() {
         assert_eq!(read_answer(line).name(), case.items()[1].as_str().unwrap(), "{line:?}");
     }
     let cases = want.get("need_lines").unwrap().items();
-    assert_eq!(cases.len(), 3);
+    assert_eq!(cases.len(), 6);
     for case in cases {
         let n = &case.items()[0];
         let window = n.get("window").unwrap();
@@ -216,6 +217,7 @@ fn the_question_and_the_answer() {
             pid: window.get("pid").unwrap().clone(),
             window_id: window.get("window_id").unwrap().clone(),
             app: window.get("app").unwrap().clone(),
+            controls: n.get("controls").map(|c| c.items().iter().map(|x| x.as_str().unwrap().to_string()).collect()),
         };
         assert_eq!(need.to_json().dumps(false), n.dumps(false), "the need as the event carries it");
         assert_eq!(need_line(&need), case.items()[1].as_str().unwrap());
@@ -267,6 +269,45 @@ fn without_a_terminal_the_answer_is_no() {
         assert!(!stdout.contains("guess-123"), "what the model wanted to type into the password field is not in the events");
         let _ = std::fs::remove_file(&log);
     }
+}
+
+/// A key that may press a control a click would be asked about is asked about too; without a terminal the answer is
+/// no. Text without a target in a window with a password field is refused without a question, and not shown.
+#[test]
+fn keys_and_text_without_a_target_from_the_command_line() {
+    let log = log_file("cli-keys");
+    let endpoint = Endpoint::serve(vec![sse_reply("type \"guess-123\"\nclick #ab\npress Enter\n", 5), sse_reply("done\n", 5)]);
+    let (out, stdout, stderr) = run(&["run", "--app", "org.example.notes", "send the note"], Some(&endpoint), &log);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(
+        stderr,
+        "desksteer: your turn: allow the key return (`press Enter`) in Notes? It may press \"Send\", \"Resend later\", \"\u{53d1}\u{9001}\u{90ae}\u{4ef6}\". \
+         [Return or y = yes, n = no, q = stop the task] (no terminal: answered no)\n"
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines[..4],
+        [
+            "  type \"[hidden]\"   [not sent: this window has a password field and the cursor's place is not known: click the field you mean first]",
+            "  click #ab",
+            "  press Enter   [not sent: the user declined]",
+            "  done",
+        ]
+    );
+    assert!(!stdout.contains("guess-123"));
+    let sent: Vec<String> = common::call_lines(&log).into_iter().filter(|c| c.starts_with("click") || c.starts_with("type_text") || c.starts_with("press_key")).collect();
+    assert_eq!(sent, [r#"click {"element_token": "s1:1", "post_action_wait": "none"}"#]);
+    let _ = std::fs::remove_file(&log);
+
+    // with --no-confirm the key is sent; the text without a target still is not
+    let log = log_file("cli-keys-no-confirm");
+    let endpoint = Endpoint::serve(vec![sse_reply("type \"guess-123\"\nclick #ab\npress Enter\n", 5), sse_reply("done\n", 5)]);
+    let (out, stdout, stderr) = run(&["run", "--no-confirm", "--app", "org.example.notes", "send the note"], Some(&endpoint), &log);
+    assert_eq!((out.status.code(), stderr.as_str()), (Some(0), ""));
+    assert_eq!(stdout.lines().nth(2), Some("  press Enter"));
+    let calls = common::call_lines(&log);
+    assert!(calls.iter().any(|c| c.starts_with("press_key")) && !calls.iter().any(|c| c.starts_with("type_text")));
+    let _ = std::fs::remove_file(&log);
 }
 
 /// With `--no-confirm` a click on Send is sent without a question; a password is still the user's to enter.

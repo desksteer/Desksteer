@@ -205,6 +205,18 @@ fn scenarios_run_as_in_the_prototype() {
         "confirm_default",
         "confirm_stop_flag",
         "confirm_type_pair",
+        "untargeted_unknown",
+        "untargeted_after_tab",
+        "untargeted_page_change",
+        "untargeted_moves",
+        "untargeted_no_password_field",
+        "enter_single_line",
+        "enter_text_area",
+        "enter_no_asking_control",
+        "enter_typed",
+        "keys_cmd",
+        "keys_cmd_not_allowed",
+        "keys_confirm_off",
     ];
     let known = match expected.get("scenarios") {
         Some(Json::Obj(pairs)) => pairs.len(),
@@ -661,6 +673,199 @@ fn which_controls_ask() {
     let clicked: Vec<String> = acted(&ran).iter().map(|c| c.split('"').nth(3).unwrap_or("").to_string()).collect();
     assert_eq!(clicked, ["s1:6", "s1:13", "s1:11", "s1:14", "s1:7", "s3:8"]);
     assert_eq!((ran.result.stop.as_str(), ran.result.actions, ran.result.refused), ("stopped", 6, 1));
+}
+
+const NOT_KNOWN: &str = "this window has a password field and the cursor's place is not known: click the field you mean first";
+
+/// A window with a password field, and the client does not know where the cursor is: text without a target is not
+/// sent, nobody is asked, and the model is told to click the field it means. What it wanted to enter may be the
+/// password, so it is in no event, no record and no later request.
+#[test]
+fn text_without_a_target_waits_for_a_click_on_a_field() {
+    let ran = run_scenario("untargeted_unknown");
+    assert_eq!(
+        ran.outline(),
+        [
+            "turn 1",
+            "command type \"[hidden]\" [reject]",
+            "command press [hidden] [reject]",
+            "command press [hidden] [reject]",
+            "command press Backspace [press]",
+            "command click #ab [click]",
+            "command type \"sam\" [type]",
+            "reply 1",
+            "turn 2",
+            "command press b [press]",
+            "command click #ad [click]",
+            "need password \"Passcode\"",
+            "need_end proceed",
+            "reply 2",
+            "turn 3",
+            "command done [done]",
+            "reply 3",
+            "end done",
+        ]
+    );
+    assert_eq!(
+        acted(&ran),
+        [
+            r#"press_key {"pid": 620, "window_id": 9, "key": "delete", "post_action_wait": "none"}"#,
+            r#"click {"element_token": "s1:1", "post_action_wait": "none"}"#,
+            r#"type_text {"pid": 620, "window_id": 9, "text": "sam", "post_action_wait": "none"}"#,
+            r#"press_key {"pid": 620, "window_id": 9, "key": "b", "post_action_wait": "none"}"#,
+            r#"click {"element_token": "s2:3", "post_action_wait": "none"}"#,
+        ]
+    );
+    assert_eq!(ran.events[1].dumps(false), format!(r#"{{"event": "command", "line": "type \"[hidden]\"", "kind": "reject", "why": "{NOT_KNOWN}"}}"#));
+    for line in [format!("not sent: type \"[hidden]\" ({NOT_KNOWN})"), format!("not sent: press [hidden] ({NOT_KNOWN})")] {
+        assert!(prompt(&ran, 2).lines().any(|r| r == line), "turn 2 lacks: {line}");
+    }
+    // the first reply typed the password without a target: the reply is not kept, and the text is nowhere
+    assert!(common::scenario("untargeted_unknown").get("replies").unwrap().items()[0].as_str().unwrap().starts_with("type \"{password}\""));
+    assert_eq!((ran.result.turns[0].str_at("raw"), ran.result.turns[1].str_at("raw"), ran.result.turns[2].str_at("raw")), (Some("[hidden]"), Some("[hidden]"), Some("done\n")));
+    let password = common::password();
+    let everything = format!("{}{}{}", Json::arr(ran.events.iter().cloned()).dumps(false), Json::arr(ran.result.turns.iter().cloned()).dumps(false), ran.bodies.join(""));
+    assert!(!everything.contains(&password) && !everything.contains(&password[..6]));
+    assert_eq!((ran.result.actions, ran.result.refused), (5, 3));
+    // only the click on the password field asked the user
+    assert_eq!(ran.asked.as_ref().map(Vec::len), Some(1));
+}
+
+/// What makes the cursor's place unknown again: Tab, Enter outside a text field of several lines, a click on a label,
+/// text that carries a tab, and a window that lists other text fields than at the read before.
+#[test]
+fn the_cursors_place_is_lost_and_found() {
+    let refused = |ran: &common::Ran| ran.outline().iter().filter(|l| l.ends_with("[reject]")).count();
+    let ran = run_scenario("untargeted_after_tab");
+    assert_eq!(
+        ran.outline()[1..14],
+        [
+            "command click #ab [click]",
+            "command type \"sam\" [type]",
+            "command press Tab [press]",
+            "command type \"[hidden]\" [reject]",
+            "command press Shift+Tab [press]",
+            "command press [hidden] [reject]",
+            "reply 1",
+            "turn 2",
+            "command click #ac [click]",
+            "command type \"hello\" [type]",
+            "command press Enter [press]",
+            "command type \"second line\" [type]",
+            "command click #ab [click]",
+        ]
+    );
+    // turn 3, after Enter in the field of one line: plain text, `type #id` on a label, a tool call: none is sent
+    assert_eq!(ran.outline()[17..21], ["command type \"[hidden]\" [reject]", "command click #af [click]", "command type \"[hidden]\" [reject]", "command type \"[hidden]\" [reject]"]);
+    assert_eq!((refused(&ran), ran.result.refused, ran.asked.as_ref().map(Vec::len)), (5, 5, Some(0)));
+    let typed: Vec<String> = acted(&ran).into_iter().filter(|c| c.starts_with("type_text")).collect();
+    assert_eq!(typed.len(), 3, "sam, hello, second line: {typed:?}");
+
+    // the window lists one more text field after the scroll: unknown from that read on, known again after a click
+    let ran = run_scenario("untargeted_page_change");
+    assert_eq!(ran.outline()[1..5], ["command click #ab [click]", "command type \"sam\" [type]", "command scroll 500 500 0 300 [scroll]", "command type \"more\" [type]"]);
+    assert_eq!(ran.outline()[7..10], ["command type \"[hidden]\" [reject]", "command click #ah [click]", "command type \"SAVE10\" [type]"]);
+    // the read after that lists the same fields: the place is still known
+    assert_eq!(ran.outline()[12], "command type \"!\" [type]");
+    assert_eq!(refused(&ran), 1);
+
+    // text with a tab in it would go on in the next field; a click on a label is no target
+    let ran = run_scenario("untargeted_moves");
+    let why: Vec<&str> = ran.events.iter().filter_map(|e| e.str_at("why")).collect();
+    let moves = "this window has a password field and the text has a tab or a line break, which moves the cursor: type one field at a time";
+    assert_eq!(why, [moves, NOT_KNOWN, NOT_KNOWN, moves]);
+    let typed: Vec<String> = ran.calls.iter().filter(|c| c.str_at("tool") == Some("type_text")).map(|c| c.get("args").unwrap().str_at("text").unwrap().to_string()).collect();
+    assert_eq!(typed, ["sam\t", "a\nb"]);
+    let password = common::password();
+    assert!(!format!("{}{}", Json::arr(ran.events.iter().cloned()).dumps(false), Json::arr(ran.result.turns.iter().cloned()).dumps(false)).contains(&password));
+
+    // a window without a password field: nothing of this applies
+    let ran = run_scenario("untargeted_no_password_field");
+    assert_eq!((refused(&ran), ran.result.actions, ran.result.refused), (0, 5, 0));
+}
+
+/// With confirmations on, a key that may press a control a click would be asked about waits for a yes: Enter outside
+/// a text field of several lines (pressed, or typed as a line break), and cmd+return and cmd+delete always.
+#[test]
+fn keys_that_submit_wait_for_a_yes() {
+    let ran = run_scenario("enter_single_line");
+    assert_eq!(
+        ran.outline(),
+        [
+            "turn 1",
+            "command click #ab [click]",
+            "command type \"sam\" [type]",
+            "need confirm \"return\"",
+            "need_end proceed",
+            "command press Enter [press]",
+            "reply 1",
+            "turn 2",
+            "need confirm \"return\"",
+            "need_end decline",
+            "command press Enter [reject]",
+            "reply 2",
+            "turn 3",
+            "command done [done]",
+            "reply 3",
+            "end done",
+        ]
+    );
+    // the need names the key and up to three controls that send or pay (not "Delete note…"); there is no frame to point at
+    assert_eq!(
+        ran.events[3].dumps(false),
+        "{\"event\": \"need\", \"need\": \"confirm\", \"line\": \"press Enter\", \"name\": \"return\", \"frame\": null, \"window\": {\"pid\": 510, \"window_id\": 3, \"app\": \"Notes\"}, \
+         \"controls\": [\"Send\", \"Resend later\", \"\u{53d1}\u{9001}\u{90ae}\u{4ef6}\"]}"
+    );
+    assert_eq!(ran.events[10].dumps(false), r#"{"event": "command", "line": "press Enter", "kind": "reject", "args": ["Enter"], "why": "the user declined", "need": "confirm", "answer": "decline", "waited_ms": "ms"}"#);
+    assert!(prompt(&ran, 3).contains("\nnot sent: press Enter (the user declined)\n"));
+    assert_eq!(acted(&ran).iter().filter(|c| c.starts_with("press_key")).count(), 1, "one Enter was sent, after the yes");
+    assert_eq!((ran.result.actions, ran.result.refused), (3, 1));
+
+    // a line break typed into a field of one line is an Enter: the whole text waits
+    let ran = run_scenario("enter_typed");
+    assert_eq!(ran.outline()[2..5], ["need confirm \"return\"", "need_end decline", "command type \"sam\\n\" [reject]"]);
+    assert_eq!(ran.outline()[8..11], ["need confirm \"return\"", "need_end proceed", "command type \"sam\\n\" [type]"]);
+    assert_eq!(acted(&ran).last().map(String::as_str), Some(r#"type_text {"pid": 510, "window_id": 3, "text": "sam\n", "post_action_wait": "none"}"#));
+
+    // in a text field of several lines Enter is a new line, and where no such control shows it presses nothing
+    for name in ["enter_text_area", "enter_no_asking_control"] {
+        let ran = run_scenario(name);
+        assert!(!ran.outline().iter().any(|l| l.starts_with("need")), "{name}");
+        assert!(acted(&ran).iter().any(|c| c.starts_with("press_key") && c.contains("\"return\"")), "{name}: Enter was sent");
+        assert_eq!(ran.result.refused, 0, "{name}");
+    }
+
+    // cmd+return and cmd+delete: always, when the app's key list has them at all
+    let ran = run_scenario("keys_cmd");
+    assert_eq!(
+        ran.outline(),
+        [
+            "turn 1",
+            "need confirm \"cmd+return\"",
+            "need_end proceed",
+            "command press cmd+Enter [press]",
+            "reply 1",
+            "turn 2",
+            "need confirm \"cmd+delete\"",
+            "need_end decline",
+            "command press cmd+Backspace [reject]",
+            "reply 2",
+            "turn 3",
+            "need confirm \"cmd+delete\"",
+            "need_end stop",
+            "reply 3",
+            "end stopped",
+        ]
+    );
+    assert_eq!(ran.events[1].get("controls").map(|c| c.dumps(false)).as_deref(), Some("[]"));
+    assert_eq!(acted(&ran), [r#"hotkey {"pid": 620, "window_id": 9, "keys": ["cmd", "return"], "post_action_wait": "none"}"#]);
+    let ran = run_scenario("keys_cmd_not_allowed");
+    assert_eq!(ran.outline()[1..4], ["command press cmd+Enter [reject]", "command press cmd+Backspace [reject]", "command press Shift+Enter [press]"]);
+
+    // confirmations off: every one of these keys is sent as before
+    let ran = run_scenario("keys_confirm_off");
+    assert!(!ran.outline().iter().any(|l| l.starts_with("need")));
+    assert_eq!((ran.result.actions, ran.result.refused, ran.result.waited_ms), (4, 0, None));
 }
 
 /// A run in the fake Driver's second window with confirmations on, for the tests that need their own callback.

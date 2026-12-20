@@ -510,6 +510,15 @@ impl Win {
         }
     }
 
+    /// FOCUS SIGNAL, NOT READ YET. An unchanged read may say where the cursor is ("no change since <id>; focused
+    /// element is <row>", macOS only). That wording was found in the Driver's program text; it has not been seen from
+    /// a running Driver. Until it has, this returns `None` and the loop knows the cursor's place from its own clicks
+    /// and keys only. To use the signal: find the element of that row in the answer to `since` here and return it;
+    /// the loop takes it in at the place marked FOCUS SIGNAL.
+    pub fn focused(&self, _since: Option<&Json>) -> Option<&Json> {
+        None
+    }
+
     /// A row of a window change without its value when the row is a password field: one of the last read, or by its role.
     fn no_secret(&self, row: &str) -> String {
         // re.search(r"\[(\d+)\]", row): the first number in square brackets

@@ -296,5 +296,174 @@
       "type #ae \"hello\"\nclick #ag\n",
       "done\n"
     ]
+  },
+  {
+    "name": "untargeted_unknown",
+    "about": "a window with a password field, the cursor's place not known: text without a target is not sent and nobody is asked; after a click on an ordinary field it is; after a click on the password field the user is asked",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "task": "fill in the form",
+    "answers": [
+      "proceed"
+    ],
+    "replies": [
+      "type \"{password}\"\npress a\npress cmd+v\npress Backspace\nclick #ab\ntype \"sam\"\n",
+      "press b\nclick #ad\ntype \"{password}\"\nclick #ae\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "untargeted_after_tab",
+    "about": "Tab and Enter make the cursor's place unknown again; Enter in a text field of several lines does not; a click on a label is no target",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "task": "fill in the form",
+    "replies": [
+      "click #ab\ntype \"sam\"\npress Tab\ntype \"{password}\"\npress Shift+Tab\npress x\n",
+      "click #ac\ntype \"hello\"\npress Enter\ntype \"second line\"\nclick #ab\npress Enter\n",
+      "type \"x\"\ntype #af \"y\"\n<function=type>\n<parameter=text>{password}</parameter>\n</function>\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "untargeted_page_change",
+    "about": "the window lists another text field after a scroll: the cursor's place is unknown from that read on, and known again after a click",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "task": "fill in the form",
+    "replies": [
+      "click #ab\ntype \"sam\"\nscroll 500 500 0 300\ntype \"more\"\n",
+      "type \"again\"\nclick #ah\ntype \"SAVE10\"\n",
+      "type \"!\"\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "untargeted_moves",
+    "about": "text that moves the cursor itself (a tab, a line break outside a text field of several lines) and a click on a label",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "task": "fill in the form",
+    "replies": [
+      "click #ab\ntype \"sam\\t{password}\"\ntype \"sam\\t\"\ntype \"x\"\n",
+      "click #ab\nclick #af\ntype \"x\"\nclick #ac\ntype \"a\\nb\"\ntype \"c\\td\"\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "untargeted_no_password_field",
+    "about": "a window without a password field: text without a target, Tab and Enter are sent as before",
+    "bundle": "com.apple.calculator",
+    "task": "add 7 and 8",
+    "replies": [
+      "type \"7+8\"\npress 9\npress Tab\ntype \"1\"\npress Enter\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "enter_single_line",
+    "about": "confirmations on: Enter in a field of one line, in a window with buttons a click would be asked about, waits for a yes; said yes, then no",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "confirm": true,
+    "task": "send the note",
+    "answers": [
+      "proceed",
+      "decline"
+    ],
+    "replies": [
+      "click #ab\ntype \"sam\"\npress Enter\nclick #ag\n",
+      "press Enter\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "enter_text_area",
+    "about": "confirmations on: Enter in a text field of several lines is a new line and is sent, pressed or typed",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "confirm": true,
+    "task": "write the message",
+    "replies": [
+      "click #ac\ntype \"hi\"\npress Enter\ntype \"there\\nagain\"\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "enter_no_asking_control",
+    "about": "confirmations on: Enter in a window without a control a click would be asked about is sent",
+    "bundle": "com.apple.calculator",
+    "confirm": true,
+    "task": "press Enter",
+    "replies": [
+      "press Enter\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "enter_typed",
+    "about": "confirmations on: a line break typed into a field of one line is an Enter: the whole text waits for a yes",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "confirm": true,
+    "task": "send the note",
+    "answers": [
+      "decline",
+      "proceed"
+    ],
+    "replies": [
+      "click #ab\ntype \"sam\\n\"\nclick #ag\n",
+      "click #ab\ntype \"sam\\n\"\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "keys_cmd",
+    "about": "confirmations on, cmd+return and cmd+delete allowed by the app's key list: both always wait for a yes",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "confirm": true,
+    "allow": [
+      "cmd+return",
+      "cmd+delete"
+    ],
+    "task": "send the form",
+    "answers": [
+      "proceed",
+      "decline",
+      "stop"
+    ],
+    "replies": [
+      "press cmd+Enter\npress Escape\n",
+      "press cmd+Backspace\n",
+      "press cmd+Delete\n"
+    ]
+  },
+  {
+    "name": "keys_cmd_not_allowed",
+    "about": "confirmations on, cmd+return and cmd+delete not in the app's key list: refused as before, nobody is asked",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "confirm": true,
+    "task": "send the form",
+    "replies": [
+      "press cmd+Enter\npress cmd+Backspace\npress Shift+Enter\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "keys_confirm_off",
+    "about": "confirmations off: Enter, cmd+return and cmd+delete are sent as before",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "allow": [
+      "cmd+return",
+      "cmd+delete"
+    ],
+    "task": "send the note",
+    "replies": [
+      "click #ab\npress Enter\npress cmd+Enter\npress cmd+Backspace\n",
+      "done\n"
+    ]
   }
 ]

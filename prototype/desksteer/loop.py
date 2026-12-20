@@ -10,7 +10,12 @@ Some steps belong to the user. The loop then raises a need, stops reading the mo
 waits), asks the user through on_need and goes on with a fresh read of the window:
 
   * "password": text was about to go into a password field. It is never sent; the user enters it.
-  * "confirm":  with the policy's `confirm` on, a click on a control that sends, deletes, pays or publishes waits for a yes.
+  * "confirm":  with the policy's `confirm` on, a click on a control that sends, deletes, pays or publishes waits for a yes,
+    and so does a key that may press such a control (Enter outside a text field of several lines, cmd+return, cmd+delete).
+
+The loop keeps track of where the cursor is from what it sent itself (a click on a text field, Tab, Enter). In a window
+that has a password field, text without a target is not sent while that place is not known: the model is told to click
+the field it means first.
 """
 from __future__ import annotations
 
@@ -20,7 +25,7 @@ import time
 from . import grammar
 from .driver import HIDDEN, Driver, Win, failed, hide, index_of, is_secure, kind_of
 from .engine import CUT, Engine, ask
-from .policy import Policy, takes_text
+from .policy import AREA, MOVES_ON, NOT_KNOWN, ORDINARY, PASSWORD, UNKNOWN, Policy, takes_text, text_fields, text_moves
 
 TURNS, PER_TURN, SECONDS = 10, 6, 90
 PROCEED, DECLINE, STOP = "proceed", "decline", "stop"       # the user's answers to a need
@@ -38,9 +43,14 @@ def target(win: Win, c, w: int, h: int, token: int | None = None) -> dict | None
     return win.hit(a[0] / 1000 * w, a[1] / 1000 * h)
 
 
+def where(win: Win) -> dict:
+    """the window a need is about"""
+    return {"pid": win.pid, "window_id": win.wid, "app": win.app_name}
+
+
 def place(win: Win, e: dict) -> dict:
     """what a need says about the element the user is asked about: its name, where it is on the screen, and the window"""
-    return {"name": win.name_of(e), "frame": e.get("frame"), "window": {"pid": win.pid, "window_id": win.wid, "app": win.app_name}}
+    return {"name": win.name_of(e), "frame": e.get("frame"), "window": where(win)}
 
 
 def execute(win: Win, policy: Policy, c, w: int, h: int, token: int | None = None) -> tuple[str, str]:
@@ -142,7 +152,10 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
     system = grammar.system_prompt(PER_TURN)
     hist, fb, turns = [], [], []
     st = {"done": None, "first": None, "actions": 0, "acted": False, "tc": None, "last": None, "stop": "turns", "refused": 0,
-          "secure": None,            # the password field the last click of this task landed on: where typed text would go
+          "cursor": (UNKNOWN, None),  # where the cursor is, from what was sent: (UNKNOWN, None), (ORDINARY, the field's role), (PASSWORD, the field)
+          "fields": None,            # the text fields of the read before
+          "has_secure": False,       # the window has a password field
+          "hide_raw": False,         # this turn's reply holds text that may be a password: it is not kept
           "pending": None,           # the command of this turn that waits for the user
           "waited": None,            # ms spent waiting for the user so far (None: never asked)
           "quit": False}             # the user answered a need with STOP
@@ -166,18 +179,24 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
         d = win.changes(since)                               # made after the read: what a password field holds by now is hidden in it
         if d:
             fb.append(f"after turn {n - 1}, changes in the window: {d}")
-        if st["secure"] is not None and not any(is_secure(e) for e in win.els):
-            st["secure"] = None                              # the window has no password field any more
+        fields = text_fields(win)
+        if st["fields"] is not None and fields != st["fields"]:
+            st["cursor"] = (UNKNOWN, None)                   # a new page or sheet: the cursor may be anywhere
+        st["fields"], st["has_secure"] = fields, any(is_secure(e) for e in win.els)
+        # FOCUS SIGNAL: the one place where the Driver's own word on the cursor would be taken in (Win.focused returns None for now)
+        seen = win.focused(since)
+        if seen is not None and (is_secure(seen) or takes_text(seen)):
+            st["cursor"] = (PASSWORD, place(win, seen)) if is_secure(seen) else (ORDINARY, seen.get("role"))
         rows = win.rows()
         # the last check on what the model reads: the machine's serial number and UUID are replaced wherever they turn up
         body = eng.body(system, hide(grammar.user_text(instruction, w, h, hist, fb, n, TURNS, rows), win.hidden), jpeg)
         say("turn", {"turn": n, "read_ms": read_ms, "elements": rows.count("\n") + 1 if rows else 0})
         cmds = []
-        st["acted"], st["tc"], st["last"], st["sent"], st["pending"] = False, None, None, None, None
+        st["acted"], st["tc"], st["last"], st["sent"], st["pending"], st["hide_raw"] = False, None, None, None, None, False
 
         def perform(c, ln: str, shown: str, got, token=None, extra=None) -> None:
             """send one command that passed the checks, and write down what came of it"""
-            landed = target(win, c, w, h, token)
+            landed, area = target(win, c, w, h, token), st["cursor"] == (ORDINARY, AREA)
             t = time.perf_counter()
             why, hitname = execute(win, policy, c, w, h, token)
             why = hide(why, win.hidden)                      # a Driver's reason is cut to length below: hide first
@@ -193,12 +212,17 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
                 hist.append(shown[:120] + (f" ({hitname})" if hitname else ""))
                 st["last"], st["sent"] = c, True
                 if c[0] in ("click", "double"):
-                    # typed text goes where the cursor is: in the password field a click landed on, until a click lands on
-                    # another text field (a click on a button or on a plain area leaves the cursor where it was)
+                    # Typed text goes where the cursor is. A click on a text field puts it there. After a click on anything
+                    # else the place is known only if it was a password field (asking again is the safe side); a click on
+                    # a label or a button can move the cursor out of an ordinary field.
                     if is_secure(landed):
-                        st["secure"] = place(win, landed)
+                        st["cursor"] = (PASSWORD, place(win, landed))
                     elif landed is not None and takes_text(landed):
-                        st["secure"] = None
+                        st["cursor"] = (ORDINARY, landed.get("role"))
+                    elif st["cursor"][0] == ORDINARY:
+                        st["cursor"] = (UNKNOWN, None)
+                elif policy.leaves_field(c, area):
+                    st["cursor"] = (UNKNOWN, None)           # Tab, Enter: the cursor may be in another field now
                 if c[0] in grammar.UI:
                     st["acted"] = True
                     st["actions"] += 1
@@ -229,17 +253,40 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
                 cmds.append({"line": ln[:200], "kind": "done", "got_ms": got})
                 say("command", cmds[-1])
                 return True
-            if st["secure"] is not None and policy.enters_text(c):
-                # the cursor is in a password field: the text is never sent, the user is asked to enter it. What the model
-                # wanted to put there is kept out of the records as well.
-                st["pending"] = {"need": "password", "line": f'type "{HIDDEN}"' if c[0] == "type" else f"press {HIDDEN}", "got": got, "info": st["secure"]}
-                return True
+            kind, at = st["cursor"]
+            area = (kind, at) == (ORDINARY, AREA)
+            if policy.enters_text(c):
+                # What the model wanted to enter may be a password: it is kept out of the records in both cases below.
+                unseen = f'type "{HIDDEN}"' if c[0] == "type" else f"press {HIDDEN}"
+                if kind == PASSWORD:
+                    # the cursor is in a password field: the text is never sent, the user is asked to enter it
+                    st["pending"], st["hide_raw"] = {"need": "password", "line": unseen, "got": got, "info": at}, True
+                    return True
+                why = ""
+                if st["has_secure"] and kind == UNKNOWN:
+                    why = NOT_KNOWN                          # the text could land in the password field: the model has to say where it goes
+                elif st["has_secure"] and c[0] == "type" and text_moves(c[1][0], area)[0]:
+                    why = MOVES_ON                           # the text after the tab would land in the next field
+                if why:
+                    row = {"line": unseen, "kind": "reject", "why": why, "got_ms": got}
+                    fb.append(f"not sent: {unseen} ({why})")
+                    st["refused"] += 1
+                    st["hide_raw"] = True
+                    cmds.append(row)
+                    say("command", row)
+                    return True
             if policy.confirm and c[0] in ("click", "double"):
                 e = target(win, c, w, h, token)
                 control = policy.consequential(win, e) if e is not None and not policy.click(win, e) else None
                 if control is not None:                      # the click would be sent, and it has consequences: the user decides
                     st["pending"] = {"need": "confirm", "line": ln[:200], "got": got, "info": {"line": ln.strip()[:200], **place(win, control)},
                                      "c": c, "shown": shown, "token": token}
+                    return True
+            elif policy.confirm:
+                key = policy.key_need(win, c, area)
+                if key is not None:                          # the key may send, submit or delete: the user decides
+                    info = {"line": ln.strip()[:200], "name": key[0], "frame": None, "window": where(win), "controls": key[1]}
+                    st["pending"] = {"need": "confirm", "line": ln[:200], "got": got, "info": info, "c": c, "shown": shown, "token": None}
                     return True
             perform(c, ln, shown, got, token)
             return True
@@ -343,9 +390,9 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
             rec = ask(eng, body, PER_TURN, line)
             if st["tc"] is not None and st["done"] is None and st["pending"] is None:
                 flush_tc(lambda: rec["end_ms"])
+            if st["hide_raw"]:
+                rec["raw"] = HIDDEN                          # the reply holds what the model wanted to enter: it is not kept
             if st["pending"] is not None:                    # the request is over and dropped: only now is the user asked
-                if st["pending"]["need"] == "password":
-                    rec["raw"] = HIDDEN                      # the reply holds what the model wanted to enter: it is not kept
                 settle()
         except Exception as e:  # noqa: BLE001
             turns.append({"turn": n, "error": f"{type(e).__name__}: {str(e)[:200]}"})

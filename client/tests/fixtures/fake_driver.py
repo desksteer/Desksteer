@@ -13,6 +13,9 @@ A second window (510:3, a note with a sign-in form) has password fields that hol
 buttons whose names say that a click has consequences. It takes typed text. From the second read on its first password
 field holds another value, as if the user had entered one; the changes reported before that read already show it.
 
+A third window (620:9, a sign-up form) has a text field, a text field of several lines, a password field, a label and a
+Send button. It takes typed text. Once it has been scrolled it lists one more text field.
+
 `Fake` can also be used in-process (see expected.py), which is how the expected records of the loop tests are made.
 """
 import base64
@@ -34,6 +37,7 @@ WINDOWS = [
     {"pid": 4242, "window_id": 78, "app_name": "Calculator", "title": "", "layer": 0, "bounds": {"x": 0, "y": 0, "width": 60, "height": 20}},
     {"pid": 510, "window_id": 3, "app_name": "Notes", "title": "Shopping list", "layer": 0, "bounds": {"x": 500, "y": 80, "width": 600, "height": 500}},
     {"pid": 99, "window_id": 1, "app_name": "Menu Extras", "title": "", "layer": 25, "bounds": {"x": 0, "y": 0, "width": 1440, "height": 24}},
+    {"pid": 620, "window_id": 9, "app_name": "Forms", "title": "Sign-up", "layer": 0, "bounds": {"x": 100, "y": 100, "width": 600, "height": 500}},
 ]
 ELEMENTS = [
     {"element_index": 0, "role": "AXWindow", "title": "Calculator", "frame": {"x": 200, "y": 120, "w": 240, "h": 400}, "depth": 0},
@@ -125,6 +129,26 @@ NOTE_TREE = """- [0] AXWindow "Shopping list" [id=main]
 # what the second window reports as changed: the password fields with their values (the first one with the value the
 # next read will show), and a row without an id that repeats that value
 NOTE_DIFF = "4 changes\n  ~ AXStaticText = \"%d steps\"\n  ~ [2] AXTextField \"Password\" = \"%s\"\n  ~ [3] AXSecureTextField = \"%s\"\n  + AXStaticText = \"last entry %s\"\n"
+FORM_ELEMENTS = [
+    {"element_index": 0, "role": "AXWindow", "title": "Sign-up", "frame": {"x": 100, "y": 100, "w": 600, "h": 500}, "depth": 0},
+    {"element_index": 1, "role": "AXTextField", "title": "Name", "frame": {"x": 120, "y": 140, "w": 300, "h": 24}, "parent_index": 0, "depth": 1},
+    {"element_index": 2, "role": "AXTextArea", "title": "Message", "frame": {"x": 120, "y": 180, "w": 300, "h": 80}, "parent_index": 0, "depth": 1},
+    {"element_index": 3, "role": "AXTextField", "subrole": "AXSecureTextField", "title": "Passcode", "value": PASSWORD, "frame": {"x": 120, "y": 280, "w": 300, "h": 24}, "parent_index": 0, "depth": 1},
+    {"element_index": 4, "role": "AXButton", "title": "Send", "frame": {"x": 120, "y": 330, "w": 80, "h": 30}, "parent_index": 0, "depth": 1},
+    {"element_index": 5, "role": "AXStaticText", "title": "Your passcode", "frame": {"x": 440, "y": 280, "w": 120, "h": 24}, "parent_index": 0, "depth": 1},
+    {"element_index": 6, "role": "AXButton", "title": "Help", "frame": {"x": 220, "y": 330, "w": 80, "h": 30}, "parent_index": 0, "depth": 1},
+]
+# listed once the window has been scrolled
+FORM_MORE = {"element_index": 7, "role": "AXTextField", "title": "Coupon code", "frame": {"x": 120, "y": 380, "w": 300, "h": 24}, "parent_index": 0, "depth": 1}
+FORM_TREE = """- [0] AXWindow "Sign-up" [id=main]
+  - AXStaticText = "{display} steps"
+  - [1] AXTextField "Name"
+  - [2] AXTextArea "Message"
+  - [3] AXTextField "Passcode" = "{password}"
+  - [4] AXButton "Send" [actions=AXPress]
+  - [5] AXStaticText "Your passcode"
+  - [6] AXButton "Help" [actions=AXPress]
+"""
 SENT = {"effect": "sent", "delivery": "event"}
 
 
@@ -134,7 +158,7 @@ class RpcError(Exception):
 
 class Fake:
     def __init__(self, log_path=None):
-        self.log_path, self.log, self.actions, self.reads, self.seen = log_path, [], 0, 0, 0
+        self.log_path, self.log, self.actions, self.reads, self.seen, self.scrolled = log_path, [], 0, 0, 0, False
 
     def tool(self, name, a):
         self.log.append({"tool": name, "args": a})
@@ -163,6 +187,16 @@ class Fake:
             if a.get("include_screenshot") is not False:
                 sc.update(screenshot_width=600, screenshot_height=500)
             return sc, None
+        if name == "get_window_state" and a.get("window_id") == 9:
+            if "since" in a:
+                diff = "1 change\n  ~ AXStaticText = \"%d steps\"\n" % self.actions if self.actions != self.seen else ""
+                return {"since_status": "diff", "tree_diff": diff}, None
+            self.reads, self.seen = self.reads + 1, self.actions
+            sc = {"snapshot_id": "s%d" % self.reads, "elements": FORM_ELEMENTS + [FORM_MORE] * self.scrolled, "window_bounds": {"x": 100, "y": 100, "w": 600, "h": 500},
+                  "tree_markdown": FORM_TREE.format(display=self.actions, password=PASSWORD) + "  - [7] AXTextField \"Coupon code\"\n" * self.scrolled}
+            if a.get("include_screenshot") is not False:
+                sc.update(screenshot_width=600, screenshot_height=500)
+            return sc, None
         if name == "get_window_state":
             if a.get("window_id") != 77:
                 return {"code": "window_not_found", "reason": "no window with this id"}, None
@@ -180,10 +214,11 @@ class Fake:
         if name in ("click", "double_click"):
             if str(a.get("element_token", "")).endswith((":12", ":24")):   # 24 has no frame: the client cannot fall back to a point
                 return {"code": "no_action", "effect": "refused", "reason": "the element takes no press action"}, None
-        if name == "type_text" and a.get("window_id") != 3:
+        if name == "type_text" and a.get("window_id") not in (3, 9):
             return {"code": "no_focused_text_input", "reason": "no text field has the focus"}, None
         if name in ("click", "double_click", "press_key", "hotkey", "scroll", "type_text"):
             self.actions += 1
+            self.scrolled = self.scrolled or name == "scroll"
             return dict(SENT), None
         raise RpcError("unknown tool: " + name)
 

@@ -28,13 +28,14 @@ fn windows_are_listed() {
     let ws = drv.windows().unwrap();
     // the menu-bar extra (layer 25) is not a window a task can be given
     let ids: Vec<String> = ws.iter().map(|w| format!("{}:{}", w.get("pid").unwrap().py_str(), w.get("window_id").unwrap().py_str())).collect();
-    assert_eq!(ids, ["4242:77", "4242:78", "510:3"]);
+    assert_eq!(ids, ["4242:77", "4242:78", "510:3", "620:9"]);
     let listed: Vec<String> = desksteer::cli::list_windows(&mut drv).unwrap().iter().map(|w| w.dumps(false)).collect();
     assert_eq!(
         listed,
         [
             r#"{"pid": 4242, "window_id": 77, "app": "Calculator", "title": "Calculator", "width": 240, "height": 400}"#,
             r#"{"pid": 510, "window_id": 3, "app": "Notes", "title": "Shopping list", "width": 600, "height": 500}"#,
+            r#"{"pid": 620, "window_id": 9, "app": "Forms", "title": "Sign-up", "width": 600, "height": 500}"#,
         ],
         "windows too small to work in are left out"
     );
@@ -190,6 +191,8 @@ fn what_a_password_field_holds_is_never_read_out() {
     for text in [&rows, &diff, &win.rows()] {
         assert!(!text.contains(&password) && !text.contains(&password[..6]) && !text.contains(next) && !text.contains("~7~"));
     }
+    // the Driver's own word on the cursor is not read yet (FOCUS SIGNAL in the sources): whatever the answer says
+    assert!(win.focused(since.as_ref()).is_none() && win.focused(None).is_none());
     // a row that says it is a password field loses its value even when its number is not one of the last read
     win.els.clear();
     assert_eq!(win.changes(since.as_ref()), "~ AXStaticText = \"1 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"");

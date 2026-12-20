@@ -182,11 +182,18 @@ fn answers_match_the_prototype() {
 /// one. The same answers as the prototype gives for the same names.
 #[test]
 fn names_that_ask_for_a_confirmation() {
-    for name in ["Send", "send\u{2026}", "SEND", "Re-send", "Resend later", "Sign in", "Order #2", "Submit order", "x.post(y)", "\u{53d1}\u{9001}\u{90ae}\u{4ef6}"] {
+    for name in ["Send", "send\u{2026}", "SEND", "Re-send", "Resend later", "Order #2", "Submit order", "x.post(y)", "\u{53d1}\u{9001}\u{90ae}\u{4ef6}"] {
         assert!(says_consequences(name), "{name:?} asks");
     }
     // inside another word, next to a digit, or a letter that only looks like one: not the listed word
     for name in ["Postpone", "Border style", "Design notes", "resends", "Repay", "Deleted items", "order2", "3confirm", "Compose", "\u{17f}end", "\u{212a}onfirm", ""] {
+        assert!(!says_consequences(name), "{name:?} does not ask");
+    }
+    // a signature asks; entering or leaving an account does not, however it is spelled
+    for name in ["Sign", "Sign document", "Sign and send", "SIGN", "Sign off", "Sign in to send", "Sign-", "Move to Trash", "Discard changes", "Share\u{2026}", "\u{79fb}\u{5230}\u{5e9f}\u{7eb8}\u{7bd3}", "\u{5171}\u{4eab}"] {
+        assert!(says_consequences(name), "{name:?} asks");
+    }
+    for name in ["Sign in", "Sign In\u{2026}", "sign-in", "SIGN  UP", "Sign on", "Sign out", "Sign\u{a0}in", "Signed in", "Sign in-app", "Trashcan", "Shared", "Discarded"] {
         assert!(!says_consequences(name), "{name:?} does not ask");
     }
     for word in CONFIRM_WORDS {
@@ -198,7 +205,7 @@ fn names_that_ask_for_a_confirmation() {
     }
     let want = common::expected();
     let cases = want.get("confirm_names").unwrap().items();
-    assert_eq!(cases.len(), 31);
+    assert_eq!(cases.len(), 66);
     for case in cases {
         let name = case.items()[0].as_str().unwrap();
         assert_eq!(Json::Bool(says_consequences(name)), case.items()[1], "{name:?}");
@@ -270,4 +277,74 @@ fn controls_with_consequences() {
     assert!(target(&win, &click, 600.0, 500.0, Some(99)).is_none());
     drv.close();
     let _ = std::fs::remove_file(&log);
+}
+
+/// Keys that may submit, and what moves the cursor: the same answers as the prototype gives, for every key and text
+/// of a list, in several windows of the fake Driver under several apps' rules.
+#[test]
+fn keys_that_wait_for_a_yes_and_what_moves_the_cursor() {
+    use desksteer::policy::{text_fields, text_moves};
+    let want = common::expected();
+    let facts = want.get("keys_and_cursor").unwrap();
+    let cases = facts.get("text_moves").unwrap().items();
+    assert_eq!(cases.len(), 12);
+    for case in cases {
+        let text = case.items()[0].as_str().unwrap();
+        let got = Json::arr([false, true].map(|area| Json::arr([Json::Bool(text_moves(text, area).0), Json::Bool(text_moves(text, area).1)])));
+        assert_eq!(got.dumps(false), case.items()[1].dumps(false), "{text:?}");
+    }
+    // a tab moves the cursor everywhere; a line break does not in a text field of several lines; at the end nothing follows
+    assert_eq!((text_moves("a\tb", true), text_moves("a\nb", false), text_moves("a\nb", true), text_moves("a\n", false)), ((true, true), (true, true), (false, false), (false, true)));
+    let places = facts.get("places").unwrap().items();
+    assert_eq!(places.len(), 6);
+    for place in places {
+        let (bundle, window) = (place.str_at("bundle").unwrap(), place.str_at("window"));
+        let log = common::log_file("policy-keys");
+        let mut drv = common::fake_driver(&log);
+        let mut win = common::window_of(&mut drv, window);
+        win.observe(&mut drv, true).unwrap();
+        let policy = common::rules_of(bundle, place.get("allow"), true);
+        let about = format!("{bundle} in {window:?}");
+        let fields = Json::arr(text_fields(&win).into_iter().map(|f| Json::arr(f.into_iter().map(Json::from))));
+        assert_eq!(fields.dumps(false), place.get("fields").unwrap().dumps(false), "{about}");
+        assert_eq!(Json::arr(policy.asking(&win).into_iter().map(Json::from)).dumps(false), place.get("asking").unwrap().dumps(false), "{about}");
+        let command = |case: &Json| {
+            let kind = if case.items()[0].as_str() == Some("type") { Kind::Type } else { Kind::Press };
+            Command { kind, args: vec![Arg::Text(case.items()[1].as_str().unwrap().to_string())] }
+        };
+        let cases = place.get("needs").unwrap().items();
+        assert_eq!(cases.len(), 27);
+        for case in cases {
+            let c = command(case);
+            let got = Json::arr([false, true].map(|area| match policy.key_need(&win, &c, area) {
+                Some((name, controls)) => Json::arr([Json::from(name), Json::arr(controls.into_iter().map(Json::from))]),
+                None => Json::Null,
+            }));
+            assert_eq!(got.dumps(false), case.items()[2].dumps(false), "{about}: {}", case.dumps(false));
+        }
+        for case in place.get("leaves").unwrap().items() {
+            let c = command(case);
+            let got = Json::arr([false, true].map(|area| Json::Bool(policy.leaves_field(&c, area))));
+            assert_eq!(got.dumps(false), case.items()[2].dumps(false), "{about}: {}", case.dumps(false));
+        }
+        drv.close();
+        let _ = std::fs::remove_file(&log);
+    }
+    // confirmations off: the policy answers the same; it is the loop that does not ask
+    assert!(!policy_for("org.example.notes").confirm);
+}
+
+/// For a plain Enter only the words for sending and paying count: a toolbar's Share or Delete is not what Enter presses.
+#[test]
+fn enter_counts_only_controls_that_send_or_pay() {
+    use desksteer::policy::{says_consequences, says_submits};
+    for name in ["Send", "Re-send", "Submit order", "Pay now", "Post", "Confirm", "\u{53d1}\u{9001}", "\u{652f}\u{4ed8}"] {
+        assert!(says_submits(name), "{name}");
+    }
+    for name in ["Share", "Delete note\u{2026}", "Move to Trash", "Discard", "Remove", "Sign", "Postpone", "\u{5206}\u{4eab}", "\u{5220}\u{9664}"] {
+        assert!(!says_submits(name), "{name}");
+    }
+    for name in ["Share", "Delete note\u{2026}", "Move to Trash", "Discard", "Remove", "Sign"] {
+        assert!(says_consequences(name), "a click on {name} still asks");
+    }
 }

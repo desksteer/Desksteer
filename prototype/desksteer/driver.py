@@ -184,6 +184,15 @@ class Win:
         rows = [clean(hide(self._no_secret(x), self.hidden)) for x in d.split("\n")[1:] if x.strip() and "AXMenuBar" not in x]
         return "; ".join(r for r in rows if r)[:400] if rows else ("no change" if sc.get("since_status") == "diff" else "")
 
+    @staticmethod
+    def focused(sc: dict | None) -> dict | None:
+        """FOCUS SIGNAL, NOT READ YET. An unchanged read may say where the cursor is ("no change since <id>; focused element is
+        <row>", macOS only). That wording was found in the Driver's program text; it has not been seen from a running Driver.
+        Until it has, this returns None and the loop knows the cursor's place from its own clicks and keys only. To use the
+        signal: find the element of that row in the answer to `since` here and return it; the loop takes it in at the place
+        marked FOCUS SIGNAL."""
+        return None
+
     def _no_secret(self, row: str) -> str:
         """a row of a window change without its value when the row is a password field: one of the last read, or by its role"""
         m = re.search(r"\[(\d+)\]", row)

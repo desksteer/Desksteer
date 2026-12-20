@@ -11,7 +11,12 @@
 //!
 //!   * "password": text was about to go into a password field. It is never sent; the user enters it.
 //!   * "confirm":  with the policy's `confirm` on, a click on a control that sends, deletes, pays or publishes waits
-//!     for a yes.
+//!     for a yes, and so does a key that may press such a control (Enter outside a text field of several lines,
+//!     cmd+return, cmd+delete).
+//!
+//! The loop keeps track of where the cursor is from what it sent itself (a click on a text field, Tab, Enter). In a
+//! window that has a password field, text without a target is not sent while that place is not known: the model is
+//! told to click the field it means first.
 //!
 //! Port of `prototype/desksteer/loop.py`. The feedback texts go to the model and are copied from it; do not rephrase them.
 
@@ -22,7 +27,7 @@ use crate::driver::{failed, hide, index_of, is_secure, kind_of, Driver, Win, HID
 use crate::engine::{ask, Engine, Line};
 use crate::grammar::{self, Arg, Command, Kind, Parsed};
 use crate::json::{py_eq, Json};
-use crate::policy::{takes_text, Key, Policy};
+use crate::policy::{takes_text, text_fields, text_moves, Key, Policy, AREA, MOVES_ON, NOT_KNOWN};
 use crate::text::{fmt_g, head, is_word, lstrip, round, round1, strip};
 
 pub const TURNS: usize = 10;
@@ -81,6 +86,9 @@ pub struct Need {
     pub window_id: Json,
     /// the app's name, as the Driver lists it
     pub app: Json,
+    /// for a key that waits for a yes: the names of up to three controls it may press, as far as the window shows
+    /// (`None`: the need is not about a key)
+    pub controls: Option<Vec<String>>,
 }
 
 impl Need {
@@ -93,6 +101,9 @@ impl Need {
         need.set("name", Json::from(self.name.as_str()));
         need.set("frame", self.frame.clone());
         need.set("window", Json::obj([("pid", self.pid.clone()), ("window_id", self.window_id.clone()), ("app", self.app.clone())]));
+        if let Some(controls) = &self.controls {
+            need.set("controls", Json::arr(controls.iter().map(|c| Json::from(c.as_str()))));
+        }
         need
     }
 }
@@ -116,7 +127,7 @@ pub fn target<'a>(win: &'a Win, c: &Command, w: f64, h: f64, token: Option<i64>)
 /// What a need says about the element the user is asked about: its name, where it is on the screen, and the window.
 fn place(win: &Win, e: &Json, kind: &'static str, line: Option<String>) -> Need {
     let frame = e.get("frame").cloned().unwrap_or(Json::Null);
-    Need { kind, line, name: win.name_of(e), frame, pid: win.pid.clone(), window_id: win.wid.clone(), app: win.app_name.clone() }
+    Need { kind, line, name: win.name_of(e), frame, pid: win.pid.clone(), window_id: win.wid.clone(), app: win.app_name.clone(), controls: None }
 }
 
 fn none() -> Json {
@@ -328,8 +339,12 @@ struct Task {
     actions: i64,
     refused: i64,
     started: Instant,
-    /// the password field the last click of this task landed on: where typed text would go
-    secure: Option<Need>,
+    /// where the cursor is, from what was sent
+    cursor: Cursor,
+    /// the text fields of the read before
+    fields: Option<Vec<Vec<String>>>,
+    /// the window has a password field
+    has_secure: bool,
     /// ms spent waiting for the user so far (`None`: never asked)
     waited: Option<f64>,
     /// the user answered a need with [`Answer::Stop`]
@@ -343,14 +358,25 @@ impl Task {
     }
 }
 
+/// Where the cursor is, as far as the client knows from what it sent itself.
+enum Cursor {
+    /// at the start, after Tab or Enter, after a click on a label or a button, and when the window's text fields are
+    /// not the ones of the read before
+    Unknown,
+    /// in a text field that is not a password field (`area`: one of several lines), after a click that landed on it
+    Ordinary { area: bool },
+    /// in this password field, after a click that landed on it
+    Password(Need),
+}
+
 /// The command of a turn that waits for the user.
 struct Pending {
     need: Need,
     /// the line as the records keep it
     line: String,
     got: f64,
-    /// for a confirmation: the click, the line as it is fed back, the element id it named
-    click: Option<(Command, String, Option<i64>)>,
+    /// for a confirmation: the click or the key, the line as it is fed back, the element id a click named
+    command: Option<(Command, String, Option<i64>)>,
 }
 
 type Ms<'a> = &'a dyn Fn() -> f64;
@@ -376,6 +402,8 @@ struct Turn<'a> {
     sent: Option<bool>,
     /// the command of this turn that waits for the user
     pending: Option<Pending>,
+    /// this turn's reply holds text that may be a password: it is not kept
+    hide_raw: bool,
     on_need: Option<&'a mut dyn FnMut(&Need) -> Answer>,
 }
 
@@ -419,12 +447,32 @@ impl Turn<'_> {
             (self.on_event)("command", &self.cmds[self.cmds.len() - 1]);
             return Ok(true);
         }
-        if let Some(field) = self.task.secure.as_ref().filter(|_| self.policy.enters_text(c)) {
-            // the cursor is in a password field: the text is never sent, the user is asked to enter it. What the model
-            // wanted to put there is kept out of the records as well.
-            let line = if c.kind == Kind::Type { format!("type \"{HIDDEN}\"") } else { format!("press {HIDDEN}") };
-            self.pending = Some(Pending { need: field.clone(), line, got, click: None });
-            return Ok(true);
+        let area = matches!(self.task.cursor, Cursor::Ordinary { area: true });
+        if self.policy.enters_text(c) {
+            // What the model wanted to enter may be a password: it is kept out of the records in both cases below.
+            let unseen = if c.kind == Kind::Type { format!("type \"{HIDDEN}\"") } else { format!("press {HIDDEN}") };
+            if let Cursor::Password(field) = &self.task.cursor {
+                // the cursor is in a password field: the text is never sent, the user is asked to enter it
+                self.pending = Some(Pending { need: field.clone(), line: unseen, got, command: None });
+                self.hide_raw = true;
+                return Ok(true);
+            }
+            let why = if self.task.has_secure && matches!(self.task.cursor, Cursor::Unknown) {
+                NOT_KNOWN // the text could land in the password field: the model has to say where it goes
+            } else if self.task.has_secure && c.kind == Kind::Type && text_moves(c.args.first().map_or("", Arg::text), area).0 {
+                MOVES_ON // the text after the tab would land in the next field
+            } else {
+                ""
+            };
+            if !why.is_empty() {
+                self.task.fb.push(format!("not sent: {unseen} ({why})"));
+                self.task.refused += 1;
+                self.hide_raw = true;
+                let row = Json::obj([("line", Json::from(unseen)), ("kind", Json::from("reject")), ("why", Json::from(why)), ("got_ms", Json::from(got))]);
+                (self.on_event)("command", &row);
+                self.cmds.push(row);
+                return Ok(true);
+            }
         }
         if self.policy.confirm && matches!(c.kind, Kind::Click | Kind::Double) {
             let e = target(self.win, c, self.w, self.h, token);
@@ -432,7 +480,15 @@ impl Turn<'_> {
             if let Some(control) = control {
                 // the click would be sent, and it has consequences: the user decides
                 let need = place(self.win, control, "confirm", Some(head(strip(line), 200).to_string()));
-                self.pending = Some(Pending { need, line: head(line, 200).to_string(), got, click: Some((c.clone(), shown, token)) });
+                self.pending = Some(Pending { need, line: head(line, 200).to_string(), got, command: Some((c.clone(), shown, token)) });
+                return Ok(true);
+            }
+        } else if self.policy.confirm {
+            if let Some((name, controls)) = self.policy.key_need(self.win, c, area) {
+                // the key may send, submit or delete: the user decides
+                let (pid, window_id, app) = (self.win.pid.clone(), self.win.wid.clone(), self.win.app_name.clone());
+                let need = Need { kind: "confirm", line: Some(head(strip(line), 200).to_string()), name, frame: Json::Null, pid, window_id, app, controls: Some(controls) };
+                self.pending = Some(Pending { need, line: head(line, 200).to_string(), got, command: Some((c.clone(), shown, None)) });
                 return Ok(true);
             }
         }
@@ -443,6 +499,7 @@ impl Turn<'_> {
     /// Send one command that passed the checks, and write down what came of it. `extra` goes into its record.
     fn perform(&mut self, c: &Command, line: &str, shown: &str, got: f64, token: Option<i64>, extra: &[(&str, Json)]) -> Result<(), String> {
         let landed = target(self.win, c, self.w, self.h, token);
+        let area = matches!(self.task.cursor, Cursor::Ordinary { area: true });
         let t = Instant::now();
         let (why, hitname) = execute(self.drv, self.win, self.policy, c, self.w, self.h, token)?;
         let why = hide(&why, &self.win.hidden); // a Driver's reason is cut to length below: hide first
@@ -468,13 +525,17 @@ impl Turn<'_> {
             self.last = Some(c.clone());
             self.sent = Some(true);
             if matches!(c.kind, Kind::Click | Kind::Double) {
-                // typed text goes where the cursor is: in the password field a click landed on, until a click lands
-                // on another text field (a click on a button or on a plain area leaves the cursor where it was)
+                // Typed text goes where the cursor is. A click on a text field puts it there. After a click on
+                // anything else the place is known only if it was a password field (asking again is the safe side); a
+                // click on a label or a button can move the cursor out of an ordinary field.
                 match landed {
-                    Some(e) if is_secure(Some(e)) => self.task.secure = Some(place(self.win, e, "password", None)),
-                    Some(e) if takes_text(e) => self.task.secure = None,
+                    Some(e) if is_secure(Some(e)) => self.task.cursor = Cursor::Password(place(self.win, e, "password", None)),
+                    Some(e) if takes_text(e) => self.task.cursor = Cursor::Ordinary { area: e.str_at("role") == Some(AREA) },
+                    _ if matches!(self.task.cursor, Cursor::Ordinary { .. }) => self.task.cursor = Cursor::Unknown,
                     _ => {}
                 }
+            } else if self.policy.leaves_field(c, area) {
+                self.task.cursor = Cursor::Unknown; // Tab, Enter: the cursor may be in another field now
             }
             if c.kind.is_ui() {
                 self.acted = true;
@@ -509,7 +570,7 @@ impl Turn<'_> {
         let extra = [("need", Json::from(p.need.kind)), ("answer", Json::from(answer.name())), ("waited_ms", Json::from(waited))];
         (self.on_event)("need_end", &Json::obj(extra.clone()));
         let mut row = Json::obj([("line", Json::from(p.line.as_str()))]);
-        match (answer, p.click) {
+        match (answer, p.command) {
             (Answer::Stop, _) => {
                 // like the stop flag: nothing more is sent
                 self.task.quit = true;
@@ -678,7 +739,7 @@ pub fn run_task(
 ) -> Result<TaskResult, String> {
     let base = open_windows(drv)?;
     let system = grammar::system_prompt(PER_TURN);
-    let mut task = Task { hist: Vec::new(), fb: Vec::new(), done: None, first: None, actions: 0, refused: 0, started: Instant::now(), secure: None, waited: None, quit: false };
+    let mut task = Task { hist: Vec::new(), fb: Vec::new(), done: None, first: None, actions: 0, refused: 0, started: Instant::now(), cursor: Cursor::Unknown, fields: None, has_secure: false, waited: None, quit: false };
     let mut turns: Vec<Json> = Vec::new();
     let mut stop = "turns".to_string();
     for n in 1..=TURNS {
@@ -705,8 +766,16 @@ pub fn run_task(
         if !d.is_empty() {
             task.fb.push(format!("after turn {}, changes in the window: {}", n - 1, d));
         }
-        if task.secure.is_some() && !win.els.iter().any(|e| is_secure(Some(e))) {
-            task.secure = None; // the window has no password field any more
+        let fields = text_fields(win);
+        if task.fields.as_ref().is_some_and(|before| *before != fields) {
+            task.cursor = Cursor::Unknown; // a new page or sheet: the cursor may be anywhere
+        }
+        task.fields = Some(fields);
+        task.has_secure = win.els.iter().any(|e| is_secure(Some(e)));
+        // FOCUS SIGNAL: the one place where the Driver's own word on the cursor would be taken in (`Win::focused`
+        // returns `None` for now)
+        if let Some(seen) = win.focused(since.as_ref()).filter(|e| is_secure(Some(e)) || takes_text(e)) {
+            task.cursor = if is_secure(Some(seen)) { Cursor::Password(place(win, seen, "password", None)) } else { Cursor::Ordinary { area: seen.str_at("role") == Some(AREA) } };
         }
         let rows = win.rows();
         let n_rows = if rows.is_empty() { 0 } else { rows.matches('\n').count() + 1 };
@@ -729,6 +798,7 @@ pub fn run_task(
             last: None,
             sent: None,
             pending: None,
+            hide_raw: false,
             on_need: match on_need.as_mut() {
                 Some(ask_user) => Some(&mut **ask_user),
                 None => None,
@@ -741,7 +811,7 @@ pub fn run_task(
                 let end_ms = rec.num_at("end_ms").unwrap_or(0.0);
                 turn.flush_tc(&|| end_ms)?;
             }
-            if turn.pending.as_ref().is_some_and(|p| p.need.kind == "password") {
+            if turn.hide_raw {
                 rec.set("raw", Json::from(HIDDEN)); // the reply holds what the model wanted to enter: it is not kept
             }
             turn.settle()?; // the request is over and dropped: only now is the user asked
@@ -823,7 +893,7 @@ mod tests {
     #[test]
     fn the_clock_leaves_out_the_wait() {
         let Some(started) = Instant::now().checked_sub(Duration::from_secs(100)) else { return };
-        let mut task = Task { hist: Vec::new(), fb: Vec::new(), done: None, first: None, actions: 0, refused: 0, started, secure: None, waited: None, quit: false };
+        let mut task = Task { hist: Vec::new(), fb: Vec::new(), done: None, first: None, actions: 0, refused: 0, started, cursor: Cursor::Unknown, fields: None, has_secure: false, waited: None, quit: false };
         assert!(task.ep() > SECONDS * 1000.0, "100 s of work are over the limit");
         task.waited = Some(95_000.0);
         assert!((5_000.0..6_000.0).contains(&task.ep()), "5 s of work and 95 s of waiting are not: {}", task.ep());

@@ -5050,6 +5050,3197 @@
    "c0rrect-invented-42"
   ]
  },
+ "keys_and_cursor": {
+  "text_moves": [
+   [
+    "",
+    [
+     [
+      false,
+      false
+     ],
+     [
+      false,
+      false
+     ]
+    ]
+   ],
+   [
+    "a",
+    [
+     [
+      false,
+      false
+     ],
+     [
+      false,
+      false
+     ]
+    ]
+   ],
+   [
+    "a\tb",
+    [
+     [
+      true,
+      true
+     ],
+     [
+      true,
+      true
+     ]
+    ]
+   ],
+   [
+    "a\t",
+    [
+     [
+      false,
+      true
+     ],
+     [
+      false,
+      true
+     ]
+    ]
+   ],
+   [
+    "\t",
+    [
+     [
+      false,
+      true
+     ],
+     [
+      false,
+      true
+     ]
+    ]
+   ],
+   [
+    "a\nb",
+    [
+     [
+      true,
+      true
+     ],
+     [
+      false,
+      false
+     ]
+    ]
+   ],
+   [
+    "a\n",
+    [
+     [
+      false,
+      true
+     ],
+     [
+      false,
+      false
+     ]
+    ]
+   ],
+   [
+    "a\r\n",
+    [
+     [
+      false,
+      true
+     ],
+     [
+      false,
+      false
+     ]
+    ]
+   ],
+   [
+    "\n\n",
+    [
+     [
+      false,
+      true
+     ],
+     [
+      false,
+      false
+     ]
+    ]
+   ],
+   [
+    "a\n\tb\n",
+    [
+     [
+      true,
+      true
+     ],
+     [
+      true,
+      true
+     ]
+    ]
+   ],
+   [
+    "\ta",
+    [
+     [
+      true,
+      true
+     ],
+     [
+      true,
+      true
+     ]
+    ]
+   ],
+   [
+    "a b",
+    [
+     [
+      false,
+      false
+     ],
+     [
+      false,
+      false
+     ]
+    ]
+   ]
+  ],
+  "places": [
+   {
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "allow": [],
+    "fields": [
+     [
+      "AXSecureTextField",
+      "",
+      "",
+      "",
+      "",
+      ""
+     ],
+     [
+      "AXTextField",
+      "",
+      "",
+      "Account",
+      "",
+      ""
+     ],
+     [
+      "AXTextField",
+      "",
+      "",
+      "Order number",
+      "",
+      ""
+     ],
+     [
+      "AXTextField",
+      "AXSecureTextField",
+      "",
+      "Password",
+      "",
+      ""
+     ]
+    ],
+    "asking": [
+     "Send",
+     "Resend later",
+     "发送邮件",
+     "Pay now"
+    ],
+    "needs": [
+     [
+      "press",
+      "Enter",
+      [
+       [
+        "return",
+        [
+         "Send",
+         "Resend later",
+         "发送邮件"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "press",
+      "Shift+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Backspace",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Delete",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Control+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Shift+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Shift+Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "a",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Escape",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Backspace",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "ArrowDown",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+v",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\tb",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\t",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "\t",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\nb",
+      [
+       [
+        "return",
+        [
+         "Send",
+         "Resend later",
+         "发送邮件"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\n",
+      [
+       [
+        "return",
+        [
+         "Send",
+         "Resend later",
+         "发送邮件"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\r\n",
+      [
+       [
+        "return",
+        [
+         "Send",
+         "Resend later",
+         "发送邮件"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "\n\n",
+      [
+       [
+        "return",
+        [
+         "Send",
+         "Resend later",
+         "发送邮件"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\n\tb\n",
+      [
+       [
+        "return",
+        [
+         "Send",
+         "Resend later",
+         "发送邮件"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "\ta",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a b",
+      [
+       null,
+       null
+      ]
+     ]
+    ],
+    "leaves": [
+     [
+      "press",
+      "Enter",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Shift+Enter",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Meta+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Backspace",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Delete",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Control+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Shift+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Tab",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Shift+Tab",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Meta+Tab",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "a",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Escape",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Backspace",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "ArrowDown",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+v",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\tb",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a\t",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "\t",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a\nb",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\r\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "\n\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\n\tb\n",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "\ta",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a b",
+      [
+       false,
+       false
+      ]
+     ]
+    ]
+   },
+   {
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "allow": [
+     "cmd+return",
+     "cmd+delete"
+    ],
+    "fields": [
+     [
+      "AXSecureTextField",
+      "",
+      "",
+      "",
+      "",
+      ""
+     ],
+     [
+      "AXTextField",
+      "",
+      "",
+      "Account",
+      "",
+      ""
+     ],
+     [
+      "AXTextField",
+      "",
+      "",
+      "Order number",
+      "",
+      ""
+     ],
+     [
+      "AXTextField",
+      "AXSecureTextField",
+      "",
+      "Password",
+      "",
+      ""
+     ]
+    ],
+    "asking": [
+     "Send",
+     "Resend later",
+     "发送邮件",
+     "Pay now"
+    ],
+    "needs": [
+     [
+      "press",
+      "Enter",
+      [
+       [
+        "return",
+        [
+         "Send",
+         "Resend later",
+         "发送邮件"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "press",
+      "Shift+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Enter",
+      [
+       [
+        "cmd+return",
+        []
+       ],
+       [
+        "cmd+return",
+        []
+       ]
+      ]
+     ],
+     [
+      "press",
+      "Meta+Backspace",
+      [
+       [
+        "cmd+delete",
+        []
+       ],
+       [
+        "cmd+delete",
+        []
+       ]
+      ]
+     ],
+     [
+      "press",
+      "Meta+Delete",
+      [
+       [
+        "cmd+delete",
+        []
+       ],
+       [
+        "cmd+delete",
+        []
+       ]
+      ]
+     ],
+     [
+      "press",
+      "Control+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Shift+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Shift+Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "a",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Escape",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Backspace",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "ArrowDown",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+v",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\tb",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\t",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "\t",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\nb",
+      [
+       [
+        "return",
+        [
+         "Send",
+         "Resend later",
+         "发送邮件"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\n",
+      [
+       [
+        "return",
+        [
+         "Send",
+         "Resend later",
+         "发送邮件"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\r\n",
+      [
+       [
+        "return",
+        [
+         "Send",
+         "Resend later",
+         "发送邮件"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "\n\n",
+      [
+       [
+        "return",
+        [
+         "Send",
+         "Resend later",
+         "发送邮件"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\n\tb\n",
+      [
+       [
+        "return",
+        [
+         "Send",
+         "Resend later",
+         "发送邮件"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "\ta",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a b",
+      [
+       null,
+       null
+      ]
+     ]
+    ],
+    "leaves": [
+     [
+      "press",
+      "Enter",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Shift+Enter",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Meta+Enter",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Meta+Backspace",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Delete",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Control+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Shift+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Tab",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Shift+Tab",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Meta+Tab",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "a",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Escape",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Backspace",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "ArrowDown",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+v",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\tb",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a\t",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "\t",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a\nb",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\r\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "\n\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\n\tb\n",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "\ta",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a b",
+      [
+       false,
+       false
+      ]
+     ]
+    ]
+   },
+   {
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "allow": [
+     "cmd+return"
+    ],
+    "fields": [
+     [
+      "AXTextArea",
+      "",
+      "",
+      "Message",
+      "",
+      ""
+     ],
+     [
+      "AXTextField",
+      "",
+      "",
+      "Name",
+      "",
+      ""
+     ],
+     [
+      "AXTextField",
+      "AXSecureTextField",
+      "",
+      "Passcode",
+      "",
+      ""
+     ]
+    ],
+    "asking": [
+     "Send"
+    ],
+    "needs": [
+     [
+      "press",
+      "Enter",
+      [
+       [
+        "return",
+        [
+         "Send"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "press",
+      "Shift+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Enter",
+      [
+       [
+        "cmd+return",
+        []
+       ],
+       [
+        "cmd+return",
+        []
+       ]
+      ]
+     ],
+     [
+      "press",
+      "Meta+Backspace",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Delete",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Control+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Shift+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Shift+Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "a",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Escape",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Backspace",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "ArrowDown",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+v",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\tb",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\t",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "\t",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\nb",
+      [
+       [
+        "return",
+        [
+         "Send"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\n",
+      [
+       [
+        "return",
+        [
+         "Send"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\r\n",
+      [
+       [
+        "return",
+        [
+         "Send"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "\n\n",
+      [
+       [
+        "return",
+        [
+         "Send"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\n\tb\n",
+      [
+       [
+        "return",
+        [
+         "Send"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "\ta",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a b",
+      [
+       null,
+       null
+      ]
+     ]
+    ],
+    "leaves": [
+     [
+      "press",
+      "Enter",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Shift+Enter",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Meta+Enter",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Meta+Backspace",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Delete",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Control+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Shift+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Tab",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Shift+Tab",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Meta+Tab",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "a",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Escape",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Backspace",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "ArrowDown",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+v",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\tb",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a\t",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "\t",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a\nb",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\r\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "\n\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\n\tb\n",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "\ta",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a b",
+      [
+       false,
+       false
+      ]
+     ]
+    ]
+   },
+   {
+    "bundle": "com.apple.calculator",
+    "window": null,
+    "allow": [
+     "cmd+return",
+     "cmd+delete"
+    ],
+    "fields": [],
+    "asking": [],
+    "needs": [
+     [
+      "press",
+      "Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Shift+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Enter",
+      [
+       [
+        "cmd+return",
+        []
+       ],
+       [
+        "cmd+return",
+        []
+       ]
+      ]
+     ],
+     [
+      "press",
+      "Meta+Backspace",
+      [
+       [
+        "cmd+delete",
+        []
+       ],
+       [
+        "cmd+delete",
+        []
+       ]
+      ]
+     ],
+     [
+      "press",
+      "Meta+Delete",
+      [
+       [
+        "cmd+delete",
+        []
+       ],
+       [
+        "cmd+delete",
+        []
+       ]
+      ]
+     ],
+     [
+      "press",
+      "Control+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Shift+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Shift+Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "a",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Escape",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Backspace",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "ArrowDown",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+v",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\tb",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\t",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "\t",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\nb",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\n",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\r\n",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "\n\n",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\n\tb\n",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "\ta",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a b",
+      [
+       null,
+       null
+      ]
+     ]
+    ],
+    "leaves": [
+     [
+      "press",
+      "Enter",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Shift+Enter",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Meta+Enter",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Meta+Backspace",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Delete",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Control+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Shift+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Tab",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Shift+Tab",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Meta+Tab",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "a",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Escape",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Backspace",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "ArrowDown",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+v",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\tb",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a\t",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "\t",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a\nb",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\r\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "\n\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\n\tb\n",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "\ta",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a b",
+      [
+       false,
+       false
+      ]
+     ]
+    ]
+   },
+   {
+    "bundle": "com.apple.finder",
+    "window": "620:9",
+    "allow": [],
+    "fields": [
+     [
+      "AXTextArea",
+      "",
+      "",
+      "Message",
+      "",
+      ""
+     ],
+     [
+      "AXTextField",
+      "",
+      "",
+      "Name",
+      "",
+      ""
+     ],
+     [
+      "AXTextField",
+      "AXSecureTextField",
+      "",
+      "Passcode",
+      "",
+      ""
+     ]
+    ],
+    "asking": [
+     "Send"
+    ],
+    "needs": [
+     [
+      "press",
+      "Enter",
+      [
+       [
+        "return",
+        [
+         "Send"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "press",
+      "Shift+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Backspace",
+      [
+       [
+        "cmd+delete",
+        []
+       ],
+       [
+        "cmd+delete",
+        []
+       ]
+      ]
+     ],
+     [
+      "press",
+      "Meta+Delete",
+      [
+       [
+        "cmd+delete",
+        []
+       ],
+       [
+        "cmd+delete",
+        []
+       ]
+      ]
+     ],
+     [
+      "press",
+      "Control+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Shift+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Shift+Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "a",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Escape",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Backspace",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "ArrowDown",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+v",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\tb",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\t",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "\t",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\nb",
+      [
+       [
+        "return",
+        [
+         "Send"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\n",
+      [
+       [
+        "return",
+        [
+         "Send"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\r\n",
+      [
+       [
+        "return",
+        [
+         "Send"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "\n\n",
+      [
+       [
+        "return",
+        [
+         "Send"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\n\tb\n",
+      [
+       [
+        "return",
+        [
+         "Send"
+        ]
+       ],
+       null
+      ]
+     ],
+     [
+      "type",
+      "\ta",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a b",
+      [
+       null,
+       null
+      ]
+     ]
+    ],
+    "leaves": [
+     [
+      "press",
+      "Enter",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Shift+Enter",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Meta+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Backspace",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Delete",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Control+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Shift+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Tab",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Shift+Tab",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Meta+Tab",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "a",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Escape",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Backspace",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "ArrowDown",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+v",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\tb",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a\t",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "\t",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a\nb",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\r\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "\n\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\n\tb\n",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "\ta",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a b",
+      [
+       false,
+       false
+      ]
+     ]
+    ]
+   },
+   {
+    "bundle": "com.apple.systempreferences",
+    "window": "510:3",
+    "allow": [
+     "cmd+return"
+    ],
+    "fields": [
+     [
+      "AXSecureTextField",
+      "",
+      "",
+      "",
+      "",
+      ""
+     ],
+     [
+      "AXTextField",
+      "",
+      "",
+      "Account",
+      "",
+      ""
+     ],
+     [
+      "AXTextField",
+      "",
+      "",
+      "Order number",
+      "",
+      ""
+     ],
+     [
+      "AXTextField",
+      "AXSecureTextField",
+      "",
+      "Password",
+      "",
+      ""
+     ]
+    ],
+    "asking": [],
+    "needs": [
+     [
+      "press",
+      "Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Shift+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Backspace",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Delete",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Control+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Shift+Enter",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Shift+Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+Tab",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "a",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Escape",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Backspace",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "ArrowDown",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "press",
+      "Meta+v",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\tb",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\t",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "\t",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\nb",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\n",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\r\n",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "\n\n",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a\n\tb\n",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "\ta",
+      [
+       null,
+       null
+      ]
+     ],
+     [
+      "type",
+      "a b",
+      [
+       null,
+       null
+      ]
+     ]
+    ],
+    "leaves": [
+     [
+      "press",
+      "Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Shift+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Backspace",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Delete",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Control+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Shift+Enter",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Tab",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "press",
+      "Shift+Tab",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+Tab",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "a",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Escape",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Backspace",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "ArrowDown",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "press",
+      "Meta+v",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a",
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\tb",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a\t",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "\t",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a\nb",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\r\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "\n\n",
+      [
+       true,
+       false
+      ]
+     ],
+     [
+      "type",
+      "a\n\tb\n",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "\ta",
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      "type",
+      "a b",
+      [
+       false,
+       false
+      ]
+     ]
+    ]
+   }
+  ]
+ },
  "confirm_names": [
   [
    "Send",
@@ -5081,7 +8272,7 @@
   ],
   [
    "Sign in",
-   true
+   false
   ],
   [
    "Design notes",
@@ -5174,6 +8365,146 @@
   [
    "x.post(y)",
    true
+  ],
+  [
+   "Sign",
+   true
+  ],
+  [
+   "Sign document",
+   true
+  ],
+  [
+   "Sign and send",
+   true
+  ],
+  [
+   "sign-in",
+   false
+  ],
+  [
+   "SIGN  UP",
+   false
+  ],
+  [
+   "Sign on",
+   false
+  ],
+  [
+   "Sign out",
+   false
+  ],
+  [
+   "Signed in",
+   false
+  ],
+  [
+   "Sign in to send",
+   true
+  ],
+  [
+   "Sign into",
+   true
+  ],
+  [
+   "Sign off",
+   true
+  ],
+  [
+   "sign -- out",
+   false
+  ],
+  [
+   "Sign-out now",
+   false
+  ],
+  [
+   "Sign in2",
+   true
+  ],
+  [
+   "Sign in / Sign",
+   true
+  ],
+  [
+   "design in",
+   false
+  ],
+  [
+   "Sign in",
+   false
+  ],
+  [
+   "Sign\tin",
+   true
+  ],
+  [
+   "Sign in…",
+   false
+  ],
+  [
+   "sign_in",
+   true
+  ],
+  [
+   "Sign-",
+   true
+  ],
+  [
+   "Sign in-app",
+   false
+  ],
+  [
+   "Move to Trash",
+   true
+  ],
+  [
+   "Empty trash",
+   true
+  ],
+  [
+   "Trashcan",
+   false
+  ],
+  [
+   "Discard changes",
+   true
+  ],
+  [
+   "Discarded",
+   false
+  ],
+  [
+   "Share",
+   true
+  ],
+  [
+   "Shared",
+   false
+  ],
+  [
+   "Share…",
+   true
+  ],
+  [
+   "移到废纸篓",
+   true
+  ],
+  [
+   "丢弃更改",
+   true
+  ],
+  [
+   "分享链接",
+   true
+  ],
+  [
+   "共享",
+   true
+  ],
+  [
+   "分钟",
+   false
   ]
  ],
  "enters_text": {
@@ -6091,6 +9422,57 @@
     }
    },
    "your turn: allow `click #ae` on \"Send\" (Notes)? [Return or y = yes, n = no, q = stop the task]"
+  ],
+  [
+   {
+    "need": "confirm",
+    "line": "press Enter",
+    "name": "return",
+    "frame": null,
+    "window": {
+     "pid": 1,
+     "window_id": 2,
+     "app": "Notes"
+    },
+    "controls": [
+     "Send",
+     "Delete note…",
+     "Pay now"
+    ]
+   },
+   "your turn: allow the key return (`press Enter`) in Notes? It may press \"Send\", \"Delete note…\", \"Pay now\". [Return or y = yes, n = no, q = stop the task]"
+  ],
+  [
+   {
+    "need": "confirm",
+    "line": "press cmd+Backspace",
+    "name": "cmd+delete",
+    "frame": null,
+    "window": {
+     "pid": 1,
+     "window_id": 2,
+     "app": null
+    },
+    "controls": []
+   },
+   "your turn: allow the key cmd+delete (`press cmd+Backspace`) in the app? [Return or y = yes, n = no, q = stop the task]"
+  ],
+  [
+   {
+    "need": "confirm",
+    "line": "type \"hi\\n\"",
+    "name": "return",
+    "frame": null,
+    "window": {
+     "pid": 1,
+     "window_id": 2,
+     "app": "Forms"
+    },
+    "controls": [
+     "Send"
+    ]
+   },
+   "your turn: allow the key return (`type \"hi\\n\"`) in Forms? It may press \"Send\". [Return or y = yes, n = no, q = stop the task]"
   ]
  ],
  "scenarios": {
@@ -13914,6 +17296,4158 @@
      "calls": 3
     }
    ]
+  },
+  "untargeted_unknown": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "command",
+     "line": "type \"[hidden]\"",
+     "kind": "reject",
+     "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+    },
+    {
+     "event": "command",
+     "line": "press [hidden]",
+     "kind": "reject",
+     "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+    },
+    {
+     "event": "command",
+     "line": "press [hidden]",
+     "kind": "reject",
+     "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+    },
+    {
+     "event": "command",
+     "line": "press Backspace",
+     "kind": "press",
+     "args": [
+      "Backspace"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "click #ab",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Name\""
+    },
+    {
+     "event": "command",
+     "line": "type \"sam\"",
+     "kind": "type",
+     "args": [
+      "sam"
+     ]
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 6
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "command",
+     "line": "press b",
+     "kind": "press",
+     "args": [
+      "b"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "click #ad",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Passcode\""
+    },
+    {
+     "event": "need",
+     "need": "password",
+     "name": "Passcode",
+     "frame": {
+      "x": 120,
+      "y": 280,
+      "w": 300,
+      "h": 24
+     },
+     "window": {
+      "pid": 620,
+      "window_id": 9,
+      "app": "Forms"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "password",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 3
+    },
+    {
+     "event": "turn",
+     "turn": 3,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 3,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 5,
+     "refused": 3,
+     "first_action_ms": "ms",
+     "wall_ms": "ms",
+     "waited_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: fill in the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: fill in the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"3 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\npress Backspace\nclick #ab (field \"Name\")\ntype \"sam\"\nFeedback:\nnot sent: type \"[hidden]\" (this window has a password field and the cursor's place is not known: click the field you mean first)\nnot sent: press [hidden] (this window has a password field and the cursor's place is not known: click the field you mean first)\nnot sent: press [hidden] (this window has a password field and the cursor's place is not known: click the field you mean first)\nclick #ab -> field \"Name\"\nafter turn 1, changes in the window: ~ AXStaticText = \"3 steps\"\nTurn 2 of 10. Reply with command lines only.",
+    "Task: fill in the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"5 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\npress Backspace\nclick #ab (field \"Name\")\ntype \"sam\"\npress b\nclick #ad (field \"Passcode\")\nFeedback:\nnot sent: type \"[hidden]\" (this window has a password field and the cursor's place is not known: click the field you mean first)\nnot sent: press [hidden] (this window has a password field and the cursor's place is not known: click the field you mean first)\nnot sent: press [hidden] (this window has a password field and the cursor's place is not known: click the field you mean first)\nclick #ab -> field \"Name\"\nafter turn 1, changes in the window: ~ AXStaticText = \"3 steps\"\nclick #ad -> field \"Passcode\"\nthe user entered the password themselves\nafter turn 2, changes in the window: ~ AXStaticText = \"5 steps\"\nTurn 3 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "key": "delete",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:1",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "text": "sam",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "key": "b",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s2:3",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "since": "s2",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2655,
+     "raw": "[hidden]",
+     "lines": 6,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "reject",
+       "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+      },
+      {
+       "line": "press [hidden]",
+       "kind": "reject",
+       "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+      },
+      {
+       "line": "press [hidden]",
+       "kind": "reject",
+       "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+      },
+      {
+       "line": "press Backspace",
+       "kind": "press",
+       "args": [
+        "Backspace"
+       ]
+      },
+      {
+       "line": "click #ab",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Name\""
+      },
+      {
+       "line": "type \"sam\"",
+       "kind": "type",
+       "args": [
+        "sam"
+       ]
+      }
+     ]
+    },
+    {
+     "body_bytes": 3188,
+     "raw": "[hidden]",
+     "lines": 3,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "press b",
+       "kind": "press",
+       "args": [
+        "b"
+       ]
+      },
+      {
+       "line": "click #ad",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Passcode\""
+      },
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "need",
+       "need": "password",
+       "answer": "proceed",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3371,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 3,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 3,
+    "actions": 5,
+    "refused": 3,
+    "done_said": ""
+   },
+   "drops": 2,
+   "asked": [
+    {
+     "need": {
+      "need": "password",
+      "name": "Passcode",
+      "frame": {
+       "x": 120,
+       "y": 280,
+       "w": 300,
+       "h": 24
+      },
+      "window": {
+       "pid": 620,
+       "window_id": 9,
+       "app": "Forms"
+      }
+     },
+     "requests": 2,
+     "calls": 11
+    }
+   ]
+  },
+  "untargeted_after_tab": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "command",
+     "line": "click #ab",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Name\""
+    },
+    {
+     "event": "command",
+     "line": "type \"sam\"",
+     "kind": "type",
+     "args": [
+      "sam"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "press Tab",
+     "kind": "press",
+     "args": [
+      "Tab"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "type \"[hidden]\"",
+     "kind": "reject",
+     "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+    },
+    {
+     "event": "command",
+     "line": "press Shift+Tab",
+     "kind": "press",
+     "args": [
+      "Shift+Tab"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "press [hidden]",
+     "kind": "reject",
+     "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 6
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "command",
+     "line": "click #ac",
+     "kind": "click",
+     "args": [],
+     "hit": "textarea \"Message\""
+    },
+    {
+     "event": "command",
+     "line": "type \"hello\"",
+     "kind": "type",
+     "args": [
+      "hello"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "press Enter",
+     "kind": "press",
+     "args": [
+      "Enter"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "type \"second line\"",
+     "kind": "type",
+     "args": [
+      "second line"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "click #ab",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Name\""
+    },
+    {
+     "event": "command",
+     "line": "press Enter",
+     "kind": "press",
+     "args": [
+      "Enter"
+     ]
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 6
+    },
+    {
+     "event": "turn",
+     "turn": 3,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "command",
+     "line": "type \"[hidden]\"",
+     "kind": "reject",
+     "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+    },
+    {
+     "event": "command",
+     "line": "click #af",
+     "kind": "click",
+     "args": [],
+     "hit": "text \"Your passcode\""
+    },
+    {
+     "event": "command",
+     "line": "type \"[hidden]\"",
+     "kind": "reject",
+     "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+    },
+    {
+     "event": "command",
+     "line": "type \"[hidden]\"",
+     "kind": "reject",
+     "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+    },
+    {
+     "event": "reply",
+     "turn": 3,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 4
+    },
+    {
+     "event": "turn",
+     "turn": 4,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 4,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 11,
+     "refused": 5,
+     "first_action_ms": "ms",
+     "wall_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: fill in the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: fill in the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"4 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\nclick #ab (field \"Name\")\ntype \"sam\"\npress Tab\npress Shift+Tab\nFeedback:\nclick #ab -> field \"Name\"\nnot sent: type \"[hidden]\" (this window has a password field and the cursor's place is not known: click the field you mean first)\nnot sent: press [hidden] (this window has a password field and the cursor's place is not known: click the field you mean first)\nafter turn 1, changes in the window: ~ AXStaticText = \"4 steps\"\nTurn 2 of 10. Reply with command lines only.",
+    "Task: fill in the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"10 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\nclick #ab (field \"Name\")\ntype \"sam\"\npress Tab\npress Shift+Tab\nclick #ac (textarea \"Message\")\ntype \"hello\"\npress Enter\ntype \"second line\"\nclick #ab (field \"Name\")\npress Enter\nFeedback:\nclick #ab -> field \"Name\"\nnot sent: type \"[hidden]\" (this window has a password field and the cursor's place is not known: click the field you mean first)\nnot sent: press [hidden] (this window has a password field and the cursor's place is not known: click the field you mean first)\nafter turn 1, changes in the window: ~ AXStaticText = \"4 steps\"\nclick #ac -> textarea \"Message\"\nclick #ab -> field \"Name\"\nafter turn 2, changes in the window: ~ AXStaticText = \"10 steps\"\nTurn 3 of 10. Reply with command lines only.",
+    "Task: fill in the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"11 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\nclick #ab (field \"Name\")\ntype \"sam\"\npress Tab\npress Shift+Tab\nclick #ac (textarea \"Message\")\ntype \"hello\"\npress Enter\ntype \"second line\"\nclick #ab (field \"Name\")\npress Enter\nclick #af (text \"Your passcode\")\nFeedback:\nclick #ac -> textarea \"Message\"\nclick #ab -> field \"Name\"\nafter turn 2, changes in the window: ~ AXStaticText = \"10 steps\"\nnot sent: type \"[hidden]\" (this window has a password field and the cursor's place is not known: click the field you mean first)\nclick #af -> text \"Your passcode\"\nnot sent: type \"[hidden]\" (this window has a password field and the cursor's place is not known: click the field you mean first)\nnot sent: type \"[hidden]\" (this window has a password field and the cursor's place is not known: click the field you mean first)\nafter turn 3, changes in the window: ~ AXStaticText = \"11 steps\"\nTurn 4 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:1",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "text": "sam",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "key": "tab",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "hotkey",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "keys": [
+       "shift",
+       "tab"
+      ],
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s2:2",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "text": "hello",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "key": "return",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "text": "second line",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s2:1",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "key": "return",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "since": "s2",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s3:5",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "since": "s3",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2655,
+     "raw": "[hidden]",
+     "lines": 6,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "click #ab",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Name\""
+      },
+      {
+       "line": "type \"sam\"",
+       "kind": "type",
+       "args": [
+        "sam"
+       ]
+      },
+      {
+       "line": "press Tab",
+       "kind": "press",
+       "args": [
+        "Tab"
+       ]
+      },
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "reject",
+       "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+      },
+      {
+       "line": "press Shift+Tab",
+       "kind": "press",
+       "args": [
+        "Shift+Tab"
+       ]
+      },
+      {
+       "line": "press [hidden]",
+       "kind": "reject",
+       "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3070,
+     "raw": "click #ac\ntype \"hello\"\npress Enter\ntype \"second line\"\nclick #ab\npress Enter\n",
+     "lines": 6,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "click #ac",
+       "kind": "click",
+       "args": [],
+       "hit": "textarea \"Message\""
+      },
+      {
+       "line": "type \"hello\"",
+       "kind": "type",
+       "args": [
+        "hello"
+       ]
+      },
+      {
+       "line": "press Enter",
+       "kind": "press",
+       "args": [
+        "Enter"
+       ]
+      },
+      {
+       "line": "type \"second line\"",
+       "kind": "type",
+       "args": [
+        "second line"
+       ]
+      },
+      {
+       "line": "click #ab",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Name\""
+      },
+      {
+       "line": "press Enter",
+       "kind": "press",
+       "args": [
+        "Enter"
+       ]
+      }
+     ]
+    },
+    {
+     "body_bytes": 3329,
+     "raw": "[hidden]",
+     "lines": 3,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 3,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "reject",
+       "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+      },
+      {
+       "line": "click #af",
+       "kind": "click",
+       "args": [],
+       "hit": "text \"Your passcode\""
+      },
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "reject",
+       "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+      },
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "reject",
+       "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3509,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 4,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 4,
+    "actions": 11,
+    "refused": 5,
+    "done_said": ""
+   },
+   "drops": 2,
+   "asked": []
+  },
+  "untargeted_page_change": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "command",
+     "line": "click #ab",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Name\""
+    },
+    {
+     "event": "command",
+     "line": "type \"sam\"",
+     "kind": "type",
+     "args": [
+      "sam"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "scroll 500 500 0 300",
+     "kind": "scroll",
+     "args": [
+      500.0,
+      500.0,
+      0.0,
+      300.0
+     ]
+    },
+    {
+     "event": "command",
+     "line": "type \"more\"",
+     "kind": "type",
+     "args": [
+      "more"
+     ]
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 4
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 8
+    },
+    {
+     "event": "command",
+     "line": "type \"[hidden]\"",
+     "kind": "reject",
+     "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+    },
+    {
+     "event": "command",
+     "line": "click #ah",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Coupon code\""
+    },
+    {
+     "event": "command",
+     "line": "type \"SAVE10\"",
+     "kind": "type",
+     "args": [
+      "SAVE10"
+     ]
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 3
+    },
+    {
+     "event": "turn",
+     "turn": 3,
+     "read_ms": "ms",
+     "elements": 8
+    },
+    {
+     "event": "command",
+     "line": "type \"!\"",
+     "kind": "type",
+     "args": [
+      "!"
+     ]
+    },
+    {
+     "event": "reply",
+     "turn": 3,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "turn",
+     "turn": 4,
+     "read_ms": "ms",
+     "elements": 8
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 4,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 7,
+     "refused": 1,
+     "first_action_ms": "ms",
+     "wall_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: fill in the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: fill in the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"4 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\n#ah field \"Coupon code\" 283 584\nConfirmed commands:\nclick #ab (field \"Name\")\ntype \"sam\"\nscroll 500 500 0 300\ntype \"more\"\nFeedback:\nclick #ab -> field \"Name\"\nafter turn 1, changes in the window: ~ AXStaticText = \"4 steps\"\nTurn 2 of 10. Reply with command lines only.",
+    "Task: fill in the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"6 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\n#ah field \"Coupon code\" 283 584\nConfirmed commands:\nclick #ab (field \"Name\")\ntype \"sam\"\nscroll 500 500 0 300\ntype \"more\"\nclick #ah (field \"Coupon code\")\ntype \"SAVE10\"\nFeedback:\nclick #ab -> field \"Name\"\nafter turn 1, changes in the window: ~ AXStaticText = \"4 steps\"\nnot sent: type \"[hidden]\" (this window has a password field and the cursor's place is not known: click the field you mean first)\nclick #ah -> field \"Coupon code\"\nafter turn 2, changes in the window: ~ AXStaticText = \"6 steps\"\nTurn 3 of 10. Reply with command lines only.",
+    "Task: fill in the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"7 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\n#ah field \"Coupon code\" 283 584\nConfirmed commands:\nclick #ab (field \"Name\")\ntype \"sam\"\nscroll 500 500 0 300\ntype \"more\"\nclick #ah (field \"Coupon code\")\ntype \"SAVE10\"\ntype \"!\"\nFeedback:\nclick #ab -> field \"Name\"\nafter turn 1, changes in the window: ~ AXStaticText = \"4 steps\"\nnot sent: type \"[hidden]\" (this window has a password field and the cursor's place is not known: click the field you mean first)\nclick #ah -> field \"Coupon code\"\nafter turn 2, changes in the window: ~ AXStaticText = \"6 steps\"\nafter turn 3, changes in the window: ~ AXStaticText = \"7 steps\"\nTurn 4 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:1",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "text": "sam",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "scroll",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "x": 300,
+      "y": 250,
+      "direction": "down",
+      "amount": 3
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "text": "more",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s2:7",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "text": "SAVE10",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "since": "s2",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "text": "!",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "since": "s3",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2655,
+     "raw": "click #ab\ntype \"sam\"\nscroll 500 500 0 300\ntype \"more\"\n",
+     "lines": 4,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "click #ab",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Name\""
+      },
+      {
+       "line": "type \"sam\"",
+       "kind": "type",
+       "args": [
+        "sam"
+       ]
+      },
+      {
+       "line": "scroll 500 500 0 300",
+       "kind": "scroll",
+       "args": [
+        500.0,
+        500.0,
+        0.0,
+        300.0
+       ]
+      },
+      {
+       "line": "type \"more\"",
+       "kind": "type",
+       "args": [
+        "more"
+       ]
+      }
+     ]
+    },
+    {
+     "body_bytes": 2853,
+     "raw": "[hidden]",
+     "lines": 3,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 8,
+     "cmds": [
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "reject",
+       "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+      },
+      {
+       "line": "click #ah",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Coupon code\""
+      },
+      {
+       "line": "type \"SAVE10\"",
+       "kind": "type",
+       "args": [
+        "SAVE10"
+       ]
+      }
+     ]
+    },
+    {
+     "body_bytes": 3140,
+     "raw": "type \"!\"\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 3,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 8,
+     "cmds": [
+      {
+       "line": "type \"!\"",
+       "kind": "type",
+       "args": [
+        "!"
+       ]
+      }
+     ]
+    },
+    {
+     "body_bytes": 3219,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 4,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 8,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 4,
+    "actions": 7,
+    "refused": 1,
+    "done_said": ""
+   },
+   "drops": 0,
+   "asked": []
+  },
+  "untargeted_moves": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "command",
+     "line": "click #ab",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Name\""
+    },
+    {
+     "event": "command",
+     "line": "type \"[hidden]\"",
+     "kind": "reject",
+     "why": "this window has a password field and the text has a tab or a line break, which moves the cursor: type one field at a time"
+    },
+    {
+     "event": "command",
+     "line": "type \"sam\\t\"",
+     "kind": "type",
+     "args": [
+      "sam\t"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "type \"[hidden]\"",
+     "kind": "reject",
+     "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 4
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "command",
+     "line": "click #ab",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Name\""
+    },
+    {
+     "event": "command",
+     "line": "click #af",
+     "kind": "click",
+     "args": [],
+     "hit": "text \"Your passcode\""
+    },
+    {
+     "event": "command",
+     "line": "type \"[hidden]\"",
+     "kind": "reject",
+     "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+    },
+    {
+     "event": "command",
+     "line": "click #ac",
+     "kind": "click",
+     "args": [],
+     "hit": "textarea \"Message\""
+    },
+    {
+     "event": "command",
+     "line": "type \"a\\nb\"",
+     "kind": "type",
+     "args": [
+      "a\nb"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "type \"[hidden]\"",
+     "kind": "reject",
+     "why": "this window has a password field and the text has a tab or a line break, which moves the cursor: type one field at a time"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 6
+    },
+    {
+     "event": "turn",
+     "turn": 3,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 3,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 6,
+     "refused": 4,
+     "first_action_ms": "ms",
+     "wall_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: fill in the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: fill in the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"2 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\nclick #ab (field \"Name\")\ntype \"sam\\t\"\nFeedback:\nclick #ab -> field \"Name\"\nnot sent: type \"[hidden]\" (this window has a password field and the text has a tab or a line break, which moves the cursor: type one field at a time)\nnot sent: type \"[hidden]\" (this window has a password field and the cursor's place is not known: click the field you mean first)\nafter turn 1, changes in the window: ~ AXStaticText = \"2 steps\"\nTurn 2 of 10. Reply with command lines only.",
+    "Task: fill in the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"6 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\nclick #ab (field \"Name\")\ntype \"sam\\t\"\nclick #ab (field \"Name\")\nclick #af (text \"Your passcode\")\nclick #ac (textarea \"Message\")\ntype \"a\\nb\"\nFeedback:\nnot sent: type \"[hidden]\" (this window has a password field and the cursor's place is not known: click the field you mean first)\nafter turn 1, changes in the window: ~ AXStaticText = \"2 steps\"\nclick #ab -> field \"Name\"\nclick #af -> text \"Your passcode\"\nnot sent: type \"[hidden]\" (this window has a password field and the cursor's place is not known: click the field you mean first)\nclick #ac -> textarea \"Message\"\nnot sent: type \"[hidden]\" (this window has a password field and the text has a tab or a line break, which moves the cursor: type one field at a time)\nafter turn 2, changes in the window: ~ AXStaticText = \"6 steps\"\nTurn 3 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:1",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "text": "sam\t",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s2:1",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s2:5",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s2:2",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "text": "a\nb",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "since": "s2",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2655,
+     "raw": "[hidden]",
+     "lines": 4,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "click #ab",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Name\""
+      },
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "reject",
+       "why": "this window has a password field and the text has a tab or a line break, which moves the cursor: type one field at a time"
+      },
+      {
+       "line": "type \"sam\\t\"",
+       "kind": "type",
+       "args": [
+        "sam\t"
+       ]
+      },
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "reject",
+       "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3069,
+     "raw": "[hidden]",
+     "lines": 6,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "click #ab",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Name\""
+      },
+      {
+       "line": "click #af",
+       "kind": "click",
+       "args": [],
+       "hit": "text \"Your passcode\""
+      },
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "reject",
+       "why": "this window has a password field and the cursor's place is not known: click the field you mean first"
+      },
+      {
+       "line": "click #ac",
+       "kind": "click",
+       "args": [],
+       "hit": "textarea \"Message\""
+      },
+      {
+       "line": "type \"a\\nb\"",
+       "kind": "type",
+       "args": [
+        "a\nb"
+       ]
+      },
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "reject",
+       "why": "this window has a password field and the text has a tab or a line break, which moves the cursor: type one field at a time"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3454,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 3,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 3,
+    "actions": 6,
+    "refused": 4,
+    "done_said": ""
+   },
+   "drops": 1,
+   "asked": []
+  },
+  "untargeted_no_password_field": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 20
+    },
+    {
+     "event": "command",
+     "line": "type \"7+8\"",
+     "kind": "type",
+     "args": [
+      "7+8"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "press 9",
+     "kind": "press",
+     "args": [
+      "9"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "press Tab",
+     "kind": "press",
+     "args": [
+      "Tab"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "type \"1\"",
+     "kind": "type",
+     "args": [
+      "1"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "press Enter",
+     "kind": "press",
+     "args": [
+      "Enter"
+     ]
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 5
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 20
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 5,
+     "refused": 0,
+     "first_action_ms": "ms",
+     "wall_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: add 7 and 8\nScreenshot: 240x400 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0\"\n#af button \"7\" 146 338\n#ag button \"8\" 396 338\n#ah button \"Add\" 646 338\n#ai button \"Equals\" 875 338\n#aj button \"Clear\" (disabled) 146 488\n#am button \"History\" (not visible, scroll)\n#an text \"Serial number\" = \"[hidden]\" 500 600\n#ao row \"Memory MR\" 500 662\n#ap text \"Memory\" 271 662\n#aq text \"MR\" 729 662\n#ar row \"About Unit [hidden]\" 500 725\n#as text \"About\" 167 725\n#at text \"Unit [hidden]\" 625 725\ntext \"Hardware UUID [hidden]\"\n#au text \"Build\" = \"[hidden]-b2\" 500 788\n#av row \"About this invented calculator and its maker [hi\" 500 850\n#aw text \"About this invented calculator and its maker\" 354 850\n#ax text \"[hidden]\" 812 850\n#ay button \"Stuck\"\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: add 7 and 8\nScreenshot: 240x400 pixels.\nElements (id, kind, label, centre X Y):\ntext \"7\"\n#af button \"7\" 146 338\n#ag button \"8\" 396 338\n#ah button \"Add\" 646 338\n#ai button \"Equals\" 875 338\n#aj button \"Clear\" (disabled) 146 488\n#am button \"History\" (not visible, scroll)\n#an text \"Serial number\" = \"[hidden]\" 500 600\n#ao row \"Memory MR\" 500 662\n#ap text \"Memory\" 271 662\n#aq text \"MR\" 729 662\n#ar row \"About Unit [hidden]\" 500 725\n#as text \"About\" 167 725\n#at text \"Unit [hidden]\" 625 725\ntext \"Hardware UUID [hidden]\"\n#au text \"Build\" = \"[hidden]-b2\" 500 788\n#av row \"About this invented calculator and its maker [hi\" 500 850\n#aw text \"About this invented calculator and its maker\" 354 850\n#ax text \"[hidden]\" 812 850\n#ay button \"Stuck\"\nConfirmed commands:\ntype \"7+8\"\npress 9\npress Tab\ntype \"1\"\npress Enter\nFeedback:\nafter turn 1, changes in the window: ~ AXStaticText = \"7\"; ~ [19] AXStaticText = \"Unit [hidden]\"\nTurn 2 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "text": "7+8",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "key": "7",
+      "modifiers": [],
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "key": "=",
+      "modifiers": [
+       "shift"
+      ],
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "key": "8",
+      "modifiers": [],
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "key": "9",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "key": "tab",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "text": "1",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "key": "1",
+      "modifiers": [],
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "key": "return",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 3149,
+     "raw": "type \"7+8\"\npress 9\npress Tab\ntype \"1\"\npress Enter\n",
+     "lines": 5,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      240,
+      400
+     ],
+     "rows": 20,
+     "cmds": [
+      {
+       "line": "type \"7+8\"",
+       "kind": "type",
+       "args": [
+        "7+8"
+       ]
+      },
+      {
+       "line": "press 9",
+       "kind": "press",
+       "args": [
+        "9"
+       ]
+      },
+      {
+       "line": "press Tab",
+       "kind": "press",
+       "args": [
+        "Tab"
+       ]
+      },
+      {
+       "line": "type \"1\"",
+       "kind": "type",
+       "args": [
+        "1"
+       ]
+      },
+      {
+       "line": "press Enter",
+       "kind": "press",
+       "args": [
+        "Enter"
+       ]
+      }
+     ]
+    },
+    {
+     "body_bytes": 3298,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      240,
+      400
+     ],
+     "rows": 20,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 2,
+    "actions": 5,
+    "refused": 0,
+    "done_said": ""
+   },
+   "drops": 0
+  },
+  "enter_single_line": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "click #ab",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Account\""
+    },
+    {
+     "event": "command",
+     "line": "type \"sam\"",
+     "kind": "type",
+     "args": [
+      "sam"
+     ]
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "press Enter",
+     "name": "return",
+     "frame": null,
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     },
+     "controls": [
+      "Send",
+      "Resend later",
+      "发送邮件"
+     ]
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "command",
+     "line": "press Enter",
+     "kind": "press",
+     "args": [
+      "Enter"
+     ],
+     "need": "confirm",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 3
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "press Enter",
+     "name": "return",
+     "frame": null,
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     },
+     "controls": [
+      "Send",
+      "Resend later",
+      "发送邮件"
+     ]
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "command",
+     "line": "press Enter",
+     "kind": "reject",
+     "args": [
+      "Enter"
+     ],
+     "why": "the user declined",
+     "need": "confirm",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "turn",
+     "turn": 3,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 3,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 3,
+     "refused": 1,
+     "first_action_ms": "ms",
+     "wall_ms": "ms",
+     "waited_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: send the note\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: send the note\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"3 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick #ab (field \"Account\")\ntype \"sam\"\npress Enter\nFeedback:\nclick #ab -> field \"Account\"\nafter turn 1, changes in the window: ~ AXStaticText = \"3 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nTurn 2 of 10. Reply with command lines only.",
+    "Task: send the note\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"3 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick #ab (field \"Account\")\ntype \"sam\"\npress Enter\nFeedback:\nclick #ab -> field \"Account\"\nafter turn 1, changes in the window: ~ AXStaticText = \"3 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nnot sent: press Enter (the user declined)\nafter turn 2, changes in the window: no change\nTurn 3 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:1",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "text": "sam",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "key": "return",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s2",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2988,
+     "raw": "click #ab\ntype \"sam\"\npress Enter\ncl",
+     "lines": 3,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #ab",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Account\""
+      },
+      {
+       "line": "type \"sam\"",
+       "kind": "type",
+       "args": [
+        "sam"
+       ]
+      },
+      {
+       "line": "press Enter",
+       "kind": "press",
+       "args": [
+        "Enter"
+       ],
+       "need": "confirm",
+       "answer": "proceed",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3262,
+     "raw": "press Enter\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "press Enter",
+       "kind": "reject",
+       "args": [
+        "Enter"
+       ],
+       "why": "the user declined",
+       "need": "confirm",
+       "answer": "decline",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3353,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 3,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 3,
+    "actions": 3,
+    "refused": 1,
+    "done_said": ""
+   },
+   "drops": 2,
+   "asked": [
+    {
+     "need": {
+      "need": "confirm",
+      "line": "press Enter",
+      "name": "return",
+      "frame": null,
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      },
+      "controls": [
+       "Send",
+       "Resend later",
+       "发送邮件"
+      ]
+     },
+     "requests": 1,
+     "calls": 5
+    },
+    {
+     "need": {
+      "need": "confirm",
+      "line": "press Enter",
+      "name": "return",
+      "frame": null,
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      },
+      "controls": [
+       "Send",
+       "Resend later",
+       "发送邮件"
+      ]
+     },
+     "requests": 2,
+     "calls": 9
+    }
+   ]
+  },
+  "enter_text_area": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "command",
+     "line": "click #ac",
+     "kind": "click",
+     "args": [],
+     "hit": "textarea \"Message\""
+    },
+    {
+     "event": "command",
+     "line": "type \"hi\"",
+     "kind": "type",
+     "args": [
+      "hi"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "press Enter",
+     "kind": "press",
+     "args": [
+      "Enter"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "type \"there\\nagain\"",
+     "kind": "type",
+     "args": [
+      "there\nagain"
+     ]
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 4
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 4,
+     "refused": 0,
+     "first_action_ms": "ms",
+     "wall_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: write the message\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: write the message\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"4 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\nclick #ac (textarea \"Message\")\ntype \"hi\"\npress Enter\ntype \"there\\nagain\"\nFeedback:\nclick #ac -> textarea \"Message\"\nafter turn 1, changes in the window: ~ AXStaticText = \"4 steps\"\nTurn 2 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:2",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "text": "hi",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "key": "return",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "text": "there\nagain",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2656,
+     "raw": "click #ac\ntype \"hi\"\npress Enter\ntype \"there\\nagain\"\n",
+     "lines": 4,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "click #ac",
+       "kind": "click",
+       "args": [],
+       "hit": "textarea \"Message\""
+      },
+      {
+       "line": "type \"hi\"",
+       "kind": "type",
+       "args": [
+        "hi"
+       ]
+      },
+      {
+       "line": "press Enter",
+       "kind": "press",
+       "args": [
+        "Enter"
+       ]
+      },
+      {
+       "line": "type \"there\\nagain\"",
+       "kind": "type",
+       "args": [
+        "there\nagain"
+       ]
+      }
+     ]
+    },
+    {
+     "body_bytes": 2830,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 2,
+    "actions": 4,
+    "refused": 0,
+    "done_said": ""
+   },
+   "drops": 0,
+   "asked": []
+  },
+  "enter_no_asking_control": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 20
+    },
+    {
+     "event": "command",
+     "line": "press Enter",
+     "kind": "press",
+     "args": [
+      "Enter"
+     ]
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 20
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 1,
+     "refused": 0,
+     "first_action_ms": "ms",
+     "wall_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: press Enter\nScreenshot: 240x400 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0\"\n#af button \"7\" 146 338\n#ag button \"8\" 396 338\n#ah button \"Add\" 646 338\n#ai button \"Equals\" 875 338\n#aj button \"Clear\" (disabled) 146 488\n#am button \"History\" (not visible, scroll)\n#an text \"Serial number\" = \"[hidden]\" 500 600\n#ao row \"Memory MR\" 500 662\n#ap text \"Memory\" 271 662\n#aq text \"MR\" 729 662\n#ar row \"About Unit [hidden]\" 500 725\n#as text \"About\" 167 725\n#at text \"Unit [hidden]\" 625 725\ntext \"Hardware UUID [hidden]\"\n#au text \"Build\" = \"[hidden]-b2\" 500 788\n#av row \"About this invented calculator and its maker [hi\" 500 850\n#aw text \"About this invented calculator and its maker\" 354 850\n#ax text \"[hidden]\" 812 850\n#ay button \"Stuck\"\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: press Enter\nScreenshot: 240x400 pixels.\nElements (id, kind, label, centre X Y):\ntext \"1\"\n#af button \"7\" 146 338\n#ag button \"8\" 396 338\n#ah button \"Add\" 646 338\n#ai button \"Equals\" 875 338\n#aj button \"Clear\" (disabled) 146 488\n#am button \"History\" (not visible, scroll)\n#an text \"Serial number\" = \"[hidden]\" 500 600\n#ao row \"Memory MR\" 500 662\n#ap text \"Memory\" 271 662\n#aq text \"MR\" 729 662\n#ar row \"About Unit [hidden]\" 500 725\n#as text \"About\" 167 725\n#at text \"Unit [hidden]\" 625 725\ntext \"Hardware UUID [hidden]\"\n#au text \"Build\" = \"[hidden]-b2\" 500 788\n#av row \"About this invented calculator and its maker [hi\" 500 850\n#aw text \"About this invented calculator and its maker\" 354 850\n#ax text \"[hidden]\" 812 850\n#ay button \"Stuck\"\nConfirmed commands:\npress Enter\nFeedback:\nafter turn 1, changes in the window: ~ AXStaticText = \"1\"; ~ [19] AXStaticText = \"Unit [hidden]\"\nTurn 2 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "key": "return",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 4242,
+      "window_id": 77,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 3149,
+     "raw": "press Enter\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      240,
+      400
+     ],
+     "rows": 20,
+     "cmds": [
+      {
+       "line": "press Enter",
+       "kind": "press",
+       "args": [
+        "Enter"
+       ]
+      }
+     ]
+    },
+    {
+     "body_bytes": 3252,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      240,
+      400
+     ],
+     "rows": 20,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 2,
+    "actions": 1,
+    "refused": 0,
+    "done_said": ""
+   },
+   "drops": 0
+  },
+  "enter_typed": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "click #ab",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Account\""
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "type \"sam\\n\"",
+     "name": "return",
+     "frame": null,
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     },
+     "controls": [
+      "Send",
+      "Resend later",
+      "发送邮件"
+     ]
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "command",
+     "line": "type \"sam\\n\"",
+     "kind": "reject",
+     "args": [
+      "sam\n"
+     ],
+     "why": "the user declined",
+     "need": "confirm",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 2
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "click #ab",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Account\""
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "type \"sam\\n\"",
+     "name": "return",
+     "frame": null,
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     },
+     "controls": [
+      "Send",
+      "Resend later",
+      "发送邮件"
+     ]
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "command",
+     "line": "type \"sam\\n\"",
+     "kind": "type",
+     "args": [
+      "sam\n"
+     ],
+     "need": "confirm",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 2
+    },
+    {
+     "event": "turn",
+     "turn": 3,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 3,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 3,
+     "refused": 1,
+     "first_action_ms": "ms",
+     "wall_ms": "ms",
+     "waited_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: send the note\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: send the note\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"1 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick #ab (field \"Account\")\nFeedback:\nclick #ab -> field \"Account\"\nnot sent: type \"sam\\n\" (the user declined)\nafter turn 1, changes in the window: ~ AXStaticText = \"1 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nTurn 2 of 10. Reply with command lines only.",
+    "Task: send the note\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"3 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick #ab (field \"Account\")\nclick #ab (field \"Account\")\ntype \"sam\\n\"\nFeedback:\nclick #ab -> field \"Account\"\nnot sent: type \"sam\\n\" (the user declined)\nafter turn 1, changes in the window: ~ AXStaticText = \"1 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nclick #ab -> field \"Account\"\nafter turn 2, changes in the window: ~ AXStaticText = \"3 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nTurn 3 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:1",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s2:1",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "text": "sam\n",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s2",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2988,
+     "raw": "click #ab\ntype \"sam\\n\"\ncl",
+     "lines": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #ab",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Account\""
+      },
+      {
+       "line": "type \"sam\\n\"",
+       "kind": "reject",
+       "args": [
+        "sam\n"
+       ],
+       "why": "the user declined",
+       "need": "confirm",
+       "answer": "decline",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3282,
+     "raw": "click #ab\ntype \"sam\\n\"\n",
+     "lines": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #ab",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Account\""
+      },
+      {
+       "line": "type \"sam\\n\"",
+       "kind": "type",
+       "args": [
+        "sam\n"
+       ],
+       "need": "confirm",
+       "answer": "proceed",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3558,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 3,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 3,
+    "actions": 3,
+    "refused": 1,
+    "done_said": ""
+   },
+   "drops": 2,
+   "asked": [
+    {
+     "need": {
+      "need": "confirm",
+      "line": "type \"sam\\n\"",
+      "name": "return",
+      "frame": null,
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      },
+      "controls": [
+       "Send",
+       "Resend later",
+       "发送邮件"
+      ]
+     },
+     "requests": 1,
+     "calls": 4
+    },
+    {
+     "need": {
+      "need": "confirm",
+      "line": "type \"sam\\n\"",
+      "name": "return",
+      "frame": null,
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      },
+      "controls": [
+       "Send",
+       "Resend later",
+       "发送邮件"
+      ]
+     },
+     "requests": 2,
+     "calls": 8
+    }
+   ]
+  },
+  "keys_cmd": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "press cmd+Enter",
+     "name": "cmd+return",
+     "frame": null,
+     "window": {
+      "pid": 620,
+      "window_id": 9,
+      "app": "Forms"
+     },
+     "controls": []
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "command",
+     "line": "press cmd+Enter",
+     "kind": "press",
+     "args": [
+      "Meta+Enter"
+     ],
+     "need": "confirm",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "press cmd+Backspace",
+     "name": "cmd+delete",
+     "frame": null,
+     "window": {
+      "pid": 620,
+      "window_id": 9,
+      "app": "Forms"
+     },
+     "controls": []
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "command",
+     "line": "press cmd+Backspace",
+     "kind": "reject",
+     "args": [
+      "Meta+Backspace"
+     ],
+     "why": "the user declined",
+     "need": "confirm",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "turn",
+     "turn": 3,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "press cmd+Delete",
+     "name": "cmd+delete",
+     "frame": null,
+     "window": {
+      "pid": 620,
+      "window_id": 9,
+      "app": "Forms"
+     },
+     "controls": []
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "stop",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 3,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "stopped",
+     "done_said": null,
+     "actions": 1,
+     "refused": 1,
+     "first_action_ms": "ms",
+     "wall_ms": "ms",
+     "waited_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: send the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: send the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"1 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\npress cmd+Enter\nFeedback:\nafter turn 1, changes in the window: ~ AXStaticText = \"1 steps\"\nTurn 2 of 10. Reply with command lines only.",
+    "Task: send the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"1 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\npress cmd+Enter\nFeedback:\nafter turn 1, changes in the window: ~ AXStaticText = \"1 steps\"\nnot sent: press cmd+Backspace (the user declined)\nafter turn 2, changes in the window: no change\nTurn 3 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "hotkey",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "keys": [
+       "cmd",
+       "return"
+      ],
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "since": "s2",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2652,
+     "raw": "press cmd+Enter\npres",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "press cmd+Enter",
+       "kind": "press",
+       "args": [
+        "Meta+Enter"
+       ],
+       "need": "confirm",
+       "answer": "proceed",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 2724,
+     "raw": "press cmd+Backspace\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "press cmd+Backspace",
+       "kind": "reject",
+       "args": [
+        "Meta+Backspace"
+       ],
+       "why": "the user declined",
+       "need": "confirm",
+       "answer": "decline",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 2823,
+     "raw": "press cmd+Delete\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 3,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "press cmd+Delete",
+       "kind": "not_sent",
+       "why": "stopped",
+       "need": "confirm",
+       "answer": "stop",
+       "waited_ms": "ms"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "stopped",
+    "n_turns": 3,
+    "actions": 1,
+    "refused": 1,
+    "done_said": null
+   },
+   "drops": 3,
+   "asked": [
+    {
+     "need": {
+      "need": "confirm",
+      "line": "press cmd+Enter",
+      "name": "cmd+return",
+      "frame": null,
+      "window": {
+       "pid": 620,
+       "window_id": 9,
+       "app": "Forms"
+      },
+      "controls": []
+     },
+     "requests": 1,
+     "calls": 3
+    },
+    {
+     "need": {
+      "need": "confirm",
+      "line": "press cmd+Backspace",
+      "name": "cmd+delete",
+      "frame": null,
+      "window": {
+       "pid": 620,
+       "window_id": 9,
+       "app": "Forms"
+      },
+      "controls": []
+     },
+     "requests": 2,
+     "calls": 7
+    },
+    {
+     "need": {
+      "need": "confirm",
+      "line": "press cmd+Delete",
+      "name": "cmd+delete",
+      "frame": null,
+      "window": {
+       "pid": 620,
+       "window_id": 9,
+       "app": "Forms"
+      },
+      "controls": []
+     },
+     "requests": 3,
+     "calls": 10
+    }
+   ]
+  },
+  "keys_cmd_not_allowed": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "command",
+     "line": "press cmd+Enter",
+     "kind": "reject",
+     "args": [
+      "Meta+Enter"
+     ],
+     "why": "cmd+return is not available"
+    },
+    {
+     "event": "command",
+     "line": "press cmd+Backspace",
+     "kind": "reject",
+     "args": [
+      "Meta+Backspace"
+     ],
+     "why": "cmd+delete is not available"
+    },
+    {
+     "event": "command",
+     "line": "press Shift+Enter",
+     "kind": "press",
+     "args": [
+      "Shift+Enter"
+     ]
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 3
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 7
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 1,
+     "refused": 2,
+     "first_action_ms": "ms",
+     "wall_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: send the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: send the form\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"1 steps\"\n#ab field \"Name\" 283 104\n#ac textarea \"Message\" 283 240\n#ad field \"Passcode\" = \"[hidden]\" 283 384\n#ae button \"Send\" 100 490\n#af text \"Your passcode\" 667 384\n#ag button \"Help\" 267 490\nConfirmed commands:\npress Shift+Enter\nFeedback:\nnot sent: press cmd+Enter (cmd+return is not available)\nnot sent: press cmd+Backspace (cmd+delete is not available)\nafter turn 1, changes in the window: ~ AXStaticText = \"1 steps\"\nTurn 2 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "hotkey",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "keys": [
+       "shift",
+       "return"
+      ],
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 620,
+      "window_id": 9,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2652,
+     "raw": "press cmd+Enter\npress cmd+Backspace\npress Shift+Enter\n",
+     "lines": 3,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "press cmd+Enter",
+       "kind": "reject",
+       "args": [
+        "Meta+Enter"
+       ],
+       "why": "cmd+return is not available"
+      },
+      {
+       "line": "press cmd+Backspace",
+       "kind": "reject",
+       "args": [
+        "Meta+Backspace"
+       ],
+       "why": "cmd+delete is not available"
+      },
+      {
+       "line": "press Shift+Enter",
+       "kind": "press",
+       "args": [
+        "Shift+Enter"
+       ]
+      }
+     ]
+    },
+    {
+     "body_bytes": 2844,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 7,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 2,
+    "actions": 1,
+    "refused": 2,
+    "done_said": ""
+   },
+   "drops": 0,
+   "asked": []
+  },
+  "keys_confirm_off": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "click #ab",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Account\""
+    },
+    {
+     "event": "command",
+     "line": "press Enter",
+     "kind": "press",
+     "args": [
+      "Enter"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "press cmd+Enter",
+     "kind": "press",
+     "args": [
+      "Meta+Enter"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "press cmd+Backspace",
+     "kind": "press",
+     "args": [
+      "Meta+Backspace"
+     ]
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 4
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 4,
+     "refused": 0,
+     "first_action_ms": "ms",
+     "wall_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: send the note\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: send the note\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"4 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick #ab (field \"Account\")\npress Enter\npress cmd+Enter\npress cmd+Backspace\nFeedback:\nclick #ab -> field \"Account\"\nafter turn 1, changes in the window: ~ AXStaticText = \"4 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nTurn 2 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:1",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "key": "return",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "hotkey",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "keys": [
+       "cmd",
+       "return"
+      ],
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "hotkey",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "keys": [
+       "cmd",
+       "delete"
+      ],
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2988,
+     "raw": "click #ab\npress Enter\npress cmd+Enter\npress cmd+Backspace\n",
+     "lines": 4,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #ab",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Account\""
+      },
+      {
+       "line": "press Enter",
+       "kind": "press",
+       "args": [
+        "Enter"
+       ]
+      },
+      {
+       "line": "press cmd+Enter",
+       "kind": "press",
+       "args": [
+        "Meta+Enter"
+       ]
+      },
+      {
+       "line": "press cmd+Backspace",
+       "kind": "press",
+       "args": [
+        "Meta+Backspace"
+       ]
+      }
+     ]
+    },
+    {
+     "body_bytes": 3286,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 2,
+    "actions": 4,
+    "refused": 0,
+    "done_said": ""
+   },
+   "drops": 0,
+   "asked": []
   }
  }
 }
