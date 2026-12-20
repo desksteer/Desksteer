@@ -231,6 +231,13 @@ pub fn window_of(drv: &mut Driver, want: Option<&str>) -> Win {
     Win::new(w, &drv.hidden).unwrap()
 }
 
+/// The policy of an app, with more key combinations allowed and confirmations on or off.
+pub fn rules_of(bundle: &str, allow: Option<&Json>, confirm: bool) -> Policy {
+    let mut policy = Policy { confirm, ..policy_for(bundle) };
+    policy.combos.extend(allow.map(Json::items).unwrap_or_default().iter().filter_map(Json::as_str).map(str::to_string));
+    policy
+}
+
 /// An answer as scenarios.json writes it.
 pub fn answer(name: &str) -> Answer {
     match name {
@@ -339,7 +346,7 @@ pub fn run_scenario(name: &str) -> Ran {
     let mut drv = fake_driver(&log);
     let mut win = window_of(&mut drv, sc.str_at("window"));
     let mut eng = engine(&endpoint);
-    let policy = Policy { confirm: sc.get("confirm").is_some_and(Json::truthy), ..policy_for(sc.str_at("bundle").unwrap()) };
+    let policy = rules_of(sc.str_at("bundle").unwrap(), sc.get("allow"), sc.get("confirm").is_some_and(Json::truthy));
     let stop_after = sc.get("stop_after_commands").and_then(Json::as_i64);
     let commands = std::cell::Cell::new(0i64);
     let mut events = Vec::new();

@@ -7,8 +7,9 @@
 //!   * key combinations come from a short list per app; anything else is refused;
 //!   * a read-only policy (System Settings) allows navigation rows and a few named buttons only, and no typing;
 //!   * text is never sent into a password field: the user is asked to enter it (see `agent_loop`);
+//!   * in a window that has a password field, text is not sent while the client does not know where the cursor is;
 //!   * with `confirm` on, a click on a control whose name says it sends, deletes, pays or publishes waits for the
-//!     user's yes.
+//!     user's yes, and so does a key that may press such a control.
 //!
 //! A refused command is logged and reported back to the model as feedback; it is never sent.
 //!
@@ -18,7 +19,7 @@ use std::collections::BTreeSet;
 
 use crate::driver::{is_secure, kind_of, Win, WINDOW_BUTTONS};
 use crate::grammar::{Arg, Command, Kind};
-use crate::json::Json;
+use crate::json::{first_truthy, Json};
 
 const NAV: [&str; 8] = ["up", "down", "left", "right", "pageup", "pagedown", "home", "end"];
 const READ_ROLES: [&str; 12] =
@@ -81,9 +82,10 @@ pub enum Key {
 /// A click on a control with one of these words in its name is consequential. A Latin word counts where no ASCII
 /// letter or digit stands directly before or after it ("Send…" and "Re-send" count, "Postpone" and "Border" do not);
 /// upper and lower case are the same.
-pub const CONFIRM_WORDS: [&str; 15] = ["send", "resend", "submit", "delete", "remove", "erase", "pay", "buy", "purchase", "order", "publish", "post", "confirm", "sign", "transfer"];
+pub const CONFIRM_WORDS: [&str; 18] =
+    ["send", "resend", "submit", "delete", "remove", "erase", "pay", "buy", "purchase", "order", "publish", "post", "confirm", "sign", "transfer", "trash", "discard", "share"];
 /// These count wherever they stand in the name: their script writes no spaces between words.
-pub const CONFIRM_PARTS: [&str; 10] = ["发送", "提交", "删除", "移除", "支付", "购买", "下单", "发布", "确认", "转账"];
+pub const CONFIRM_PARTS: [&str; 14] = ["发送", "提交", "删除", "移除", "支付", "购买", "下单", "发布", "确认", "转账", "废纸篓", "丢弃", "分享", "共享"];
 /// A click there only places the cursor.
 const TEXT_ROLES: [&str; 5] = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSecureTextField"];
 const CONTROL_ROLES: [&str; 7] = ["AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton"];
@@ -93,8 +95,60 @@ pub fn says_consequences(name: &str) -> bool {
     let lower = name.to_ascii_lowercase(); // ASCII letters only: the byte positions stay those of `name`
     let bytes = lower.as_bytes();
     let apart = |b: Option<&u8>| !b.is_some_and(u8::is_ascii_alphanumeric);
-    CONFIRM_WORDS.iter().any(|w| lower.match_indices(w).any(|(i, _)| apart(i.checked_sub(1).and_then(|j| bytes.get(j))) && apart(bytes.get(i + w.len()))))
-        || CONFIRM_PARTS.iter().any(|k| name.contains(k))
+    // "sign" is a signature, not an account: "Sign in", "sign-up", "Sign on", "Sign out" do not count. Between the
+    // two words: spaces (the no-break space too, two bytes) or hyphens.
+    let account = |rest: &[u8]| {
+        let mut gap = 0;
+        while let Some(n) = match &rest[gap..] {
+            [b' ' | b'-', ..] => Some(1),
+            [0xC2, 0xA0, ..] => Some(2),
+            _ => None,
+        } {
+            gap += n;
+        }
+        gap > 0 && ["in", "up", "on", "out"].iter().any(|w| rest[gap..].starts_with(w.as_bytes()) && apart(rest.get(gap + w.len())))
+    };
+    let counts = |w: &str, i: usize| apart(i.checked_sub(1).and_then(|j| bytes.get(j))) && apart(bytes.get(i + w.len())) && !(w == "sign" && account(&bytes[i + w.len()..]));
+    CONFIRM_WORDS.iter().any(|w| lower.match_indices(w).any(|(i, _)| counts(w, i))) || CONFIRM_PARTS.iter().any(|k| name.contains(k))
+}
+
+/// What a plain Enter may press is a form's main button, so for Enter only the words for sending and paying count.
+/// A toolbar's Share or Delete button is not what Enter presses, and counting it would ask at every Enter in almost
+/// every window.
+pub const SUBMIT_WORDS: [&str; 11] = ["send", "resend", "submit", "pay", "buy", "purchase", "order", "publish", "post", "confirm", "transfer"];
+pub const SUBMIT_PARTS: [&str; 8] = ["发送", "提交", "支付", "购买", "下单", "发布", "确认", "转账"];
+
+/// A control's name has one of the words for sending or paying.
+pub fn says_submits(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let apart = |b: Option<&u8>| !b.is_some_and(u8::is_ascii_alphanumeric);
+    let counts = |w: &str, i: usize| apart(i.checked_sub(1).and_then(|j| bytes.get(j))) && apart(bytes.get(i + w.len()));
+    SUBMIT_WORDS.iter().any(|w| lower.match_indices(w).any(|(i, _)| counts(w, i))) || SUBMIT_PARTS.iter().any(|k| name.contains(k))
+}
+
+/// A text field of several lines: Enter is a new line there.
+pub const AREA: &str = "AXTextArea";
+const ENTER: [&str; 2] = ["return", "enter"];
+/// Why text without a target is not sent in a window that has a password field.
+pub const NOT_KNOWN: &str = "this window has a password field and the cursor's place is not known: click the field you mean first";
+pub const MOVES_ON: &str = "this window has a password field and the text has a tab or a line break, which moves the cursor: type one field at a time";
+
+/// The text fields of the last read, without what they hold: when the list differs between two reads, a new page or
+/// sheet is showing.
+pub fn text_fields(win: &Win) -> Vec<Vec<String>> {
+    let text = |e: &Json, k: &str| first_truthy(&[e.get(k)]).map(Json::py_str).unwrap_or_default();
+    let mut fields: Vec<Vec<String>> =
+        win.els.iter().filter(|e| takes_text(e) || is_secure(Some(e))).map(|e| ["role", "subrole", "label", "title", "description", "placeholder"].iter().map(|k| text(e, k)).collect()).collect();
+    fields.sort();
+    fields
+}
+
+/// Typed text that moves the cursor itself: a tab, or a line break outside a text field of several lines.
+/// -> (text follows such a character, the text has such a character)
+pub fn text_moves(text: &str, area: bool) -> (bool, bool) {
+    let mark = |c: char| c == '\t' || (!area && (c == '\n' || c == '\r'));
+    (text.trim_end_matches(mark).chars().any(mark), text.chars().any(mark))
 }
 
 /// An element a click puts the cursor in.
@@ -112,7 +166,7 @@ pub struct Policy {
     pub blocked: &'static [&'static str],
     /// the window takes keyboard input without a text field: send typed text as key presses
     pub keys_as_text: bool,
-    /// ask the user before a click on a control whose name is in the list above
+    /// ask the user before a click on a control whose name is in the list above, and before a key that may press one
     pub confirm: bool,
 }
 
@@ -172,6 +226,55 @@ impl Policy {
             },
             _ => false,
         }
+    }
+
+    /// A sent command after which the cursor may be in another field: Tab, Enter (a plain Enter in a text field of
+    /// several lines is a new line), typed text with a tab or such a line break.
+    pub fn leaves_field(&self, c: &Command, area: bool) -> bool {
+        match c.kind {
+            Kind::Type => text_moves(c.args.first().map_or("", Arg::text), area).1,
+            Kind::Press => match self.key(c.args.first().map_or("", Arg::text)) {
+                Key::Send { key, mods } => key == "tab" || (ENTER.contains(&key.as_str()) && !(area && mods.is_empty())),
+                Key::Refuse(_) => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// The names of the controls in the window that send or pay: what a plain Enter may press.
+    pub fn asking(&self, win: &Win) -> Vec<String> {
+        let control = |e: &&Json| e.str_at("role").is_some_and(|role| CONTROL_ROLES.contains(&role));
+        win.els.iter().filter(control).filter(|e| self.click(win, Some(e)).is_empty()).map(|e| win.name_of(e)).filter(|name| says_submits(name)).collect()
+    }
+
+    /// A key that may send, submit or delete -> (the key's name, the names of up to three controls it may press).
+    /// cmd+return and cmd+delete always ask, when the app's key list allows them at all. A plain Enter, pressed or
+    /// typed as a line break, asks outside a text field of several lines when the window shows a control that sends
+    /// or pays.
+    pub fn key_need(&self, win: &Win, c: &Command, area: bool) -> Option<(String, Vec<String>)> {
+        let (key, mods) = match c.kind {
+            Kind::Type => {
+                let text = c.args.first().map_or("", Arg::text);
+                if !self.typing().is_empty() || area || !text.contains(['\n', '\r']) {
+                    return None;
+                }
+                ("return".to_string(), Vec::new())
+            }
+            Kind::Press => match self.key(c.args.first().map_or("", Arg::text)) {
+                Key::Send { key, mods } => (key, mods),
+                Key::Refuse(_) => return None,
+            },
+            _ => return None,
+        };
+        if mods == ["cmd"] && (ENTER.contains(&key.as_str()) || key == "delete") {
+            return Some((format!("cmd+{key}"), Vec::new()));
+        }
+        if mods.is_empty() && ENTER.contains(&key.as_str()) && !area {
+            let mut names = self.asking(win);
+            names.truncate(3);
+            return if names.is_empty() { None } else { Some((key, names)) };
+        }
+        None
     }
 
     /// "" when typing may be sent.

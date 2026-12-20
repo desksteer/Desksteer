@@ -10,7 +10,7 @@
 //! sent to the desktop after the signal. Environment: see the `engine` and `driver` modules.
 //!
 //! Some steps are the user's: entering a password, and (unless `--no-confirm` is given) allowing a click that sends,
-//! deletes, pays or publishes. `run` then prints one line on stderr and reads one line from stdin: empty or `y` = go
+//! deletes, pays or publishes, or a key that may press such a control. `run` then prints one line on stderr and reads one line from stdin: empty or `y` = go
 //! on, `n` = no, `q` = stop the task. When stdin is not a terminal nobody can answer, and the answer is no.
 //!
 //! Port of `prototype/desksteer/__main__.py`.
@@ -43,7 +43,7 @@ run       run one task on one app window
   --endpoint URL         overrides DESKSTEER_ENDPOINT
   --model NAME           overrides DESKSTEER_MODEL
   --events               print one JSON object per step
-  --no-confirm           do not ask before a click that sends, deletes, pays or publishes";
+  --no-confirm           do not ask before a click or a key that sends, deletes, pays or publishes";
 
 /// Set by SIGINT and SIGTERM; the loop asks for it before every turn and every command.
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -155,6 +155,11 @@ pub fn need_line(need: &Need) -> String {
     let app = if need.app.truthy() { need.app.py_str() } else { "the app".to_string() };
     if need.kind == "password" {
         format!("your turn: enter the password in \"{name}\" ({app}), then press Return here [Return = done, n = not entered, q = stop the task]")
+    } else if let Some(controls) = &need.controls {
+        // a key: what it may press, as far as the window shows
+        let names: Vec<String> = controls.iter().map(|n| format!("\"{n}\"")).collect();
+        let may = if names.is_empty() { String::new() } else { format!(" It may press {}.", names.join(", ")) };
+        format!("your turn: allow the key {name} (`{}`) in {app}?{may} [Return or y = yes, n = no, q = stop the task]", need.line.as_deref().unwrap_or(""))
     } else {
         format!("your turn: allow `{}` on \"{name}\" ({app})? [Return or y = yes, n = no, q = stop the task]", need.line.as_deref().unwrap_or(""))
     }

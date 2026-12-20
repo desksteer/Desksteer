@@ -15,7 +15,8 @@ contains one of them.
 
 A scenario may name the window it runs in ("window": "PID:WINDOW_ID", default the first one), switch the policy's
 confirmations on ("confirm": true) and give the user's answers to the needs the loop raises ("answers", in order;
-without the key the loop gets no callback and uses its own default). With "stop_when_asked": true the stop flag is
+without the key the loop gets no callback and uses its own default). "allow" lists key combinations the scenario's policy
+allows on top of its app's. With "stop_when_asked": true the stop flag is
 raised from the moment the user is asked.
 
 The scenario records need the prototype's loop with events and a stop flag: run_task(..., on_event, should_stop).
@@ -247,6 +248,12 @@ def window_of(drv, sc=None):
     return driver.Win(drv, next(w for w in ws if "%d:%d" % (w["pid"], w["window_id"]) == want) if want else ws[0])
 
 
+def rules_of(bundle, allow=None, confirm=False):
+    """the policy of an app, with more key combinations allowed and confirmations on or off"""
+    rules = policy.policy_for(bundle)
+    return dataclasses.replace(rules, confirm=confirm, combos=set(rules.combos) | set(allow or []))
+
+
 def run_scenario(sc):
     fake = Fake()
     drv = StubDriver(fake)
@@ -265,7 +272,7 @@ def run_scenario(sc):
         seen["commands"] += kind == "command"
 
     stop_after = sc.get("stop_after_commands")
-    rules = dataclasses.replace(policy.policy_for(sc["bundle"]), confirm=bool(sc.get("confirm")))
+    rules = rules_of(sc["bundle"], sc.get("allow"), bool(sc.get("confirm")))
     out = loop.run_task(eng, drv, win, rules, fill(sc["task"]), on_event=on_event,
                         should_stop=(lambda: seen["commands"] >= stop_after) if stop_after is not None
                         else (lambda: seen["asked"]) if sc.get("stop_when_asked") else None,
@@ -294,7 +301,34 @@ def run_scenario(sc):
 
 NAMES = ["Send", "send\u2026", "SEND", "Re-send", "Resend later", "Postpone", "Border style", "Sign in", "Design notes", "\u53d1\u9001\u90ae\u4ef6", "SEND_NOW",
          "Send\u00e9", "resends", "Pay now", "Repay", "order2", "Order #2", "\u017fend", "Buy", "", "Delete note\u2026", "Deleted items", "\u5220\u9664",
-         "\u53d6\u6d88", "Submit order", "Compose", "Transfer\u00a0funds", "\u212aonfirm", "confirm3", "3confirm", "x.post(y)"]
+         "\u53d6\u6d88", "Submit order", "Compose", "Transfer\u00a0funds", "\u212aonfirm", "confirm3", "3confirm", "x.post(y)",
+         "Sign", "Sign document", "Sign and send", "sign-in", "SIGN  UP", "Sign on", "Sign out", "Signed in", "Sign in to send", "Sign into", "Sign off",
+         "sign -- out", "Sign-out now", "Sign in2", "Sign in / Sign", "design in", "Sign\u00a0in", "Sign\tin", "Sign in\u2026", "sign_in", "Sign-", "Sign in-app",
+         "Move to Trash", "Empty trash", "Trashcan", "Discard changes", "Discarded", "Share", "Shared", "Share\u2026",
+         "\u79fb\u5230\u5e9f\u7eb8\u7bd3", "\u4e22\u5f03\u66f4\u6539", "\u5206\u4eab\u94fe\u63a5", "\u5171\u4eab", "\u5206\u949f"]
+# keys and texts that may submit, move the cursor or neither
+SUBMIT_KEYS = ["Enter", "Shift+Enter", "Meta+Enter", "Meta+Backspace", "Meta+Delete", "Control+Enter", "Meta+Shift+Enter", "Tab", "Shift+Tab", "Meta+Tab", "a",
+               "Escape", "Backspace", "ArrowDown", "Meta+v"]
+TEXTS = ["", "a", "a\tb", "a\t", "\t", "a\nb", "a\n", "a\r\n", "\n\n", "a\n\tb\n", "\ta", "a b"]
+# (the app's rules, the window, key combinations allowed on top)
+PLACES = [("org.example.notes", "510:3", []), ("org.example.notes", "510:3", ["cmd+return", "cmd+delete"]), ("org.example.forms", "620:9", ["cmd+return"]),
+          ("com.apple.calculator", None, ["cmd+return", "cmd+delete"]), ("com.apple.finder", "620:9", []), ("com.apple.systempreferences", "510:3", ["cmd+return"])]
+
+
+def key_facts():
+    """the questions of the cursor and key rules, put to the policy: what moves the cursor, and which keys wait for a yes where"""
+    commands = [("press", [k]) for k in SUBMIT_KEYS] + [("type", [t]) for t in TEXTS]
+    places = []
+    for bundle, window, allow in PLACES:
+        drv = StubDriver(Fake())
+        win = window_of(drv, {"window": window})
+        win.observe()
+        rules = rules_of(bundle, allow, True)
+        places.append({"bundle": bundle, "window": window, "allow": allow, "fields": policy.text_fields(win), "asking": rules.asking(win),
+                       "needs": [[c[0], c[1][0], [(lambda need: None if need is None else [need[0], need[1]])(rules.key_need(win, c, area)) for area in (False, True)]]
+                                 for c in commands],
+                       "leaves": [[c[0], c[1][0], [rules.leaves_field(c, area) for area in (False, True)]] for c in commands]})
+    return {"text_moves": [[t, [list(policy.text_moves(t, area)) for area in (False, True)]] for t in TEXTS], "places": places}
 
 
 def note_facts():
@@ -408,6 +442,7 @@ def main():
         "watch": watch_facts(),
         "typing": {b: policy.policy_for(b).typing() for b in BUNDLES},
         "note": note_facts(),
+        "keys_and_cursor": key_facts(),
         "confirm_names": [[n, policy.says_consequences(n)] for n in NAMES],
         "enters_text": {b: [[k, policy.policy_for(b).enters_text(("press", [k]))] for k in KEYS] + [["type", policy.policy_for(b).enters_text(("type", ["x"]))]]
                         for b in BUNDLES},
@@ -415,7 +450,10 @@ def main():
         "need_lines": [[n, cli.need_line(n)] for n in (
             {"need": "password", "name": "Password", "frame": None, "window": {"pid": 1, "window_id": 2, "app": "Notes"}},
             {"need": "password", "name": "", "frame": None, "window": {"pid": 1, "window_id": 2, "app": None}},
-            {"need": "confirm", "line": "click #ae", "name": "Send", "frame": {"x": 1, "y": 2, "w": 3, "h": 4}, "window": {"pid": 1, "window_id": 2, "app": "Notes"}})],
+            {"need": "confirm", "line": "click #ae", "name": "Send", "frame": {"x": 1, "y": 2, "w": 3, "h": 4}, "window": {"pid": 1, "window_id": 2, "app": "Notes"}},
+            {"need": "confirm", "line": "press Enter", "name": "return", "frame": None, "window": {"pid": 1, "window_id": 2, "app": "Notes"}, "controls": ["Send", "Delete note\u2026", "Pay now"]},
+            {"need": "confirm", "line": "press cmd+Backspace", "name": "cmd+delete", "frame": None, "window": {"pid": 1, "window_id": 2, "app": None}, "controls": []},
+            {"need": "confirm", "line": "type \"hi\\n\"", "name": "return", "frame": None, "window": {"pid": 1, "window_id": 2, "app": "Forms"}, "controls": ["Send"]})],
         "scenarios": {sc["name"]: run_scenario(sc) for sc in scenarios},
     }
     with open(os.path.join(HERE, "expected.json"), "w") as fh:
