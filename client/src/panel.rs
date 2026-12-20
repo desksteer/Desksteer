@@ -1,0 +1,773 @@
+//! The floating window's logic as a state machine: inputs in, effects and a view out.
+//!
+//! Nothing here draws, listens, waits or reads a clock. The shell around it (the window itself) turns what happens
+//! into [`Input`]s, each with the time it happened at, and does what the returned [`Effect`]s say:
+//!
+//!   * the loop's events (`turn`, `command`, `reply`, `need`, `need_end`, `hold`, `hold_end`, `said`, `end`) come in
+//!     through [`Input::from_event`];
+//!   * what the person does comes in as an intent: a text, a button, a shortcut, the Esc key, a drag, and
+//!     [`Input::Activity`] whenever they move the mouse or press a key anywhere;
+//!   * [`Input::Tick`] lets time pass ([`Panel::deadline`] says when one is due).
+//!
+//! The effects map onto the loop like this: `StartTask` starts a run (with [`Panel::pace_ms`] as its pace and a
+//! cleared stop flag), `Say` puts a text where the run's `inbox` finds it, `RaiseStop` raises the stop flag, `Answer`
+//! is what `on_need` returns, `Hold` sets what the run's `hold` returns. When a run ends the shell empties its queue
+//! of texts: what was never picked up comes back as `StartTask` (after a task that finished) or `Draft` (after one
+//! that was stopped or failed).
+//!
+//! [`Panel::view`] is everything the window shows, ready to draw. Every text a person reads is in [`words`].
+
+use std::collections::VecDeque;
+
+use crate::agent_loop::{Answer, Need};
+use crate::json::Json;
+use crate::text::{head, is_space};
+
+/// A time in milliseconds, from any fixed start. It only ever comes in with an input.
+pub type Ms = u64;
+
+/// After this long without activity the person counts as having stopped, and the hold goes off.
+pub const HOLD_MS: Ms = 700;
+/// Two presses of Esc at most this far apart stop the task.
+pub const ESC_MS: Ms = 1000;
+/// How long "Done" and "Stopped" stay before the window is ready again.
+pub const REST_MS: Ms = 4000;
+/// Activity this soon after one of the loop's own actions is taken for that action's echo and ignored, and so is
+/// activity this soon after the person used the window itself. A shell that tells its own events and the Driver's
+/// from the person's sets [`Panel::own_action_ms`] to 0.
+pub const OWN_ACTION_MS: Ms = 150;
+/// Characters of a command or an instruction in a line of the window.
+pub const LINE_MAX: usize = 80;
+
+/// Every text a person reads, in one place. Model text is shown in two places only: the command line next to a
+/// question (as the command line shows it too) and what the model wrote with `done`.
+pub mod words {
+    pub const READY: &str = "Ready";
+    pub const WORKING: &str = "Working";
+    pub const STOPPING: &str = "Stopping";
+    pub const PAUSED: &str = "Paused";
+    pub const YOUR_TURN: &str = "Your turn";
+    pub const DONE: &str = "Done";
+    pub const STOPPED: &str = "Stopped";
+    pub const FAILED: &str = "Could not finish";
+
+    pub const ASK_ME: &str = "What should I do?";
+    pub const ADD: &str = "Add an instruction";
+    pub const LISTENING: &str = "Listening";
+
+    pub const STARTING: &str = "Starting.";
+    pub const LOOKING: &str = "Looking at the window.";
+    pub const CHECKING: &str = "Checking the window before going on.";
+    pub const GOING_ON: &str = "Going on.";
+    pub const CHANGED: &str = "The window changed while you were deciding. Looking again.";
+    pub const DECLINED: &str = "Not sent.";
+    pub const SKIPPED: &str = "Going on without the password.";
+    pub const WAITING_TO_STOP: &str = "Stopping after this step.";
+    pub const PAUSED_NOTE: &str = "You are using the computer. The task goes on when you stop.";
+    pub const ESC_AGAIN: &str = "Press Esc again to stop.";
+    pub const STOPPED_NOTE: &str = "Nothing more was sent.";
+    pub const FINISHED: &str = "The task is finished.";
+
+    pub const STOP: &str = "Stop";
+    pub const APPROVE: &str = "Approve";
+    pub const DISMISS: &str = "Dismiss";
+    pub const CONTINUE: &str = "Continue";
+    pub const SKIP: &str = "Skip";
+
+    pub const DELIBERATE: &str = "Deliberate";
+    pub const BALANCED: &str = "Balanced";
+    pub const FAST: &str = "Fast";
+
+    pub const PASSWORD_HERE: &str = "Enter your password here.";
+    pub const CLICK_HERE: &str = "The click would land here.";
+
+    /// A line for a command that was sent. `hit` is the client's own name for the element ("button \"Send\"").
+    pub fn sent(kind: &str, hit: Option<&str>, line: &str) -> String {
+        match (kind, hit) {
+            ("click", Some(hit)) => format!("Clicked {hit}."),
+            ("double", Some(hit)) => format!("Double-clicked {hit}."),
+            _ => format!("Sent: {line}"),
+        }
+    }
+
+    pub fn not_sent(line: &str) -> String {
+        format!("Not sent: {line}")
+    }
+
+    pub fn heard(text: &str) -> String {
+        format!("New instruction: {text}")
+    }
+
+    pub fn password(name: &str) -> String {
+        if name.is_empty() {
+            "Enter the password yourself, then press Continue. It is never typed for you.".to_string()
+        } else {
+            format!("Enter the password in \u{201c}{name}\u{201d} yourself, then press Continue. It is never typed for you.")
+        }
+    }
+
+    pub fn click(name: &str) -> String {
+        if name.is_empty() { "Allow this click? It may send, delete or pay.".to_string() } else { format!("Allow a click on \u{201c}{name}\u{201d}?") }
+    }
+
+    /// `key` is "return", "cmd+return" or "cmd+delete"; `typed`: the key is a line break at the end of typed text.
+    pub fn key(key: &str, controls: &[String], typed: bool) -> String {
+        let what = match (key, typed) {
+            ("cmd+return", _) => "Allow Command-Return? It usually sends or submits.".to_string(),
+            ("cmd+delete", _) => "Allow Command-Delete? It usually deletes.".to_string(),
+            (_, true) => "Allow this text? It ends with Return.".to_string(),
+            _ => "Allow the Return key?".to_string(),
+        };
+        if controls.is_empty() {
+            return what;
+        }
+        let names: Vec<String> = controls.iter().map(|c| format!("\u{201c}{c}\u{201d}")).collect();
+        format!("{what} It may press {}.", names.join(", "))
+    }
+
+    /// Why a task ended without being finished or stopped by the person. `stop` is the loop's own word.
+    pub fn failed(stop: &str) -> String {
+        match stop.split(':').next().unwrap_or("") {
+            "turns" => "The task was not finished within its turns.".to_string(),
+            "time" => "The task was not finished within its time.".to_string(),
+            "error" => "The model or the desktop could not be reached.".to_string(),
+            "window_gone" => "The window is gone.".to_string(),
+            "outside" => "A window of another app appeared, so the task stopped.".to_string(),
+            "left" => "The window shows something else now, so the task stopped.".to_string(),
+            _ => "The task could not go on.".to_string(),
+        }
+    }
+}
+
+/// Where the window sits. A drag ends at the nearest of the three.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Corner {
+    TopCentre,
+    TopLeft,
+    TopRight,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Typing,
+    Voice,
+}
+
+/// How fast actions are sent, and nothing else: the pause after each action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Speed {
+    Deliberate,
+    Balanced,
+    Fast,
+}
+
+impl Speed {
+    pub fn pace_ms(self) -> u64 {
+        match self {
+            Speed::Deliberate => 1000,
+            Speed::Balanced => 300,
+            Speed::Fast => 0,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Speed::Deliberate => words::DELIBERATE,
+            Speed::Balanced => words::BALANCED,
+            Speed::Fast => words::FAST,
+        }
+    }
+}
+
+/// A place on the screen, as the Driver reported it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Frame {
+    fn of(frame: &Json) -> Option<Frame> {
+        let side = |k: &str| frame.num_at(k);
+        Some(Frame { x: side("x")?, y: side("y")?, w: side("w")?, h: side("h")? })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskKind {
+    /// the person enters a password: Continue and Skip
+    Password,
+    /// a click on a control with consequences: Dismiss and Approve
+    Click,
+    /// a key that may send, submit or delete: Dismiss and Approve, nothing to point at
+    Key,
+}
+
+/// A step that is the person's, as the window shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ask {
+    pub kind: AskKind,
+    /// the command as the model wrote it (a click or a key; never what was to be typed into a password field)
+    pub line: Option<String>,
+    /// the field or the control; for a key: "return", "cmd+return" or "cmd+delete"
+    pub name: String,
+    pub frame: Option<Frame>,
+    /// for a key: the controls it may press
+    pub controls: Vec<String>,
+}
+
+impl Ask {
+    pub fn of(need: &Need) -> Ask {
+        let kind = match (need.kind, &need.controls) {
+            ("password", _) => AskKind::Password,
+            (_, Some(_)) => AskKind::Key,
+            _ => AskKind::Click,
+        };
+        Ask { kind, line: need.line.clone(), name: need.name.clone(), frame: Frame::of(&need.frame), controls: need.controls.clone().unwrap_or_default() }
+    }
+
+    /// From the "need" event.
+    pub fn of_event(data: &Json) -> Ask {
+        let controls: Option<Vec<String>> = data.get("controls").map(|c| c.items().iter().map(Json::py_str).collect());
+        let kind = match (data.str_at("need"), &controls) {
+            (Some("password"), _) => AskKind::Password,
+            (_, Some(_)) => AskKind::Key,
+            _ => AskKind::Click,
+        };
+        Ask {
+            kind,
+            line: data.str_at("line").map(str::to_string),
+            name: data.str_at("name").unwrap_or("").to_string(),
+            frame: data.get("frame").and_then(Frame::of),
+            controls: controls.unwrap_or_default(),
+        }
+    }
+
+    fn note(&self) -> String {
+        match self.kind {
+            AskKind::Password => words::password(&one_line(&self.name)),
+            AskKind::Click => words::click(&one_line(&self.name)),
+            AskKind::Key => {
+                let typed = self.line.as_deref().is_some_and(|l| l.trim_start().starts_with("type"));
+                let controls: Vec<String> = self.controls.iter().map(|c| one_line(c)).collect();
+                words::key(&self.name, &controls, typed)
+            }
+        }
+    }
+
+    fn pointer(&self) -> Option<Pointer> {
+        let note = match self.kind {
+            AskKind::Password => words::PASSWORD_HERE,
+            AskKind::Click => words::CLICK_HERE,
+            AskKind::Key => return None,
+        };
+        self.frame.map(|frame| Pointer { frame, note: note.to_string() })
+    }
+}
+
+/// A command the loop reports with its "command" event.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Did {
+    pub line: String,
+    /// "click", "double", "type", "press", "scroll", "wait", "done", or "reject" for one that was not sent
+    pub kind: String,
+    /// the element a click landed on, in the client's words
+    pub hit: Option<String>,
+}
+
+impl Did {
+    /// The command reached the desktop as an action.
+    pub fn acted(&self) -> bool {
+        matches!(self.kind.as_str(), "click" | "double" | "type" | "press" | "scroll")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Input {
+    // what the loop reports
+    Turn,
+    Command(Did),
+    Reply,
+    Need(Ask),
+    /// `answer`: "proceed", "decline", "stop" or "stale"; `password`: the need was one
+    NeedEnd { answer: String, password: bool },
+    Hold,
+    HoldEnd,
+    Said { text: String },
+    /// `stop`: the loop's word for why it ended; `done_said`: what the model wrote with `done`
+    End { stop: String, done_said: Option<String> },
+    // what the person does
+    Submit(String),
+    Stop,
+    Approve,
+    Dismiss,
+    Continue,
+    Skip,
+    /// the shortcut that shows and hides the window
+    ToggleWindow,
+    /// the window's X: it puts the window away, it does not quit
+    Close,
+    /// the shortcut and the microphone button
+    ToggleVoiceTyping,
+    Esc { field_has_text: bool },
+    /// the mouse moved or a key was pressed, anywhere
+    Activity,
+    /// nothing happened: time passed
+    Tick,
+    /// the window was dropped with its centre at `x` on a screen `screen_w` wide
+    Drag { x: f64, screen_w: f64 },
+    Speed(Speed),
+}
+
+impl Input {
+    /// One of the loop's events as an input (`None`: an event this window has no use for).
+    pub fn from_event(kind: &str, data: &Json) -> Option<Input> {
+        let text = |k: &str| data.str_at(k).map(str::to_string);
+        Some(match kind {
+            "turn" => Input::Turn,
+            "command" => Input::Command(Did { line: text("line").unwrap_or_default(), kind: text("kind").unwrap_or_default(), hit: text("hit") }),
+            "reply" => Input::Reply,
+            "need" => Input::Need(Ask::of_event(data)),
+            "need_end" => Input::NeedEnd { answer: text("answer").unwrap_or_default(), password: data.str_at("need") == Some("password") },
+            "hold" => Input::Hold,
+            "hold_end" => Input::HoldEnd,
+            "said" => Input::Said { text: text("text").unwrap_or_default() },
+            "end" => Input::End { stop: text("stop").unwrap_or_default(), done_said: text("done_said") },
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    /// start a task with this instruction
+    StartTask(String),
+    /// an instruction for the task that is running
+    Say(String),
+    RaiseStop,
+    /// the person's answer to the need that is open
+    Answer(Answer),
+    ShowPointer { frame: Frame, note: String },
+    HidePointer,
+    /// what the run's `hold` returns from now on
+    Hold(bool),
+    /// empty the text field
+    ClearDraft,
+    /// put this text into the text field: it never reached the task
+    Draft(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// put away: nothing is drawn
+    Minimised,
+    Idle,
+    Working,
+    YourTurn,
+    /// a task is running and holds still while the person uses the computer
+    Paused,
+    Done,
+    Stopped,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    Stop,
+    Approve,
+    Dismiss,
+    Continue,
+    Skip,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Button {
+    /// the input a press of it is: [`Input::Stop`], [`Input::Approve`], ...
+    pub press: Press,
+    pub label: &'static str,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pointer {
+    pub frame: Frame,
+    pub note: String,
+}
+
+/// Everything the window shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    pub visible: bool,
+    pub kind: Kind,
+    /// a task is running (also while the window is put away)
+    pub busy: bool,
+    pub corner: Corner,
+    pub mode: Mode,
+    pub speed: Speed,
+    pub title: String,
+    pub note: String,
+    /// next to a question: the command as the model wrote it
+    pub detail: Option<String>,
+    /// what the empty text field says
+    pub placeholder: &'static str,
+    /// instructions given during the task that it has not picked up yet
+    pub waiting: usize,
+    pub buttons: Vec<Button>,
+    pub pointer: Option<Pointer>,
+}
+
+enum Phase {
+    Idle,
+    /// `stopping`: the person stopped the task and its end has not been reported yet
+    Working { line: String, stopping: bool },
+    YourTurn(Ask),
+    Done { text: String, at: Ms },
+    Stopped { at: Ms },
+    Failed { text: String },
+}
+
+/// The window's state. `step` is the only way in.
+pub struct Panel {
+    phase: Phase,
+    visible: bool,
+    corner: Corner,
+    mode: Mode,
+    speed: Speed,
+    /// see [`OWN_ACTION_MS`]
+    pub own_action_ms: Ms,
+    /// the person is using the computer: (since, the last sign of it)
+    active: Option<(Ms, Ms)>,
+    /// activity before this time is not the person's
+    ignore_until: Ms,
+    /// the loop says it is holding
+    core_held: bool,
+    /// what the shell was last told with `Hold`
+    hold_on: bool,
+    /// the first of two presses of Esc
+    esc_at: Option<Ms>,
+    /// instructions given during the task that it has not picked up yet
+    unsaid: VecDeque<String>,
+    pointer: Option<Pointer>,
+}
+
+impl Default for Panel {
+    fn default() -> Panel {
+        Panel::new()
+    }
+}
+
+/// One line, cut to what a line of the window holds.
+fn one_line(text: &str) -> String {
+    let joined = text.split(is_space).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+    head(&joined, LINE_MAX).to_string()
+}
+
+impl Panel {
+    /// Shown at the top centre, typing, at the speed that sends actions as today: without a pause.
+    pub fn new() -> Panel {
+        Panel {
+            phase: Phase::Idle,
+            visible: true,
+            corner: Corner::TopCentre,
+            mode: Mode::Typing,
+            speed: Speed::Fast,
+            own_action_ms: OWN_ACTION_MS,
+            active: None,
+            ignore_until: 0,
+            core_held: false,
+            hold_on: false,
+            esc_at: None,
+            unsaid: VecDeque::new(),
+            pointer: None,
+        }
+    }
+
+    /// The pause after each action for the task that is started next.
+    pub fn pace_ms(&self) -> u64 {
+        self.speed.pace_ms()
+    }
+
+    /// When the next [`Input::Tick`] is due (`None`: time changes nothing as things are).
+    pub fn deadline(&self) -> Option<Ms> {
+        let rest = match self.phase {
+            Phase::Done { at, .. } | Phase::Stopped { at } => Some(at + REST_MS),
+            _ => None,
+        };
+        [self.active.map(|(_, last)| last + HOLD_MS), rest, self.esc_at.map(|at| at + ESC_MS + 1)].into_iter().flatten().min()
+    }
+
+    /// A task is running, whatever it waits for.
+    fn busy(&self) -> bool {
+        matches!(self.phase, Phase::Working { .. } | Phase::YourTurn(_))
+    }
+
+    fn work(&mut self, line: impl Into<String>) {
+        let stopping = matches!(self.phase, Phase::Working { stopping: true, .. });
+        self.phase = Phase::Working { line: if stopping { words::WAITING_TO_STOP.to_string() } else { line.into() }, stopping };
+    }
+
+    /// What passes with time alone.
+    fn timers(&mut self, at: Ms) {
+        if self.active.is_some_and(|(_, last)| at >= last + HOLD_MS) {
+            self.active = None;
+        }
+        if matches!(self.phase, Phase::Done { at: since, .. } | Phase::Stopped { at: since } if at >= since + REST_MS) {
+            self.phase = Phase::Idle;
+        }
+        if self.esc_at.is_some_and(|first| at > first + ESC_MS) {
+            self.esc_at = None;
+        }
+    }
+
+    /// The person used the window itself: that is no reason to hold, and neither is what the mouse does next.
+    fn own(&mut self, at: Ms) {
+        self.active = None;
+        self.ignore_until = self.ignore_until.max(at + self.own_action_ms);
+    }
+
+    fn hide_pointer(&mut self, out: &mut Vec<Effect>) {
+        if self.pointer.take().is_some() {
+            out.push(Effect::HidePointer);
+        }
+    }
+
+    /// The person answered the question that is open.
+    fn answer(&mut self, at: Ms, press: Press, out: &mut Vec<Effect>) {
+        let Phase::YourTurn(ask) = &self.phase else { return }; // no question is open (any more): a late press is nothing
+        let asked = ask.kind;
+        let answer = match (asked, press) {
+            (AskKind::Password, Press::Continue) | (AskKind::Click | AskKind::Key, Press::Approve) => Answer::Proceed,
+            (AskKind::Password, Press::Skip) | (AskKind::Click | AskKind::Key, Press::Dismiss) => Answer::Decline,
+            _ => return, // a button this question does not have
+        };
+        out.push(Effect::Answer(answer));
+        self.hide_pointer(out);
+        let line = match (answer, asked) {
+            (Answer::Proceed, _) => words::CHECKING,
+            (_, AskKind::Password) => words::SKIPPED,
+            _ => words::DECLINED,
+        };
+        self.phase = Phase::Working { line: line.to_string(), stopping: false };
+        self.own(at);
+    }
+
+    fn stop(&mut self, at: Ms, out: &mut Vec<Effect>) {
+        match &self.phase {
+            Phase::Working { stopping: false, .. } => out.push(Effect::RaiseStop),
+            Phase::YourTurn(_) => {
+                // the loop is waiting for an answer: the flag alone would not reach it
+                out.push(Effect::RaiseStop);
+                out.push(Effect::Answer(Answer::Stop));
+                self.hide_pointer(out);
+            }
+            _ => return,
+        }
+        self.phase = Phase::Working { line: words::WAITING_TO_STOP.to_string(), stopping: true };
+        self.esc_at = None;
+        self.own(at);
+    }
+
+    /// Take one input that happened at `at`; do what the effects say, in their order, then draw [`Panel::view`].
+    pub fn step(&mut self, at: Ms, input: Input) -> Vec<Effect> {
+        let mut out = Vec::new();
+        self.timers(at);
+        match input {
+            Input::Tick | Input::Reply => {}
+            Input::Activity => {
+                if at >= self.ignore_until {
+                    self.active = Some((self.active.map_or(at, |(since, _)| since), at));
+                }
+            }
+            Input::Turn => {
+                // a task this window did not start is shown like one it did
+                if !self.busy() || matches!(&self.phase, Phase::Working { line, .. } if line == words::STARTING) {
+                    self.work(words::LOOKING);
+                }
+            }
+            Input::Command(did) => {
+                if did.acted() {
+                    // what the mouse and the keys did just now was this action, not the person
+                    self.ignore_until = self.ignore_until.max(at + self.own_action_ms);
+                    if self.active.is_some_and(|(since, _)| since + self.own_action_ms >= at) {
+                        self.active = None;
+                    }
+                }
+                if !matches!(self.phase, Phase::YourTurn(_)) && did.kind != "done" {
+                    let line = one_line(&did.line);
+                    self.work(if did.kind == "reject" { words::not_sent(&line) } else { words::sent(&did.kind, did.hit.as_deref().map(one_line).as_deref(), &line) });
+                }
+            }
+            Input::Need(ask) => {
+                self.hide_pointer(&mut out);
+                if let Some(pointer) = ask.pointer() {
+                    out.push(Effect::ShowPointer { frame: pointer.frame, note: pointer.note.clone() });
+                    self.pointer = Some(pointer);
+                }
+                self.phase = Phase::YourTurn(ask);
+                self.visible = true; // a question is never asked out of sight
+            }
+            Input::NeedEnd { answer, password } => {
+                self.hide_pointer(&mut out);
+                let line = match answer.as_str() {
+                    "stale" if !password => Some(words::CHANGED),
+                    "decline" if password => Some(words::SKIPPED),
+                    "decline" => Some(words::DECLINED),
+                    "stop" => Some(words::WAITING_TO_STOP),
+                    _ if password || matches!(self.phase, Phase::YourTurn(_)) => Some(words::GOING_ON),
+                    _ => None, // a yes: the command that follows says what was done
+                };
+                match (&self.phase, line) {
+                    (Phase::YourTurn(_), Some(line)) | (Phase::Working { .. }, Some(line)) => self.work(line),
+                    _ => {}
+                }
+            }
+            Input::Hold => self.core_held = true,
+            Input::HoldEnd => self.core_held = false,
+            Input::Said { text } => {
+                self.unsaid.pop_front();
+                if matches!(self.phase, Phase::Working { .. }) {
+                    self.work(words::heard(&one_line(&text)));
+                }
+            }
+            Input::End { stop, done_said } => {
+                // whatever was shown or held for the task is over with it
+                self.pointer = None;
+                self.hold_on = false;
+                self.core_held = false;
+                self.esc_at = None;
+                out.push(Effect::HidePointer);
+                out.push(Effect::Hold(false));
+                let left = self.unsaid.drain(..).collect::<Vec<_>>().join(" ");
+                self.phase = match stop.as_str() {
+                    "done" => Phase::Done { text: done_said.map(|t| one_line(&t)).filter(|t| !t.is_empty()).unwrap_or_else(|| words::FINISHED.to_string()), at },
+                    "stopped" => Phase::Stopped { at },
+                    other => Phase::Failed { text: words::failed(other) },
+                };
+                if !left.is_empty() {
+                    if stop == "done" {
+                        // asked for while the task was finishing: it is the next task
+                        out.push(Effect::StartTask(left));
+                        self.phase = Phase::Working { line: words::STARTING.to_string(), stopping: false };
+                    } else {
+                        out.push(Effect::Draft(left));
+                    }
+                }
+            }
+            Input::Submit(text) => {
+                let text = text.trim_matches(is_space).to_string();
+                if !text.is_empty() {
+                    if self.busy() {
+                        out.push(Effect::Say(text.clone()));
+                        self.unsaid.push_back(text);
+                    } else {
+                        out.push(Effect::StartTask(text));
+                        self.phase = Phase::Working { line: words::STARTING.to_string(), stopping: false };
+                    }
+                    self.own(at);
+                }
+            }
+            Input::Stop => self.stop(at, &mut out),
+            Input::Approve => self.answer(at, Press::Approve, &mut out),
+            Input::Dismiss => self.answer(at, Press::Dismiss, &mut out),
+            Input::Continue => self.answer(at, Press::Continue, &mut out),
+            Input::Skip => self.answer(at, Press::Skip, &mut out),
+            Input::ToggleWindow | Input::Close => {
+                // a question that is open stays in sight
+                let hide = self.visible && !matches!(self.phase, Phase::YourTurn(_));
+                self.visible = !hide && (self.visible || input == Input::ToggleWindow);
+                self.own(at);
+            }
+            Input::ToggleVoiceTyping => {
+                self.mode = if self.mode == Mode::Typing { Mode::Voice } else { Mode::Typing };
+                self.own(at);
+            }
+            Input::Esc { field_has_text: true } => {
+                // with a draft in the field Esc is about the draft, and it does not count towards a stop
+                out.push(Effect::ClearDraft);
+                self.esc_at = None;
+            }
+            Input::Esc { field_has_text: false } => {
+                if !self.busy() || matches!(self.phase, Phase::Working { stopping: true, .. }) {
+                    self.esc_at = None;
+                } else if self.esc_at.is_some_and(|first| at <= first + ESC_MS) {
+                    self.stop(at, &mut out);
+                } else {
+                    self.esc_at = Some(at);
+                }
+            }
+            Input::Drag { x, screen_w } => {
+                if screen_w > 0.0 && x.is_finite() {
+                    self.corner = match x / screen_w {
+                        r if r < 0.25 => Corner::TopLeft,
+                        r if r > 0.75 => Corner::TopRight,
+                        _ => Corner::TopCentre,
+                    };
+                }
+                self.own(at);
+            }
+            Input::Speed(speed) => {
+                self.speed = speed;
+                self.own(at);
+            }
+        }
+        // the task holds still while the person uses the computer, except while it waits for their answer anyway
+        let hold = self.active.is_some() && matches!(self.phase, Phase::Working { .. });
+        if hold != self.hold_on {
+            self.hold_on = hold;
+            out.push(Effect::Hold(hold));
+        }
+        out
+    }
+
+    pub fn view(&self) -> View {
+        let button = |press: Press, enabled: bool| {
+            let label = match press {
+                Press::Stop => words::STOP,
+                Press::Approve => words::APPROVE,
+                Press::Dismiss => words::DISMISS,
+                Press::Continue => words::CONTINUE,
+                Press::Skip => words::SKIP,
+            };
+            Button { press, label, enabled }
+        };
+        let paused = self.hold_on || self.core_held;
+        let (kind, title, note, detail, buttons) = match &self.phase {
+            Phase::Idle => (Kind::Idle, words::READY, String::new(), None, Vec::new()),
+            Phase::Working { stopping: true, line } => (Kind::Working, words::STOPPING, line.clone(), None, vec![button(Press::Stop, false)]),
+            Phase::Working { .. } if paused => (Kind::Paused, words::PAUSED, words::PAUSED_NOTE.to_string(), None, vec![button(Press::Stop, true)]),
+            Phase::Working { line, .. } => (Kind::Working, words::WORKING, line.clone(), None, vec![button(Press::Stop, true)]),
+            Phase::YourTurn(ask) => {
+                let buttons = match ask.kind {
+                    AskKind::Password => vec![button(Press::Skip, true), button(Press::Continue, true)],
+                    _ => vec![button(Press::Dismiss, true), button(Press::Approve, true)],
+                };
+                (Kind::YourTurn, words::YOUR_TURN, ask.note(), ask.line.as_deref().map(one_line), buttons)
+            }
+            Phase::Done { text, .. } => (Kind::Done, words::DONE, text.clone(), None, Vec::new()),
+            Phase::Stopped { .. } => (Kind::Stopped, words::STOPPED, words::STOPPED_NOTE.to_string(), None, Vec::new()),
+            Phase::Failed { text } => (Kind::Failed, words::FAILED, text.clone(), None, Vec::new()),
+        };
+        let note = if self.esc_at.is_some() { words::ESC_AGAIN.to_string() } else { note };
+        View {
+            visible: self.visible,
+            kind: if self.visible { kind } else { Kind::Minimised },
+            busy: self.busy(),
+            corner: self.corner,
+            mode: self.mode,
+            speed: self.speed,
+            title: title.to_string(),
+            note,
+            detail,
+            placeholder: match (self.mode, self.busy()) {
+                (Mode::Voice, _) => words::LISTENING,
+                (_, true) => words::ADD,
+                _ => words::ASK_ME,
+            },
+            waiting: self.unsaid.len(),
+            buttons,
+            pointer: self.pointer.clone(),
+        }
+    }
+}

@@ -414,6 +414,8 @@ pub struct Win {
     pub app_name: Json,
     /// snapshot id of the last read (null before the first one)
     pub sid: Json,
+    /// snapshot id of the read that `since` compares with: the last one with a picture
+    pub base: Json,
     pub els: Vec<Json>,
     pub md: String,
     pub bounds: Json,
@@ -432,6 +434,7 @@ impl Win {
             wid: need("window_id")?,
             app_name: w.get("app_name").cloned().unwrap_or(Json::Null),
             sid: Json::Null,
+            base: Json::Null,
             els: Vec::new(),
             md: String::new(),
             bounds: need("bounds")?,
@@ -480,7 +483,21 @@ impl Win {
             let side = |k: &str| sc.get(k).cloned().ok_or(format!("window read failed: no {k}"));
             self.size = (side("screenshot_width")?, side("screenshot_height")?);
         }
+        if image {
+            self.base = self.sid.clone();
+        }
         Ok((if image { img } else { None }, self.size.0.clone(), self.size.1.clone(), ms))
+    }
+
+    /// Read the window again without a picture, to see whether it is still what the user was shown. The next `since`
+    /// still compares with the read before this one, so that what changed in between is not lost to the model.
+    /// `Ok(false)`: the window could not be read. `Err`: the conversation with the Driver broke.
+    pub fn check(&mut self, drv: &mut Driver) -> Result<bool, String> {
+        match self.observe(drv, false) {
+            Ok(_) => Ok(true),
+            Err(e) if e.starts_with("window read failed") => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     /// What changed since the last read, in the Driver's words (tree only).
@@ -490,10 +507,10 @@ impl Win {
 
     /// Ask the Driver what changed since the last read (`None` before the first read); `changes` makes the line of it.
     pub fn since(&self, drv: &mut Driver) -> Result<Option<Json>, String> {
-        if !self.sid.truthy() {
+        if !self.base.truthy() {
             return Ok(None);
         }
-        let (sc, _, _) = drv.call("get_window_state", self.target([("since", self.sid.clone()), ("include_screenshot", Json::Bool(false)), ("max_elements", Json::Int(400))]))?;
+        let (sc, _, _) = drv.call("get_window_state", self.target([("since", self.base.clone()), ("include_screenshot", Json::Bool(false)), ("max_elements", Json::Int(400))]))?;
         Ok(Some(sc))
     }
 

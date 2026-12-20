@@ -3,10 +3,11 @@
 
 It speaks the same JSON-RPC over stdio and answers from a canned, invented calculator window:
 
-    python3 fake_driver.py [--log FILE]
+    python3 fake_driver.py [--log FILE] [--changes HOW]
 
 Every tool call is appended to FILE as one JSON line {"tool": ..., "args": {...}}, so a test can check what was sent.
 The window keeps one piece of state, the number of actions it has received; the display shows that number.
+A read with `since` reports a change when that number differs from what it was at the read named.
 Some rows show an invented serial number and hardware UUID (MACHINE): the client is told to treat them as its machine's.
 
 A second window (510:3, a note with a sign-in form) has password fields that hold invented values (PASSWORDS) and
@@ -14,7 +15,9 @@ buttons whose names say that a click has consequences. It takes typed text. From
 field holds another value, as if the user had entered one; the changes reported before that read already show it.
 
 A third window (620:9, a sign-up form) has a text field, a text field of several lines, a password field, a label and a
-Send button. It takes typed text. Once it has been scrolled it lists one more text field.
+Send button. It takes typed text. Once it has been scrolled it lists one more text field. With --changes it is another
+window from the first read without a picture on (the read a client makes to check the window before it acts on a yes):
+see CHANGES.
 
 `Fake` can also be used in-process (see expected.py), which is how the expected records of the loop tests are made.
 """
@@ -150,6 +153,30 @@ FORM_TREE = """- [0] AXWindow "Sign-up" [id=main]
   - [6] AXButton "Help" [actions=AXPress]
 """
 SENT = {"effect": "sent", "delivery": "event"}
+# how the third window differs once it has been read without a picture: the Send button somewhere else, a point or two
+# off, under another name; another title; no password field; one more button that sends; no window at all
+CHANGES = ("moved", "nudged", "renamed", "retitled", "gone", "more", "closed")
+FORM_PAY = {"element_index": 8, "role": "AXButton", "title": "Pay", "frame": {"x": 320, "y": 330, "w": 80, "h": 30}, "parent_index": 0, "depth": 1}
+
+
+def altered(how, elements, tree):
+    """the third window's elements and tree after the change `how`"""
+    def each(index, **new):
+        return [dict(e, **new) if e["element_index"] == index else e for e in elements]
+
+    if how == "moved":
+        return each(4, frame={"x": 160, "y": 330, "w": 80, "h": 30}), tree
+    if how == "nudged":
+        return each(4, frame={"x": 121, "y": 328, "w": 80, "h": 30.5}), tree
+    if how == "renamed":
+        return each(4, title="Send to everyone"), tree.replace('AXButton "Send"', 'AXButton "Send to everyone"')
+    if how == "retitled":
+        return each(0, title="Sign-up (2 of 2)"), tree.replace('AXWindow "Sign-up"', 'AXWindow "Sign-up (2 of 2)"')
+    if how == "gone":
+        return [e for e in elements if e["element_index"] != 3], "".join(ln for ln in tree.splitlines(True) if "[3]" not in ln)
+    if how == "more":
+        return elements + [FORM_PAY], tree + '  - [8] AXButton "Pay" [actions=AXPress]\n'
+    return elements, tree
 
 
 class RpcError(Exception):
@@ -157,8 +184,10 @@ class RpcError(Exception):
 
 
 class Fake:
-    def __init__(self, log_path=None):
+    def __init__(self, log_path=None, changes=None):
         self.log_path, self.log, self.actions, self.reads, self.seen, self.scrolled = log_path, [], 0, 0, 0, False
+        self.changes, self.checked = changes, False          # how the third window changes, and whether it has by now
+        self.at = {}                                         # the number of actions at each read: `since` names the read to compare with
 
     def tool(self, name, a):
         self.log.append({"tool": name, "args": a})
@@ -177,9 +206,10 @@ class Fake:
             return dict(SENT), None
         if name == "get_window_state" and a.get("window_id") == 3:
             if "since" in a:
-                diff = NOTE_DIFF % (self.actions, NEW_PASSWORD, SHORT_PASSWORD, NEW_PASSWORD) if self.actions != self.seen else ""
+                diff = NOTE_DIFF % (self.actions, NEW_PASSWORD, SHORT_PASSWORD, NEW_PASSWORD) if self.actions != self.at.get(a["since"], self.seen) else ""
                 return {"since_status": "diff", "tree_diff": diff}, None
             self.reads, self.seen = self.reads + 1, self.actions
+            self.at["s%d" % self.reads] = self.actions
             password = PASSWORD if self.reads == 1 else NEW_PASSWORD
             elements = [dict(e, value=password) if e["element_index"] == 2 else e for e in NOTE_ELEMENTS]
             sc = {"snapshot_id": "s%d" % self.reads, "elements": elements, "window_bounds": {"x": 500, "y": 80, "w": 600, "h": 500},
@@ -189,11 +219,18 @@ class Fake:
             return sc, None
         if name == "get_window_state" and a.get("window_id") == 9:
             if "since" in a:
-                diff = "1 change\n  ~ AXStaticText = \"%d steps\"\n" % self.actions if self.actions != self.seen else ""
+                diff = "1 change\n  ~ AXStaticText = \"%d steps\"\n" % self.actions if self.actions != self.at.get(a["since"], self.seen) else ""
                 return {"since_status": "diff", "tree_diff": diff}, None
+            self.checked = self.checked or (self.changes is not None and a.get("include_screenshot") is False)
+            if self.checked and self.changes == "closed":
+                return {"code": "window_not_found", "reason": "no window with this id"}, None
             self.reads, self.seen = self.reads + 1, self.actions
-            sc = {"snapshot_id": "s%d" % self.reads, "elements": FORM_ELEMENTS + [FORM_MORE] * self.scrolled, "window_bounds": {"x": 100, "y": 100, "w": 600, "h": 500},
-                  "tree_markdown": FORM_TREE.format(display=self.actions, password=PASSWORD) + "  - [7] AXTextField \"Coupon code\"\n" * self.scrolled}
+            self.at["s%d" % self.reads] = self.actions
+            elements = FORM_ELEMENTS + [FORM_MORE] * self.scrolled
+            tree = FORM_TREE.format(display=self.actions, password=PASSWORD) + "  - [7] AXTextField \"Coupon code\"\n" * self.scrolled
+            if self.checked:
+                elements, tree = altered(self.changes, elements, tree)
+            sc = {"snapshot_id": "s%d" % self.reads, "elements": elements, "window_bounds": {"x": 100, "y": 100, "w": 600, "h": 500}, "tree_markdown": tree}
             if a.get("include_screenshot") is not False:
                 sc.update(screenshot_width=600, screenshot_height=500)
             return sc, None
@@ -201,11 +238,12 @@ class Fake:
             if a.get("window_id") != 77:
                 return {"code": "window_not_found", "reason": "no window with this id"}, None
             if "since" in a:
-                changed = self.actions != self.seen
+                changed = self.actions != self.at.get(a["since"], self.seen)
                 diff = ("2 changes\n  ~ AXStaticText = \"%d\"   [id=display] [actions=AXShowMenu]\n  ~ [10] AXMenuBar\n  ~ [19] AXStaticText = \"Unit %s\"\n"
                         % (self.actions, SERIAL) if changed else "")
                 return {"since_status": "diff", "tree_diff": diff}, None
             self.reads, self.seen = self.reads + 1, self.actions
+            self.at["s%d" % self.reads] = self.actions
             sc = {"snapshot_id": "s%d" % self.reads, "elements": ELEMENTS, "tree_markdown": TREE.format(display=self.actions, serial=SERIAL, uuid=UUID),
                   "window_bounds": {"x": 200, "y": 120, "w": 240, "h": 400}}
             if a.get("include_screenshot") is not False:
@@ -249,7 +287,10 @@ class Fake:
 
 
 def main():
-    fake = Fake(sys.argv[sys.argv.index("--log") + 1] if "--log" in sys.argv else None)
+    arg = lambda flag: sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else None   # noqa: E731
+    if arg("--changes") not in (None,) + CHANGES:
+        sys.exit("fake_driver: --changes takes one of " + ", ".join(CHANGES))
+    fake = Fake(arg("--log"), arg("--changes"))
     for line in sys.stdin:
         if not line.strip():
             continue

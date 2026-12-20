@@ -217,6 +217,24 @@ fn scenarios_run_as_in_the_prototype() {
         "keys_cmd",
         "keys_cmd_not_allowed",
         "keys_confirm_off",
+        "stale_moved",
+        "stale_nudged",
+        "stale_renamed",
+        "stale_retitled",
+        "stale_key",
+        "stale_password_gone",
+        "stale_closed",
+        "hold_before_turn",
+        "hold_mid_reply",
+        "hold_stop",
+        "hold_stop_first",
+        "hold_after_yes",
+        "hold_password_pair",
+        "hold_cursor",
+        "said",
+        "said_hidden",
+        "said_password",
+        "paced",
     ];
     let known = match expected.get("scenarios") {
         Some(Json::Obj(pairs)) => pairs.len(),
@@ -235,7 +253,8 @@ fn scenarios_run_as_in_the_prototype() {
         let ran = ran.record();
         let want = expected.get("scenarios").and_then(|s| s.get(name)).unwrap_or_else(|| panic!("expected.json has no {name}"));
         assert_eq!(ran.has("asked"), want.has("asked"), "{name}: asked");
-        for part in ["events", "prompts", "calls", "turns", "result", "drops", "asked"] {
+        assert_eq!(ran.has("clock"), want.has("clock"), "{name}: clock");
+        for part in ["events", "prompts", "calls", "turns", "result", "drops", "asked", "clock"] {
             let (Some(got), Some(want)) = (ran.get(part), want.get(part)) else { continue };
             if let (Json::Arr(got), Json::Arr(want)) = (got, want) {
                 for (i, (g, w)) in got.iter().zip(want).enumerate() {
@@ -504,8 +523,12 @@ fn a_password_is_entered_by_the_user() {
     assert_eq!((asked.len(), asked[0].get("requests").and_then(Json::as_i64)), (1, Some(1)));
     let at = asked[0].get("calls").and_then(Json::as_i64).unwrap() as usize;
     assert_eq!(ran.calls[at - 1].str_at("tool"), Some("click"));
-    assert_eq!(ran.calls[at].str_at("tool"), Some("list_windows"), "the check after the turn");
-    assert_eq!(ran.calls[at + 1].str_at("tool"), Some("get_window_state"), "then a fresh read");
+    // after the user's yes the window is read again without a picture: the password field has to be there still
+    assert_eq!(ran.calls[at].dumps(false), r#"{"tool": "get_window_state", "args": {"pid": 510, "window_id": 3, "tree_format": "both", "max_elements": 400, "include_screenshot": false}}"#);
+    assert_eq!(ran.calls[at + 1].str_at("tool"), Some("list_windows"), "the check after the turn");
+    // then a fresh read; what changed is asked for against the read the model saw, not against the check
+    assert_eq!(ran.calls[at + 2].get("args").unwrap().str_at("since"), Some("s1"));
+    assert_eq!(ran.calls[at + 3].get("args").unwrap().str_at("screenshot_format"), Some("jpeg"));
     assert!(prompt(&ran, 2).contains("\nFeedback:\nclick #ac -> field \"Password\"\nthe user entered the password themselves\n"));
     assert!(prompt(&ran, 2).lines().any(|r| r == "#ac field \"Password\" = \"[hidden]\" 283 184"));
     assert_eq!((ran.result.actions, ran.result.refused, ran.drops), (2, 0, 1));
@@ -553,9 +576,9 @@ fn text_after_a_click_on_a_password_field() {
         [
             r#"click {"pid": 510, "window_id": 3, "x": 170, "y": 92, "post_action_wait": "none"}"#,
             r#"press_key {"pid": 510, "window_id": 3, "key": "delete", "post_action_wait": "none"}"#,
-            r#"click {"element_token": "s3:6", "post_action_wait": "none"}"#,
+            r#"click {"element_token": "s4:6", "post_action_wait": "none"}"#,
             r#"click {"pid": 510, "window_id": 3, "x": 594, "y": 495, "post_action_wait": "none"}"#,
-            r#"click {"element_token": "s4:1", "post_action_wait": "none"}"#,
+            r#"click {"element_token": "s5:1", "post_action_wait": "none"}"#,
             r#"type_text {"pid": 510, "window_id": 3, "text": "sam", "post_action_wait": "none"}"#,
             r#"press_key {"pid": 510, "window_id": 3, "key": "a", "post_action_wait": "none"}"#,
         ]
@@ -591,8 +614,9 @@ fn a_consequential_click_waits_for_a_yes() {
         ran.events[1].dumps(false),
         r#"{"event": "need", "need": "confirm", "line": "click #ae", "name": "Send", "frame": {"x": 520, "y": 250, "w": 80, "h": 30}, "window": {"pid": 510, "window_id": 3, "app": "Notes"}}"#
     );
-    // the click is sent as usual, against the read of this turn; the reply ended at the question (`click #ag` is not run)
-    assert_eq!(acted(&ran), [r#"click {"element_token": "s1:4", "post_action_wait": "none"}"#]);
+    // the click is sent against the read made after the yes (the second read: the window is what the user was shown);
+    // the reply ended at the question (`click #ag` is not run)
+    assert_eq!(acted(&ran), [r#"click {"element_token": "s2:4", "post_action_wait": "none"}"#]);
     assert_eq!(
         common::norm(&ran.result.turns[0].get("cmds").unwrap().items()[0]).dumps(false),
         r#"{"line": "click #ae", "kind": "click", "args": [], "hit": "button \"Send\"", "need": "confirm", "answer": "proceed", "waited_ms": "ms"}"#
@@ -616,7 +640,7 @@ fn a_consequential_click_waits_for_a_yes() {
 
     // `type #id "text"` on such a control: the reply stops at the click, the text is not typed
     let ran = run_scenario("confirm_type_pair");
-    assert_eq!(acted(&ran), [r#"click {"element_token": "s1:4", "post_action_wait": "none"}"#]);
+    assert_eq!(acted(&ran), [r#"click {"element_token": "s2:4", "post_action_wait": "none"}"#]);
     assert!(prompt(&ran, 2).contains("\nnot sent: type \"hello\" (not typed: the turn stopped at a click the user has to confirm)\n"));
 }
 
@@ -671,7 +695,8 @@ fn which_controls_ask() {
         ]
     );
     let clicked: Vec<String> = acted(&ran).iter().map(|c| c.split('"').nth(3).unwrap_or("").to_string()).collect();
-    assert_eq!(clicked, ["s1:6", "s1:13", "s1:11", "s1:14", "s1:7", "s3:8"]);
+    // the two clicks the user allowed are sent against the read made after each yes
+    assert_eq!(clicked, ["s1:6", "s1:13", "s1:11", "s1:14", "s2:7", "s5:8"]);
     assert_eq!((ran.result.stop.as_str(), ran.result.actions, ran.result.refused), ("stopped", 6, 1));
 }
 
@@ -924,9 +949,10 @@ fn no_request_is_open_while_the_user_is_asked() {
     assert_eq!((requests, drops), (1, 1));
     assert!(!calls_then.iter().any(|c| c.starts_with("click")), "nothing was clicked before the yes");
     assert_eq!(kinds(&events), ["turn", "need", "need_end", "command", "reply", "turn", "command", "reply", "end"]);
-    // after the yes: the click, the check after the turn, a fresh read; the second line of the reply was never run
+    // after the yes: the window is read again, then the click, the check after the turn, a fresh read; the second
+    // line of the reply was never run
     let after: Vec<&str> = calls[calls_then.len()..].iter().map(|c| c.split(' ').next().unwrap()).collect();
-    assert_eq!(after[..4], ["click", "list_windows", "get_window_state", "get_window_state"]);
+    assert_eq!(after[..5], ["get_window_state", "click", "list_windows", "get_window_state", "get_window_state"]);
     assert_eq!(calls.iter().filter(|c| c.starts_with("click")).count(), 1);
     assert_eq!((out.stop.as_str(), out.actions), ("done", 1));
 }
