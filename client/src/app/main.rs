@@ -42,8 +42,8 @@ const PAD: f64 = 14.0;
 const PILL: (f64, f64) = (132.0, 28.0);
 const BUTTON_W: f64 = 88.0;
 /// The set-up page.
-const SETUP_W: f64 = 700.0;
-const ROW_H: f64 = 58.0;
+const SETUP_W: f64 = 760.0;
+const ROW_H: f64 = 72.0;
 /// Signs of the person's activity are passed on at most this often.
 const ACTIVITY_EVERY: Ms = 40;
 /// After the window was moved, how soon it is looked at again to see whether it was let go.
@@ -790,11 +790,14 @@ impl App {
         text(frame(20.0, h - 56.0, w - 40.0, 36.0), &plain, false, 2, words::SETUP_INTRO);
         for (i, row) in rows.iter().enumerate() {
             let y = h - 70.0 - (i as f64 + 1.0) * ROW_H;
-            text(frame(20.0, y + 30.0, 150.0, 18.0), &bold, false, 1, row.name);
-            text(frame(20.0, y, 420.0, 30.0), &small, true, 2, &row.note);
-            text(frame(450.0, y + 30.0, 90.0, 18.0), &plain, !row.open, 1, &row.state);
+            // from the left: name and note, then the state, then the button; no two of them share any width
+            let (button_w, state_w) = (170.0, 110.0);
+            let state_x = w - 20.0 - button_w - 10.0 - state_w;
+            text(frame(20.0, y + 44.0, 150.0, 18.0), &bold, false, 1, row.name);
+            text(frame(20.0, y, state_x - 30.0, 44.0), &small, true, 3, &row.note);
+            text(frame(state_x, y + 44.0, state_w, 18.0), &plain, !row.open, 1, &row.state);
             if row.pane.is_some() {
-                content.addSubview(&button(mtm, words::OPEN_SETTINGS, &self.controller, sel!(openPane:), i as isize, frame(w - 20.0 - 170.0, y + 22.0, 170.0, 28.0)));
+                content.addSubview(&button(mtm, words::OPEN_SETTINGS, &self.controller, sel!(openPane:), i as isize, frame(w - 20.0 - button_w, y + 36.0, button_w, 28.0)));
             }
         }
         let keys = self.shortcut.label();
