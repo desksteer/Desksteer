@@ -4,6 +4,7 @@
 //! desksteer windows [--json]                                  the windows a task can be given
 //! desksteer run --app com.apple.calculator "compute 47 + 58"  open (or reuse) a window of the app and work in it
 //! desksteer run --window PID:WINDOW_ID "..."                  work in a window that is already open
+//! desksteer doctor                                            what the Driver answers, in shape: for checking a set-up
 //! ```
 //!
 //! With `--events` every step is printed as one JSON object per line. SIGINT or SIGTERM stops the task: nothing more is
@@ -13,7 +14,7 @@
 //! deletes, pays or publishes, or a key that may press such a control. `run` then prints one line on stderr and reads one line from stdin: empty or `y` = go
 //! on, `n` = no, `q` = stop the task. When stdin is not a terminal nobody can answer, and the answer is no.
 //!
-//! Port of `prototype/desksteer/__main__.py`.
+//! Port of `prototype/desksteer/__main__.py`, except `doctor`, which the prototype does not have.
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::process::Command;
@@ -22,15 +23,17 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use crate::agent_loop::{run_task, Answer, Need};
-use crate::driver::{Driver, Win};
+use crate::driver::{hide, is_secure, Driver, Win};
 use crate::engine::Engine;
 use crate::json::{first_truthy, py_eq, Json};
 use crate::policy::{policy_for, Policy};
+use crate::session::{granted, pick_window};
 use crate::text::strip;
 
 const USAGE: &str = "usage: desksteer windows [--json]
        desksteer run (--app BUNDLE | --window PID:WINDOW_ID) [--open PATH] [--endpoint URL] [--model NAME] [--events]
-                     [--no-confirm] TASK";
+                     [--no-confirm] TASK
+       desksteer doctor";
 
 const HELP: &str = "
 windows   list the windows a task can be given
@@ -43,7 +46,11 @@ run       run one task on one app window
   --endpoint URL         overrides DESKSTEER_ENDPOINT
   --model NAME           overrides DESKSTEER_MODEL
   --events               print one JSON object per step
-  --no-confirm           do not ask before a click or a key that sends, deletes, pays or publishes";
+  --no-confirm           do not ask before a click or a key that sends, deletes, pays or publishes
+
+doctor    print, as JSON, the shape of what the Driver answers: its permissions, the window in front, one read of
+          that window and what changed since. Nothing is sent to any window, and no value of a password field,
+          serial number or hardware UUID is printed.";
 
 /// Set by SIGINT and SIGTERM; the loop asks for it before every turn and every command.
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -93,17 +100,18 @@ pub enum Cli {
     Help,
     Windows { json: bool },
     Run(RunArgs),
+    Doctor,
 }
 
 /// The arguments after the program name -> what to do, or a usage error.
 pub fn parse_args(args: &[String]) -> Result<Cli, String> {
     let mut it = args.iter();
-    let cmd = it.next().ok_or("a command is required: windows or run")?;
+    let cmd = it.next().ok_or("a command is required: windows, run or doctor")?;
     if cmd == "-h" || cmd == "--help" {
         return Ok(Cli::Help);
     }
-    if cmd != "windows" && cmd != "run" {
-        return Err(format!("unknown command {cmd:?} (choose from windows, run)"));
+    if cmd != "windows" && cmd != "run" && cmd != "doctor" {
+        return Err(format!("unknown command {cmd:?} (choose from windows, run, doctor)"));
     }
     let (mut run, mut json, mut tasks, mut only_positional) = (RunArgs::default(), false, Vec::new(), false);
     while let Some(arg) = it.next() {
@@ -134,8 +142,9 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
             _ => return Err(format!("unknown option {name}")),
         }
     }
-    if cmd == "windows" {
-        return if tasks.is_empty() { Ok(Cli::Windows { json }) } else { Err(format!("unexpected argument {:?}", tasks[0])) };
+    if cmd != "run" {
+        let cli = if cmd == "doctor" { Cli::Doctor } else { Cli::Windows { json } };
+        return if tasks.is_empty() { Ok(cli) } else { Err(format!("unexpected argument {:?}", tasks[0])) };
     }
     match (run.app.is_some(), run.window.is_some()) {
         (true, true) => return Err("--app and --window cannot be used together".into()),
@@ -345,6 +354,110 @@ fn run_command(drv: &mut Driver, a: &RunArgs) -> Result<i32, String> {
     Ok(0)
 }
 
+/// Strings of an answer longer than this are told by their length only.
+const SHAPE_TEXT: usize = 40;
+
+/// An answer of the Driver in shape: its keys, and for each value what kind of thing it is. A yes or no is kept, and
+/// so is a short word (a state like "granted"); a number is "number"; any other text is told by its length, and so
+/// is anything that looks like a path. Of a list the first five items are shown.
+pub fn shape(answer: &Json, hidden: &[String]) -> Json {
+    match answer {
+        Json::Null | Json::Bool(_) => answer.clone(),
+        Json::Int(_) | Json::Float(_) => Json::from("number"),
+        Json::Str(text) => {
+            let shown = hide(text, hidden);
+            let short = shown.chars().count() <= SHAPE_TEXT && !shown.contains(['/', '\n']);
+            Json::from(if short { shown } else { format!("text({})", text.chars().count()) })
+        }
+        Json::Arr(items) => Json::arr(items.iter().take(5).map(|item| shape(item, hidden))),
+        Json::Obj(pairs) => Json::Obj(pairs.iter().map(|(key, value)| (key.clone(), shape(value, hidden))).collect()),
+    }
+}
+
+fn keys(answer: &Json) -> Json {
+    match answer {
+        Json::Obj(pairs) => Json::arr(pairs.iter().map(|(key, _)| Json::from(key.as_str()))),
+        _ => Json::Null,
+    }
+}
+
+/// What the Driver answers, in shape: what a set-up is checked against. Four calls, none of which acts on a window:
+/// the permissions, the list of windows, one read of the window in front (elements, no picture) and what changed
+/// since that read. `own_pid`: the process whose windows are not candidates.
+///
+///   * `permissions`: the answer as received, in shape, and what the client makes of it;
+///   * `windows`: how many normal windows are listed, the stacking fields of each, and of the one in front its
+///     keys, its stacking fields and its app;
+///   * `read`: the answer's keys, the number of elements, and the keys an element has (when the window cannot be
+///     read: the answer's keys and `"failed": true`);
+///   * `since`: the answer's keys, `since_status`, `focused_element`, what the client makes of that, and the first
+///     300 characters of `tree_diff`.
+///
+/// Texts of the window are printed only as far as the last two say, and never what a password field holds or a
+/// string that is hidden everywhere.
+pub fn doctor(drv: &mut Driver, own_pid: i64) -> Result<Json, String> {
+    let mut report = Json::empty();
+    let (answer, _, _) = drv.call("check_permissions", Json::empty())?;
+    let may = |word: &str| granted(&answer, word).map_or(Json::Null, Json::Bool);
+    report.set("permissions", Json::obj([("answer", shape(&answer, &drv.hidden)), ("accessibility", may("accessib")), ("screen_recording", may("screen"))]));
+
+    let windows = drv.windows()?;
+    let stacking = |w: &Json| Json::obj(["layer", "z_index", "is_on_screen"].map(|key| (key, field(w, key))));
+    let front = pick_window(&windows, own_pid);
+    let mut listed = Json::obj([("listed", Json::from(windows.len())), ("stacking", Json::arr(windows.iter().map(stacking)))]);
+    listed.set(
+        "front",
+        front.map_or(Json::Null, |w| {
+            let app = first_truthy(&[w.get("app_name")]).map(Json::py_str).unwrap_or_default();
+            let mut front = Json::obj([("app", Json::from(hide(&app, &drv.hidden))), ("keys", keys(w))]);
+            for key in ["layer", "z_index", "is_on_screen"] {
+                front.set(key, field(w, key));
+            }
+            front
+        }),
+    );
+    report.set("windows", listed);
+    let Some(front) = front else {
+        return Ok(report); // no window in front, or no telling which: there is nothing to read
+    };
+
+    let mut win = Win::new(front, &drv.hidden)?;
+    let read = win.observe(drv, false);
+    let answer_keys = Json::arr(win.answer_keys.iter().map(|key| Json::from(key.as_str())));
+    match read {
+        Ok(_) => {}
+        Err(why) if why.starts_with("window read failed") => {
+            // the answer was not a read: its field names are the finding (its text may be the window's)
+            report.set("read", Json::obj([("keys", answer_keys), ("failed", Json::Bool(true))]));
+            return Ok(report);
+        }
+        Err(why) => return Err(why),
+    }
+    let mut element_keys: Vec<&str> = Vec::new();
+    for e in &win.els {
+        if let Json::Obj(pairs) = e {
+            for (key, _) in pairs {
+                if !element_keys.contains(&key.as_str()) {
+                    element_keys.push(key);
+                }
+            }
+        }
+    }
+    report.set("read", Json::obj([("keys", answer_keys), ("elements", Json::from(win.els.len())), ("element_keys", Json::arr(element_keys.into_iter().map(Json::from)))]));
+
+    win.base = win.sid.clone();
+    let since = win.since(drv)?.unwrap_or(Json::Null);
+    let text = |key: &str| match since.get(key) {
+        // masked first, cut afterwards: a cut may not leave half of a hidden string standing
+        Some(Json::Str(text)) => Json::from(win.masked(text).chars().take(300).collect::<String>()),
+        Some(other) => shape(other, &win.hidden),
+        None => Json::Null,
+    };
+    let focused = win.focused(Some(&since)).map_or(Json::Null, |e| Json::obj([("index", field(e, "element_index")), ("role", field(e, "role")), ("password", Json::Bool(is_secure(Some(e))))]));
+    report.set("since", Json::obj([("keys", keys(&since)), ("since_status", text("since_status")), ("focused_element", text("focused_element")), ("focused", focused), ("tree_diff", text("tree_diff"))]));
+    Ok(report)
+}
+
 /// Run the command line (without the program name) and return the exit code.
 pub fn run(args: &[String]) -> i32 {
     let cli = match parse_args(args) {
@@ -368,6 +481,10 @@ pub fn run(args: &[String]) -> i32 {
     let code = match &cli {
         Cli::Windows { json } => windows_command(&mut drv, *json),
         Cli::Run(a) => run_command(&mut drv, a),
+        Cli::Doctor => doctor(&mut drv, std::process::id() as i64).map(|report| {
+            say(&report.dumps(false));
+            0
+        }),
         Cli::Help => Ok(0),
     };
     drv.close();
@@ -389,6 +506,8 @@ mod tests {
     fn command_lines() {
         assert_eq!(parse(&["windows"]), Ok(Cli::Windows { json: false }));
         assert_eq!(parse(&["windows", "--json"]), Ok(Cli::Windows { json: true }));
+        assert_eq!(parse(&["doctor"]), Ok(Cli::Doctor));
+        assert!(parse(&["doctor", "--json"]).is_err() && parse(&["doctor", "x"]).is_err());
         assert_eq!(parse(&["--help"]), Ok(Cli::Help));
         let run = |r: RunArgs| Ok(Cli::Run(r));
         assert_eq!(

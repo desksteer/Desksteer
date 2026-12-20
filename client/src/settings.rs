@@ -7,14 +7,15 @@
 //!   "model": "the name your endpoint serves",
 //!   "api_key_file": "~/.config/desksteer/key",
 //!   "speed": "fast",
-//!   "shortcut": "control+space"
+//!   "shortcut": "control+space",
+//!   "voice_language": "en-US"
 //! }
 //! ```
 //!
 //! `endpoint`, `model` and the key are the command line's engine options: what the file leaves out is taken from the
 //! same environment variables (`DESKSTEER_ENDPOINT`, `DESKSTEER_MODEL`, `DESKSTEER_API_KEY`). `api_key_env` names
 //! another variable instead of a file. `speed` is "deliberate", "balanced" or "fast"; `shortcut` shows and hides the
-//! window from anywhere.
+//! window from anywhere. `voice_language` is the language voice listens for (left out: the system's language).
 
 use std::path::{Path, PathBuf};
 
@@ -33,6 +34,8 @@ pub struct Settings {
     pub api_key_env: Option<String>,
     pub speed: Speed,
     pub shortcut: Shortcut,
+    /// the language voice listens for, as a tag like "en-US" (`None`: the system's language)
+    pub voice_language: Option<String>,
 }
 
 /// A key with modifiers, for the shortcut that shows and hides the window.
@@ -153,7 +156,13 @@ pub fn parse(text: &str) -> Result<Settings, String> {
         None => Shortcut::default(),
         Some(s) => Shortcut::parse(&s).ok_or(words::BAD_SHORTCUT)?,
     };
-    let settings = Settings { endpoint: text_at("endpoint")?, model: text_at("model")?, api_key_file: text_at("api_key_file")?, api_key_env: text_at("api_key_env")?, speed, shortcut };
+    let voice_language = text_at("voice_language")?;
+    // a language tag: letters and digits in parts joined by "-" or "_"
+    let tag = |t: &String| (2..=35).contains(&t.len()) && t.split(['-', '_']).all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric()));
+    if voice_language.as_ref().is_some_and(|t| !tag(t)) {
+        return Err(words::BAD_LANGUAGE.to_string());
+    }
+    let settings = Settings { endpoint: text_at("endpoint")?, model: text_at("model")?, api_key_file: text_at("api_key_file")?, api_key_env: text_at("api_key_env")?, speed, shortcut, voice_language };
     if settings.api_key_file.is_some() && settings.api_key_env.is_some() {
         return Err(words::TWO_KEYS.to_string());
     }
@@ -203,6 +212,14 @@ mod tests {
         assert_eq!(parse(r#"{"model": 3}"#).unwrap_err(), "\"model\" is not a text");
         assert_eq!(parse(r#"{"speed": "slow"}"#).unwrap_err(), words::BAD_SPEED);
         assert_eq!(parse(r#"{"shortcut": "space"}"#).unwrap_err(), words::BAD_SHORTCUT);
+        // the language voice listens for: a tag, or left out for the system's own
+        assert_eq!(s.voice_language, None);
+        for good in ["en-US", "de", "zh_Hans_CN", "es-419"] {
+            assert_eq!(parse(&format!(r#"{{"voice_language": "{good}"}}"#)).unwrap().voice_language.as_deref(), Some(good));
+        }
+        for bad in ["e", "en US", "en--US", "-en", "en/US"] {
+            assert_eq!(parse(&format!(r#"{{"voice_language": "{bad}"}}"#)).unwrap_err(), words::BAD_LANGUAGE, "{bad}");
+        }
         assert_eq!(parse(r#"{"api_key_file": "a", "api_key_env": "B"}"#).unwrap_err(), words::TWO_KEYS);
         assert!(parse("{").is_err());
     }

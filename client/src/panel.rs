@@ -15,8 +15,8 @@
 //! The effects map onto the loop like this: `StartTask` starts a run (with [`Panel::pace_ms`] as its pace and a
 //! cleared stop flag), `Say` puts a text where the run's `inbox` finds it, `RaiseStop` raises the stop flag, `Answer`
 //! is what `on_need` returns, `Hold` sets what the run's `hold` returns. When a run ends the shell empties its queue
-//! of texts: what was never picked up comes back as `StartTask` (after a task that finished) or `Draft` (after one
-//! that was stopped or failed).
+//! of texts: what was never picked up comes back as `Draft`, into the text field, however the run ended. A task
+//! starts only when the person asks for one: never by itself.
 //!
 //! [`Panel::view`] is everything the window shows, ready to draw. Every text a person reads is in [`words`].
 
@@ -85,12 +85,26 @@ pub mod words {
 
     pub const NO_WINDOW: &str = "There is no window to work in. Bring the app's window to the front and ask again.";
     pub const NO_DRIVER: &str = "Cua Driver could not be started. Is it installed?";
-    pub const VOICE_LATER: &str = "Voice comes later.";
+    // voice: what the text field says while the microphone is the way in
+    pub const VOICE_QUESTION: &str = "Say approve or dismiss.";
+    pub const VOICE_IGNORED: &str = "Not taken as an answer. Say approve or dismiss.";
+    pub const VOICE_PASSWORD: &str = "The microphone is off. Type the password yourself.";
+    pub const VOICE_AGAIN: &str = "Did not catch that.";
+    pub const VOICE_ERRORS: &str = "Voice stopped after repeated errors. Press the microphone to try again.";
+    pub const VOICE_ASKING: &str = "Waiting for your answer to the system's question.";
+    pub const VOICE_NOT_ON_DEVICE: &str = "Voice is off: this Mac cannot recognise this language on the device, and Desksteer never sends audio to a server.";
+    pub const VOICE_NO_LANGUAGE: &str = "Voice is off: speech recognition is not available for this language.";
+    pub const VOICE_SPEECH_DENIED: &str = "Voice is off: Speech Recognition is not allowed for Desksteer.";
+    pub const VOICE_MICROPHONE_DENIED: &str = "Voice is off: the microphone is not allowed for Desksteer.";
+    pub const VOICE_NO_MICROPHONE: &str = "Voice is off: no microphone was found.";
+    pub const VOICE_NOT_HERE: &str = "Voice is off: it needs a newer macOS.";
+    pub const VOICE_NO_BUNDLE: &str = "Voice is off: start Desksteer as the app, not as a bare program.";
+    pub const VOICE_TIP: &str = "Voice on or off (Command-D)";
     pub const PAUSE_OFF: &str = "Pausing while you use the computer is off: Desksteer is not allowed to watch the mouse and the keys.";
 
     // the set-up page
     pub const SETUP_TITLE: &str = "Desksteer set-up";
-    pub const SETUP_INTRO: &str = "Desksteer never changes a permission itself. Each button opens the page of System Settings where you can.";
+    pub const SETUP_INTRO: &str = "Desksteer never changes a permission itself. Each button opens the page of System Settings where you can; for Input Monitoring the system asks you first, once.";
     pub const SETTINGS_FILE: &str = "Settings file";
     pub const SETTINGS_FINE: &str = "Read.";
     pub const ACCESSIBILITY: &str = "Accessibility";
@@ -101,11 +115,11 @@ pub mod words {
     pub const INPUT_MONITORING_NOTE: &str = "For Desksteer: a task pauses while you use the computer.";
     pub const MICROPHONE: &str = "Microphone";
     pub const SPEECH: &str = "Speech Recognition";
-    pub const FOR_VOICE: &str = "For voice, later.";
+    pub const FOR_VOICE: &str = "For voice: asked for when you first press the microphone.";
+    pub const NOT_ASKED: &str = "Not asked yet";
     pub const ALLOWED: &str = "Allowed";
     pub const NOT_ALLOWED: &str = "Not allowed";
     pub const NOT_KNOWN: &str = "Not known";
-    pub const LATER: &str = "Later";
     pub const OPEN_SETTINGS: &str = "Open System Settings";
     pub const CHECK_AGAIN: &str = "Check again";
     pub const CLOSE: &str = "Close";
@@ -131,6 +145,7 @@ pub mod words {
     pub const NOT_READABLE: &str = "it cannot be read";
     pub const NOT_AN_OBJECT: &str = "it is not a JSON object";
     pub const BAD_SPEED: &str = "\"speed\" is \"deliberate\", \"balanced\" or \"fast\"";
+    pub const BAD_LANGUAGE: &str = "\"voice_language\" is a language tag like \"en-US\"";
     pub const BAD_SHORTCUT: &str = "\"shortcut\" is a key with Control, Option or Command, like \"control+space\"";
     pub const TWO_KEYS: &str = "name the key file or the environment variable, not both";
     pub const NO_KEY_FILE: &str = "the key file it names cannot be read";
@@ -496,6 +511,8 @@ pub struct View {
     pub placeholder: &'static str,
     /// instructions given during the task that it has not picked up yet
     pub waiting: usize,
+    /// the question that is open: its kind, and its number among the questions this window has asked
+    pub asking: Option<(AskKind, u64)>,
     pub buttons: Vec<Button>,
     pub pointer: Option<Pointer>,
 }
@@ -533,6 +550,8 @@ pub struct Panel {
     /// instructions given during the task that it has not picked up yet
     unsaid: VecDeque<String>,
     pointer: Option<Pointer>,
+    /// how many questions were asked so far
+    asked: u64,
 }
 
 impl Default for Panel {
@@ -564,6 +583,7 @@ impl Panel {
             esc_at: None,
             unsaid: VecDeque::new(),
             pointer: None,
+            asked: 0,
         }
     }
 
@@ -683,6 +703,7 @@ impl Panel {
                 }
             }
             Input::Need(ask) => {
+                self.asked += 1;
                 self.hide_pointer(&mut out);
                 if let Some(pointer) = ask.pointer() {
                     out.push(Effect::ShowPointer { frame: pointer.frame, note: pointer.note.clone() });
@@ -729,13 +750,9 @@ impl Panel {
                     other => Phase::Failed { title: words::FAILED, text: words::failed(other) },
                 };
                 if !left.is_empty() {
-                    if stop == "done" {
-                        // asked for while the task was finishing: it is the next task
-                        out.push(Effect::StartTask(left));
-                        self.phase = Phase::Working { line: words::STARTING.to_string(), stopping: false };
-                    } else {
-                        out.push(Effect::Draft(left));
-                    }
+                    // what the task never took goes back into the field: the person decides whether it is the next
+                    // task (Return). A task never starts by itself.
+                    out.push(Effect::Draft(left));
                 }
             }
             Input::Setup(text) => match (text, &self.phase) {
@@ -867,6 +884,10 @@ impl Panel {
             },
             waiting: self.unsaid.len(),
             buttons,
+            asking: match &self.phase {
+                Phase::YourTurn(ask) => Some((ask.kind, self.asked)),
+                _ => None,
+            },
             pointer: self.pointer.clone(),
         }
     }

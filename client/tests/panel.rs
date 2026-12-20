@@ -167,7 +167,7 @@ fn a_text_during_a_task_is_an_instruction_for_it() {
 
 #[test]
 fn what_the_task_never_picked_up_is_not_lost() {
-    // the task finished first: what was asked for is the next task
+    // the task finished first: what was asked for goes back into the field, and no task starts by itself
     let mut panel = working("left over, done");
     play(
         "left over, done",
@@ -175,10 +175,12 @@ fn what_the_task_never_picked_up_is_not_lost() {
         vec![
             (500, submit("also press 5"), "say(also press 5)", Kind::Working, "*"),
             (520, submit("and 6"), "say(and 6)", Kind::Working, "*"),
-            (600, end("done", Some("4 is pressed")), "no-pointer, hold(off), start(also press 5 and 6)", Kind::Working, "Starting."),
+            (600, end("done", Some("4 is pressed")), "no-pointer, hold(off), draft(also press 5 and 6)", Kind::Done, "4 is pressed"),
         ],
     );
-    assert_eq!(panel.view().waiting, 0);
+    assert_eq!((panel.view().waiting, panel.view().busy), (0, false));
+    // Return on that draft is the next task
+    play("left over, done", &mut panel, vec![(700, submit("also press 5 and 6"), "start(also press 5 and 6)", Kind::Working, "Starting.")]);
     // the task was stopped or failed: the text goes back into the field
     for (stop, kind) in [("stopped", Kind::Stopped), ("turns", Kind::Failed)] {
         let mut panel = working("left over");

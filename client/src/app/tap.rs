@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::OnceLock;
 
 use objc2_core_foundation::{kCFRunLoopCommonModes, CFMachPort, CFRetained, CFRunLoop, CFRunLoopSource};
-use objc2_core_graphics::{CGEvent, CGEventField, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventTapProxy, CGEventType, CGPreflightListenEventAccess};
+use objc2_core_graphics::{
+    CGEvent, CGEventField, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventTapProxy, CGEventType, CGPreflightListenEventAccess, CGRequestListenEventAccess,
+};
 
 /// What is told of an event: it was a key, where it happened (points from the top-left of the main display), and the
 /// process that made it (0: the hardware).
@@ -29,6 +31,12 @@ pub struct Tap {
 /// The person lets the app watch the mouse and the keys. Asking this shows nothing and changes nothing.
 pub fn allowed() -> bool {
     CGPreflightListenEventAccess()
+}
+
+/// Ask the person, through the system's own question, to let the app watch. `true`: it is allowed already. The
+/// system asks at most once; this is called only when the person presses the button for it.
+pub fn ask() -> bool {
+    CGRequestListenEventAccess()
 }
 
 unsafe extern "C-unwind" fn on_event(_proxy: CGEventTapProxy, kind: CGEventType, event: NonNull<CGEvent>, _user_info: *mut c_void) -> *mut CGEvent {

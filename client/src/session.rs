@@ -143,25 +143,44 @@ pub fn pick_window(windows: &[Json], own_pid: i64) -> Option<&Json> {
     found.into_iter().filter(|w| z(w).is_some()).max_by_key(z)
 }
 
+/// What the app itself is allowed, as far as the shell knows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Allowed {
+    /// watching the mouse and the keys (`None`: not known)
+    pub watching: Option<bool>,
+    /// the microphone, for voice (`None`: the person has not been asked yet)
+    pub microphone: Option<bool>,
+    /// speech recognition, for voice (`None`: the person has not been asked yet)
+    pub speech: Option<bool>,
+}
+
 /// The lines of the set-up page. `settings`: what is wrong with the settings file, if anything; `accessibility` and
-/// `screen_recording`: what the Driver says about its own permissions; `watching`: whether the app may watch the
-/// mouse and the keys (`None` each: not known).
-pub fn setup_rows(settings_file: &str, settings: Option<&str>, accessibility: Option<bool>, screen_recording: Option<bool>, watching: Option<bool>) -> Vec<SetupRow> {
+/// `screen_recording`: what the Driver says about its own permissions (`None` each: not known); `app`: what the app
+/// itself is allowed.
+pub fn setup_rows(settings_file: &str, settings: Option<&str>, accessibility: Option<bool>, screen_recording: Option<bool>, app: Allowed) -> Vec<SetupRow> {
+    let watching = app.watching;
     let state = |granted: Option<bool>| match granted {
         Some(true) => words::ALLOWED,
         Some(false) => words::NOT_ALLOWED,
         None => words::NOT_KNOWN,
     };
     let row = |name, note: &str, granted: Option<bool>, pane| SetupRow { name, note: note.to_string(), state: state(granted).to_string(), pane: Some(pane), open: granted != Some(true) };
-    let later = |name, pane| SetupRow { name, note: words::FOR_VOICE.to_string(), state: words::LATER.to_string(), pane: Some(pane), open: false };
+    // voice is the person's choice: nothing is open until they were asked and said no
+    let voice = |name, pane, granted: Option<bool>| SetupRow {
+        name,
+        note: words::FOR_VOICE.to_string(),
+        state: granted.map_or(words::NOT_ASKED, |yes| state(Some(yes))).to_string(),
+        pane: Some(pane),
+        open: granted == Some(false),
+    };
     let pause = if watching == Some(false) { format!("{} {}", words::INPUT_MONITORING_NOTE, words::PAUSE_OFF) } else { words::INPUT_MONITORING_NOTE.to_string() };
     vec![
         SetupRow { name: words::SETTINGS_FILE, note: settings.map_or_else(|| settings_file.to_string(), str::to_string), state: if settings.is_none() { words::SETTINGS_FINE } else { "" }.to_string(), pane: None, open: settings.is_some() },
         row(words::ACCESSIBILITY, words::ACCESSIBILITY_NOTE, accessibility, Pane::Accessibility),
         row(words::SCREEN_RECORDING, words::SCREEN_RECORDING_NOTE, screen_recording, Pane::ScreenRecording),
         row(words::INPUT_MONITORING, &pause, watching, Pane::InputMonitoring),
-        later(words::MICROPHONE, Pane::Microphone),
-        later(words::SPEECH, Pane::Speech),
+        voice(words::MICROPHONE, Pane::Microphone, app.microphone),
+        voice(words::SPEECH, Pane::Speech, app.speech),
     ]
 }
 
@@ -250,6 +269,11 @@ impl Session {
     }
 
     /// The session's clock: the time to give with an intent or a poll.
+    /// The moment the session's time is counted from: for whoever stamps what happens elsewhere with the same time.
+    pub fn epoch(&self) -> Instant {
+        self.epoch
+    }
+
     pub fn now(&self) -> Ms {
         self.epoch.elapsed().as_millis() as Ms
     }
@@ -285,10 +309,10 @@ impl Session {
         }
     }
 
-    /// The lines of the set-up page. `watching`: whether the shell may watch the mouse and the keys.
-    pub fn setup(&self, watching: Option<bool>) -> Vec<SetupRow> {
+    /// The lines of the set-up page. `app`: what the shell knows the app is allowed.
+    pub fn setup(&self, app: Allowed) -> Vec<SetupRow> {
         let file = self.env.settings.as_deref().map(settings::shown).unwrap_or_default();
-        setup_rows(&file, self.settings.as_ref().err().map(String::as_str), self.driver_may.0, self.driver_may.1, watching)
+        setup_rows(&file, self.settings.as_ref().err().map(String::as_str), self.driver_may.0, self.driver_may.1, app)
     }
 
     /// What the person did, at `at`. It meets the window as it was last drawn: the loop's events that have not been

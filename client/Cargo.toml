@@ -21,7 +21,10 @@ path = "src/app/main.rs"
 required-features = ["app"]
 
 [features]
-app = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:objc2-core-foundation", "dep:objc2-core-graphics"]
+app = [
+    "dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:objc2-core-foundation", "dep:objc2-core-graphics", "dep:objc2-speech",
+    "dep:objc2-avf-audio", "dep:block2",
+]
 
 [dependencies]
 serde = { version = "1", default-features = false, features = ["std"] }
@@ -33,8 +36,8 @@ ureq = { version = "~3.5.2", default-features = false, features = ["rustls"] }
 # nothing else. See DEPENDENCIES.md.
 objc2 = { version = "0.6", optional = true }
 objc2-foundation = { version = "0.3", optional = true, default-features = false, features = [
-    "std", "NSArray", "NSDate", "NSGeometry", "NSNotification", "NSObjCRuntime", "NSRunLoop", "NSString", "NSTimer", "NSURL",
-    "objc2-core-foundation",
+    "std", "NSArray", "NSBundle", "NSDate", "NSError", "NSGeometry", "NSLocale", "NSNotification", "NSObjCRuntime", "NSRunLoop", "NSString",
+    "NSTimer", "NSURL", "objc2-core-foundation",
 ] }
 objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = [
     "std", "NSActionCell", "NSApplication", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSControl", "NSEvent", "NSFont",
@@ -44,6 +47,16 @@ objc2-app-kit = { version = "0.3", optional = true, default-features = false, fe
 ] }
 objc2-core-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "CFCGTypes", "CFMachPort", "CFRunLoop"] }
 objc2-core-graphics = { version = "0.3", optional = true, default-features = false, features = ["std", "CGEvent", "CGEventTypes"] }
+# Voice: the system's speech recognition and the microphone. block2 is for the blocks their calls take.
+objc2-speech = { version = "0.3", optional = true, default-features = false, features = [
+    "std", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognizer", "SFTranscription", "block2",
+    "objc2-avf-audio",
+] }
+objc2-avf-audio = { version = "0.3", optional = true, default-features = false, features = [
+    "std", "AVAudioApplication", "AVAudioBuffer", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioNode", "AVAudioTime", "AVAudioTypes",
+    "block2",
+] }
+block2 = { version = "0.6", optional = true }
 
 # No debug information for the dependencies: it is most of the size of the build directory, and the client's own code
 # keeps its own.

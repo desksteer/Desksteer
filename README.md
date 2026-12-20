@@ -2,7 +2,7 @@
 
 An open-source real-time computer-use client for open models: you give a task, a vision model reads a window and drives it, one command at a time, as fast as the model can write.
 
-**Status: early development.** What is here today is a Python prototype of the loop and a small evaluation set. It runs on macOS. There is no app, no voice input and no installer yet. Expect breaking changes.
+**Status: early development.** What is here today is a Python prototype of the loop, a Rust client that runs the same loop (`client/`), and a small evaluation set. It runs on macOS. The Rust client includes a floating window and voice input through the system's on-device speech recognition; both compile and their logic is tested, but neither has been run on a real desktop yet (`client/docs/first-run-checklist.md` lists what is left to check). There is no installer. Expect breaking changes.
 
 ## What it does today
 
@@ -55,7 +55,7 @@ Planned: results per model, published together with the raw records, including t
 
 ## Roadmap
 
-Not promises, and in no fixed order: a native client, voice input, more apps and task families in the evaluation set, Windows and Linux.
+Not promises, and in no fixed order: running and finishing the window and voice input on real desktops, an installer, more apps and task families in the evaluation set, Windows and Linux.
 
 ## License
 
