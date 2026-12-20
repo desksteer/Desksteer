@@ -395,3 +395,120 @@ fn ctrl_c_at_the_question_stops_the_task() {
     assert_eq!(got.last().unwrap().str_at("stop"), Some("stopped"));
     assert!(sent.is_empty(), "nothing was sent: {sent:?}");
 }
+
+/// The fake Driver with options, and the invented machine identifiers hidden.
+fn driver_with(log: &std::path::Path, options: &str) -> desksteer::driver::Driver {
+    desksteer::driver::Driver::with_hidden(Some(&format!("{} {options}", fake_driver_cmd(log))), common::machine()).expect("the fake Driver starts")
+}
+
+/// `doctor` shows what the Driver answers, in shape, and sends nothing to any window.
+#[test]
+fn doctor_shows_the_drivers_answers_in_shape() {
+    let log = log_file("cli-doctor");
+    let mut drv = driver_with(&log, "--desk --front 9 --focus 3");
+    let report = desksteer::cli::doctor(&mut drv, 7001).unwrap();
+    drv.close();
+    let part = |key: &str| report.get(key).unwrap().dumps(false);
+    // the permissions as the Driver put them, and what the client makes of them
+    assert_eq!(part("permissions"), r#"{"answer": {"permissions": {"accessibility": true, "screen_recording": {"granted": false}}}, "accessibility": true, "screen_recording": false}"#);
+    // the stacking of every normal window, and the one in front: not the client's own, not the one off the screen
+    let windows = report.get("windows").unwrap();
+    assert_eq!(windows.get("listed"), Some(&Json::Int(6)));
+    assert_eq!(windows.get("stacking").unwrap().items()[0].dumps(false), r#"{"layer": 0, "z_index": 6, "is_on_screen": true}"#);
+    assert_eq!(
+        windows.get("front").unwrap().dumps(false),
+        r#"{"app": "Forms", "keys": ["pid", "window_id", "app_name", "title", "layer", "z_index", "is_on_screen", "bounds"], "layer": 0, "z_index": 8, "is_on_screen": true}"#
+    );
+    assert_eq!(
+        part("read"),
+        r#"{"keys": ["snapshot_id", "elements", "window_bounds", "tree_markdown"], "elements": 7, "element_keys": ["element_index", "role", "title", "frame", "depth", "parent_index", "subrole", "value"]}"#
+    );
+    // the read that follows at once: nothing changed, and the Driver says where the cursor is
+    assert_eq!(
+        part("since"),
+        r#"{"keys": ["since_status", "tree_diff", "focused_element"], "since_status": "no_change", "focused_element": "[3] AXTextField \"Passcode\"", "focused": {"index": 3, "role": "AXTextField", "password": true}, "tree_diff": "no change since s1; focused element is [3] AXTextField \"Passcode\""}"#
+    );
+    // four calls, none of which acts on a window or brings one to the front; both reads are without a picture
+    let sent = common::calls(&log);
+    let tools: Vec<&str> = sent.iter().map(|c| c.str_at("tool").unwrap()).collect();
+    assert_eq!(tools, ["check_permissions", "list_windows", "get_window_state", "get_window_state"]);
+    for read in &sent[2..] {
+        let args = read.get("args").unwrap();
+        assert_eq!((args.get("window_id"), args.get("include_screenshot")), (Some(&Json::Int(9)), Some(&Json::Bool(false))));
+    }
+    assert_eq!(sent[3].get("args").unwrap().str_at("since"), Some("s1"));
+    let _ = std::fs::remove_file(&log);
+
+    // another window in front: the same report about that one; a Driver that says nothing of the cursor
+    let log = log_file("cli-doctor-notes");
+    let mut drv = driver_with(&log, "--desk --front 3");
+    let report = desksteer::cli::doctor(&mut drv, 7001).unwrap();
+    drv.close();
+    assert_eq!(report.get("windows").unwrap().get("front").unwrap().str_at("app"), Some("Notes"));
+    assert_eq!(report.get("since").unwrap().dumps(false), r#"{"keys": ["since_status", "tree_diff"], "since_status": "diff", "focused_element": null, "focused": null, "tree_diff": ""}"#);
+    // nothing of what the window's password fields hold, in a report that names the fields' keys
+    let all = report.dumps(false);
+    assert!(all.contains("\"value\"") && !all.contains(&common::password()) && !common::secret().iter().any(|s| all.contains(s.as_str())));
+    let _ = std::fs::remove_file(&log);
+
+    // no telling which window is in front: the stacking is reported as it came, and nothing is read
+    let log = log_file("cli-doctor-no-order");
+    let mut drv = driver_with(&log, "--desk --no-order");
+    let report = desksteer::cli::doctor(&mut drv, 7001).unwrap();
+    drv.close();
+    let windows = report.get("windows").unwrap();
+    assert_eq!((windows.get("front"), windows.get("stacking").unwrap().items()[0].dumps(false).as_str()), (Some(&Json::Null), r#"{"layer": 0, "z_index": null, "is_on_screen": true}"#));
+    assert!(!report.has("read") && !report.has("since"));
+    assert_eq!(common::calls(&log).len(), 2);
+    let _ = std::fs::remove_file(&log);
+}
+
+/// What `doctor` prints of an answer: its keys and the kind of each value; no long text, no path, no hidden string.
+#[test]
+fn the_shape_of_an_answer() {
+    let ids = common::machine();
+    let answer = Json::parse(&format!(
+        r#"{{"granted": true, "status": "granted", "count": 3, "ratio": 0.5, "nothing": null, "serial": "{}", "inside": "id {} here", "path": "/Applications/Some.app",
+            "long": "{}", "lines": "a\nb", "list": [1, "two", {{"deep": false}}, 4, 5, 6, 7]}}"#,
+        ids[0],
+        ids[1],
+        "x".repeat(41)
+    ))
+    .unwrap();
+    assert_eq!(
+        desksteer::cli::shape(&answer, &ids).dumps(false),
+        r#"{"granted": true, "status": "granted", "count": "number", "ratio": "number", "nothing": null, "serial": "[hidden]", "inside": "id [hidden] here", "path": "text(22)", "long": "text(41)", "lines": "text(3)", "list": ["number", "two", {"deep": false}, "number", "number"]}"#
+    );
+    // a text of the window: what a password field holds and the hidden strings go before it is cut to length
+    let log = log_file("cli-masked");
+    let mut drv = driver_with(&log, "");
+    let mut win = common::window_of(&mut drv, Some("510:3"));
+    win.observe(&mut drv, false).unwrap();
+    let diff = format!("2 changes\n  ~ [3] AXSecureTextField = \"brand-new-secret\"\n  ~ AXStaticText = \"unit {} of {}\"", ids[0], common::password());
+    assert_eq!(win.masked(&diff), "2 changes\n  ~ [3] AXSecureTextField = \"[hidden]\"\n  ~ AXStaticText = \"unit [hidden] of [hidden]\"");
+    drv.close();
+    let _ = std::fs::remove_file(&log);
+}
+
+/// The command itself: one line of JSON, exit code 0; it takes no arguments.
+#[test]
+fn the_doctor_command() {
+    let log = log_file("cli-doctor-command");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_desksteer"));
+    let out = cmd.arg("doctor").env("DESKSTEER_DRIVER_CMD", format!("{} --focus 3 --front 9", fake_driver_cmd(&log))).output().unwrap();
+    assert_eq!((out.status.code(), String::from_utf8_lossy(&out.stderr).as_ref()), (Some(0), ""));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout.lines().count(), 1);
+    let report = Json::parse(stdout.trim()).unwrap();
+    assert_eq!(report.get("since").unwrap().get("focused").unwrap().dumps(false), r#"{"index": 3, "role": "AXTextField", "password": true}"#);
+    assert!(report.has("permissions") && report.has("windows") && report.has("read"));
+    assert!(common::calls(&log).iter().all(|c| matches!(c.str_at("tool"), Some("check_permissions" | "list_windows" | "get_window_state"))));
+    let _ = std::fs::remove_file(&log);
+
+    let (out, _, stderr) = run(&["doctor", "now"], None, &log);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr.contains("unexpected argument \"now\""), "{stderr}");
+    let (out, stdout, _) = run(&["--help"], None, &log);
+    assert!(out.status.code() == Some(0) && stdout.contains("desksteer doctor") && stdout.contains("Nothing is sent to any window"));
+    let _ = std::fs::remove_file(&log);
+}

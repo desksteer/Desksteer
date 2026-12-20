@@ -425,6 +425,8 @@ pub struct Win {
     pub size: (Json, Json),
     /// strings that never go to the model: the Driver's, then what password fields held in the reads so far
     pub hidden: Vec<String>,
+    /// the names of the fields of the Driver's answer to the last read, as it came (for `doctor`)
+    pub answer_keys: Vec<String>,
 }
 
 impl Win {
@@ -442,6 +444,7 @@ impl Win {
             bounds: need("bounds")?,
             size: (Json::Int(0), Json::Int(0)),
             hidden: hidden.to_vec(),
+            answer_keys: Vec::new(),
         })
     }
 
@@ -462,6 +465,10 @@ impl Win {
             a.set("include_screenshot", Json::Bool(false));
         }
         let (sc, img, ms) = drv.call("get_window_state", a)?;
+        self.answer_keys = match &sc {
+            Json::Obj(pairs) => pairs.iter().map(|(key, _)| key.clone()).collect(),
+            _ => Vec::new(),
+        };
         let Some(sid) = sc.get("snapshot_id") else {
             return Err(format!("window read failed: {}", head(&sc.dumps(false), 200)));
         };
@@ -559,6 +566,12 @@ impl Win {
         let role = &rest[..rest.char_indices().find(|(_, c)| !is_word(*c)).map_or(rest.len(), |(i, _)| i)];
         let e = self.el(index.parse().ok()?)?;
         (!role.is_empty() && e.str_at("role") == Some(role)).then_some(e)
+    }
+
+    /// A text of the Driver's, line by line, as it may be shown: without what a password field holds, and without the
+    /// strings that are hidden everywhere.
+    pub fn masked(&self, text: &str) -> String {
+        text.split('\n').map(|row| hide(&self.no_secret(row), &self.hidden)).collect::<Vec<_>>().join("\n")
     }
 
     /// A row of a window change without its value when the row is a password field: one of the last read, or by its role.

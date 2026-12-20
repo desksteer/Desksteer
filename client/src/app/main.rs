@@ -5,13 +5,18 @@
 //! ([`desksteer::screen`]). This file draws the view it is given, turns what the person does into inputs, and keeps
 //! one timer for the session's deadline. All of it runs on the main thread; the task runs on the session's worker.
 //!
+//! Voice is the same in small: what speech becomes is decided in [`desksteer::voice`]; the microphone and the
+//! system's recogniser are in [`audio`], and this file carries what the one says to the other.
+//!
 //! The window is a small panel that floats above other windows on every desktop and does not make its app the active
 //! one: the app the task works in stays in front. It takes the keys only when its text field is clicked.
 
+mod audio;
 mod hotkey;
 mod tap;
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -26,8 +31,9 @@ use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRe
 
 use desksteer::panel::{words, Corner, Input, Mode, Ms, Press, Speed};
 use desksteer::screen::{display_of, drop_place, from_driver, is_the_persons, panel_place, point_from_top, pointer_place, Happened, Rect, Side};
-use desksteer::session::{Env, Session, SetupRow, View};
+use desksteer::session::{Allowed, Env, Pane, Session, SetupRow, View};
 use desksteer::settings::Shortcut;
+use desksteer::voice::{Audio, Event, Heard, Out, Scene, Voice};
 
 /// The window's size, and the space around what is in it.
 const SIZE: (f64, f64) = (480.0, 150.0);
@@ -301,6 +307,19 @@ struct App {
     shortcut: Shortcut,
     shortcut_taken: bool,
     last_activity: Ms,
+    /// what speech becomes, and the microphone with the recogniser
+    voice: Voice,
+    ear: audio::Ear,
+    /// the language voice listens for, as the settings had it when the two above were made
+    language: Option<String>,
+    /// the voice module was told that the microphone is switched on
+    voice_on: bool,
+    /// what the empty text field says
+    placeholder: String,
+    /// the person lets the app use the microphone, and speech recognition (`None` each: not asked yet)
+    may_hear: (Option<bool>, Option<bool>),
+    /// the system's question about watching the mouse and the keys was put to the person
+    asked_to_watch: bool,
 }
 
 impl App {
@@ -331,14 +350,13 @@ impl App {
             cell.setScrollable(true);
             cell.setWraps(false);
         }
-        // the microphone: there, and switched off until voice is
+        // the microphone: voice on or off
         let mic = button(mtm, words::VOICE, &controller, sel!(voice:), 0, frame(0.0, 0.0, 32.0, 24.0));
         if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns("mic"), Some(&ns(words::VOICE))) {
             mic.setImage(Some(&image));
             mic.setTitle(&ns(""));
         }
-        mic.setEnabled(false);
-        mic.setToolTip(Some(&ns(words::VOICE_LATER)));
+        mic.setToolTip(Some(&ns(words::VOICE_TIP)));
         let buttons = [0, 1].map(|i| button(mtm, "", &controller, sel!(press:), i, frame(0.0, 0.0, BUTTON_W, 28.0)));
         // the menu: the speed, putting the window away, the set-up page, quit. Its first item is what the closed
         // menu shows.
@@ -391,6 +409,8 @@ impl App {
         pointer.setContentView(Some(&pointer_content));
 
         let shortcut = session.settings().as_ref().map(|s| s.shortcut.clone()).unwrap_or_default();
+        let language = session.settings().as_ref().ok().and_then(|s| s.voice_language.clone());
+        let (voice, ear) = (Voice::new(language.as_deref()), audio::Ear::new(language.clone(), session.epoch()));
         App {
             mtm,
             session,
@@ -417,6 +437,13 @@ impl App {
             shortcut,
             shortcut_taken: false,
             last_activity: 0,
+            voice,
+            ear,
+            language,
+            voice_on: false,
+            placeholder: String::new(),
+            may_hear: (None, None),
+            asked_to_watch: false,
         }
     }
 
@@ -442,16 +469,80 @@ impl App {
     fn intent(&mut self, input: Input) {
         let view = self.session.intent(self.session.now(), input);
         self.render(view);
+        self.listen();
         self.schedule();
+    }
+
+    /// What the view means for voice: what it shows, and whether the microphone is switched on.
+    fn of_view(&mut self, at: Ms) -> Vec<(Ms, Event)> {
+        let Some(view) = &self.shown else { return Vec::new() };
+        let mut events = vec![(at, Event::Scene(Scene::of(view)))];
+        let on = view.mode == Mode::Voice;
+        if on != self.voice_on {
+            self.voice_on = on;
+            events.push((at, if on { Event::Unmute } else { Event::Mute }));
+        }
+        events
+    }
+
+    fn heard(&mut self) -> Vec<(Ms, Event)> {
+        self.ear.poll().into_iter().map(|(at, take, heard)| (at, Event::Heard { take, heard })).collect()
+    }
+
+    /// Voice: what was heard, what the view shows now, and time go to the voice module; what comes back is done, in
+    /// its order. Nothing that was heard is kept or written here.
+    fn listen(&mut self) {
+        let now = self.session.now();
+        let mut queue: VecDeque<(Ms, Event)> = self.heard().into();
+        queue.extend(self.of_view(now));
+        queue.push_back((now, Event::Tick));
+        let mut settled = false;
+        while let Some((at, event)) = queue.pop_front() {
+            // a permission may have been given or refused: anything but words is a reason to look
+            settled |= matches!(&event, Event::Heard { heard, .. } if !matches!(heard, Heard::Partial(_)));
+            for out in self.voice.step(at, event) {
+                match out {
+                    Out::Audio(Audio::Start { take }) => {
+                        self.ear.start(take);
+                        queue.extend(self.heard()); // what it says at once (that it cannot, or that the system asks)
+                    }
+                    Out::Audio(Audio::Stop) => self.ear.stop(),
+                    Out::Field(text) => self.field.setStringValue(&ns(&text)),
+                    Out::Intent(input) => {
+                        let at = self.session.now();
+                        let view = self.session.intent(at, input);
+                        self.render(view);
+                        queue.extend(self.of_view(at));
+                    }
+                }
+            }
+        }
+        if let Some(view) = &self.shown {
+            let says = if view.mode == Mode::Voice { self.voice.shown().note } else { view.placeholder };
+            if self.placeholder != says {
+                self.placeholder = says.to_string();
+                self.field.setPlaceholderString(Some(&ns(says)));
+            }
+        }
+        if settled && self.setup.as_ref().is_some_and(|page| page.window.isVisible()) {
+            self.may_hear = (audio::microphone_allowed(), audio::speech_allowed());
+            self.fill_setup();
+        }
+    }
+
+    /// What the app itself is allowed, as far as it knows without asking.
+    fn allowed(&self) -> Allowed {
+        Allowed { watching: Some(self.tap.is_some()), microphone: self.may_hear.0, speech: self.may_hear.1 }
     }
 
     /// Take in what the task reported, and let time pass.
     fn look(&mut self) {
         let view = self.session.poll(self.session.now());
         self.render(view);
-        if self.setup.as_ref().is_some_and(|page| page.window.isVisible() && page.rows != self.session.setup(Some(self.tap.is_some()))) {
+        if self.setup.as_ref().is_some_and(|page| page.window.isVisible() && page.rows != self.session.setup(self.allowed())) {
             self.fill_setup();
         }
+        self.listen();
         self.schedule();
     }
 
@@ -470,7 +561,8 @@ impl App {
             timer.invalidate();
         }
         let now = self.session.now();
-        let Some(due) = [self.session.deadline(), self.moving.then_some(now + DROP_CHECK)].into_iter().flatten().min() else { return };
+        let dues = [self.session.deadline(), self.moving.then_some(now + DROP_CHECK), self.voice.deadline(), self.ear.busy().then_some(now + audio::EVERY)];
+        let Some(due) = dues.into_iter().flatten().min() else { return };
         let wait = due.saturating_sub(now).max(1) as f64 / 1000.0;
         let target: &AnyObject = &self.controller;
         // SAFETY: the controller lives as long as the app and has a `tick:` method that takes the timer; the mode is
@@ -581,10 +673,8 @@ impl App {
             self.title.setStringValue(&ns(&view.title));
             self.note.setStringValue(&ns(&view.note));
             self.detail.setStringValue(&ns(view.detail.as_deref().unwrap_or("")));
-            let voice = view.mode == Mode::Voice;
-            // nothing listens yet: the field does not say that it does
-            self.field.setPlaceholderString(Some(&ns(if voice { words::VOICE_LATER } else { view.placeholder })));
-            self.mic.setState(if voice { NSControlStateValueOn } else { NSControlStateValueOff });
+            // what the empty field says is set where voice is looked at: it depends on what is heard as well
+            self.mic.setState(if view.mode == Mode::Voice { NSControlStateValueOn } else { NSControlStateValueOff });
             if let Some(first) = self.menu.itemAtIndex(0) {
                 first.setTitle(&ns(view.speed.label()));
             }
@@ -672,6 +762,7 @@ impl App {
             window.setTitle(&ns(words::SETUP_TITLE));
             self.setup = Some(SetupPage { window, rows: Vec::new() });
         }
+        self.may_hear = (audio::microphone_allowed(), audio::speech_allowed());
         self.fill_setup();
         if let Some(page) = &self.setup {
             page.window.center();
@@ -683,7 +774,7 @@ impl App {
     }
 
     fn fill_setup(&mut self) {
-        let rows = self.session.setup(Some(self.tap.is_some()));
+        let rows = self.session.setup(self.allowed());
         let Some(page) = self.setup.as_mut() else { return };
         let (mtm, w) = (self.mtm, SETUP_W);
         let h = 70.0 + rows.len() as f64 * ROW_H + 80.0;
@@ -715,9 +806,19 @@ impl App {
         page.rows = rows;
     }
 
-    /// The button of a line of the set-up page: the page of System Settings where the person can change it.
+    /// The button of a line of the set-up page: the page of System Settings where the person can change it. For
+    /// watching the mouse and the keys, the first press lets the system put its own question to the person, once;
+    /// every press after that opens the page.
     fn open_pane(&mut self, tag: isize) {
         let pane = self.setup.as_ref().and_then(|page| page.rows.get(usize::try_from(tag).ok()?)).and_then(|row| row.pane);
+        if pane == Some(Pane::InputMonitoring) && !self.asked_to_watch && !tap::allowed() {
+            self.asked_to_watch = true;
+            if tap::ask() {
+                self.watch();
+                self.fill_setup();
+            }
+            return;
+        }
         if let Some(url) = pane.and_then(|pane| NSURL::URLWithString(&ns(pane.url()))) {
             NSWorkspace::sharedWorkspace().openURL(&url);
         }
@@ -730,6 +831,14 @@ impl App {
         self.render(view);
         self.watch();
         self.session.check_permissions();
+        // another language to listen for: voice begins again with it
+        let language = self.session.settings().as_ref().ok().and_then(|s| s.voice_language.clone());
+        if language != self.language {
+            self.ear = audio::Ear::new(language.clone(), self.session.epoch());
+            (self.voice, self.voice_on, self.language) = (Voice::new(language.as_deref()), false, language);
+        }
+        self.may_hear = (audio::microphone_allowed(), audio::speech_allowed());
+        self.listen();
         self.fill_setup();
         self.schedule();
     }

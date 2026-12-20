@@ -17,21 +17,31 @@ TLS certificates are checked against the Mozilla root list that `webpki-roots` c
 ## The window (`--features app`)
 
 The floating window (`desksteer-app`, macOS) is built only with the cargo feature `app`. The default build and its
-tests compile none of what follows. The feature adds five direct dependencies, all optional, all bindings to
-frameworks of the system from the objc2 project, each with the classes it uses and nothing else:
+tests compile none of what follows. The feature adds eight direct dependencies, all optional, all from the objc2
+project: bindings to frameworks of the system, each with the classes it uses and nothing else, and the crate for the
+blocks some of their calls take:
 
 | Crate | Requirement | Features | Used for |
 |---|---|---|---|
 | `objc2` | 0.6 | default | messages to the system's objects, and the app's two classes |
-| `objc2-foundation` | 0.3 | `std`, `NSArray`, `NSDate`, `NSGeometry`, `NSNotification`, `NSObjCRuntime`, `NSRunLoop`, `NSString`, `NSTimer`, `NSURL`, `objc2-core-foundation` | strings, rectangles, the timer |
+| `objc2-foundation` | 0.3 | `std`, `NSArray`, `NSBundle`, `NSDate`, `NSError`, `NSGeometry`, `NSLocale`, `NSNotification`, `NSObjCRuntime`, `NSRunLoop`, `NSString`, `NSTimer`, `NSURL`, `objc2-core-foundation` | strings, rectangles, the timer; for voice: the language, the recogniser's errors, the app's own description |
 | `objc2-app-kit` | 0.3 | `std`, `NSActionCell`, `NSApplication`, `NSButton`, `NSButtonCell`, `NSCell`, `NSColor`, `NSControl`, `NSEvent`, `NSFont`, `NSFontDescriptor`, `NSGraphics`, `NSImage`, `NSMenu`, `NSMenuItem`, `NSPanel`, `NSParagraphStyle`, `NSPopUpButton`, `NSResponder`, `NSRunningApplication`, `NSScreen`, `NSText`, `NSTextField`, `NSView`, `NSVisualEffectView`, `NSWindow`, `NSWorkspace`, `objc2-core-foundation` | the windows and what is in them |
 | `objc2-core-foundation` | 0.3 | `std`, `CFCGTypes`, `CFMachPort`, `CFRunLoop` | the run loop source of the event tap |
-| `objc2-core-graphics` | 0.3 | `std`, `CGEvent`, `CGEventTypes` | the listen-only event tap |
+| `objc2-core-graphics` | 0.3 | `std`, `CGEvent`, `CGEventTypes` | the listen-only event tap, and the system's question about it |
+| `objc2-speech` | 0.3 | `std`, `SFSpeechRecognitionRequest`, `SFSpeechRecognitionResult`, `SFSpeechRecognitionTask`, `SFSpeechRecognizer`, `SFTranscription`, `block2`, `objc2-avf-audio` | voice: the system's speech recognition, on the device only |
+| `objc2-avf-audio` | 0.3 | `std`, `AVAudioApplication`, `AVAudioBuffer`, `AVAudioEngine`, `AVAudioFormat`, `AVAudioIONode`, `AVAudioNode`, `AVAudioTime`, `AVAudioTypes`, `block2` | voice: the microphone, and the permission to use it |
+| `block2` | 0.6 | default | the blocks that the calls of the two crates above take (what was heard, the microphone's sound, the answers to the two permissions) |
 
 They bring three more crates into `Cargo.lock`: `objc2-encode` (part of the same project, needed by `objc2`),
 `bitflags` (needed by the bindings for every set of flags, such as a window's style: the classes above cannot be
 used without it) and `dispatch2` (an optional dependency of the bindings that no feature used here switches on: it
-is in the lock file and is never compiled).
+is in the lock file and is never compiled). The three crates for voice bring nothing further: their own optional
+dependencies (`objc2-core-audio`, `objc2-core-audio-types`, `objc2-core-media` and others) are switched off and are
+not in the lock file.
+
+The features of the two voice crates also switch on, inside `objc2-foundation`, the classes their signatures name
+(`NSData`, `NSDictionary`, `NSObject`, `NSOperation`, `NSSet`, `NSValue`): more of the same crate is compiled, no
+other crate.
 
 ### System functions declared by hand
 
@@ -49,8 +59,8 @@ Three messages are sent without a typed binding, in `src/app/main.rs`: `layer` t
 
 ## Every crate in `Cargo.lock`
 
-54 crates besides the client itself. 30 are compiled on macOS in the default build (3 of them only at build time);
-7 more are compiled only with the `app` feature; the other 17 are in the lock file for other platforms (`windows*`,
+57 crates besides the client itself. 30 are compiled on macOS in the default build (3 of them only at build time);
+10 more are compiled only with the `app` feature; the other 17 are in the lock file for other platforms (`windows*`,
 `wasi`), for a version pin that is never built (`serde_derive` and what it needs) or as an optional dependency that
 nothing switches on (`dispatch2`), and are not compiled here.
 
@@ -61,6 +71,7 @@ Direct dependencies are in bold.
 |---|---|---|---|
 | base64 | 0.23.1 | MIT OR Apache-2.0 | transitive |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | `app` feature only: transitive (the flag types of the bindings) |
+| **block2** | 0.6.2 | MIT | `app` feature only: direct |
 | bytes | 1.12.2 | MIT | transitive |
 | cc | 1.15.0 | MIT OR Apache-2.0 | build time only (compiles the C and assembly parts of `ring`) |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | transitive |
@@ -75,10 +86,12 @@ Direct dependencies are in bold.
 | memchr | 2.8.4 | Unlicense OR MIT | transitive |
 | **objc2** | 0.6.5 | MIT | `app` feature only: direct |
 | **objc2-app-kit** | 0.3.2 | Zlib OR Apache-2.0 OR MIT | `app` feature only: direct |
+| **objc2-avf-audio** | 0.3.2 | Zlib OR Apache-2.0 OR MIT | `app` feature only: direct |
 | **objc2-core-foundation** | 0.3.2 | Zlib OR Apache-2.0 OR MIT | `app` feature only: direct |
 | **objc2-core-graphics** | 0.3.2 | Zlib OR Apache-2.0 OR MIT | `app` feature only: direct |
 | objc2-encode | 4.1.0 | MIT | `app` feature only: transitive |
 | **objc2-foundation** | 0.3.2 | MIT | `app` feature only: direct |
+| **objc2-speech** | 0.3.2 | Zlib OR Apache-2.0 OR MIT | `app` feature only: direct |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | transitive |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | transitive |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | not compiled on macOS |
@@ -124,8 +137,8 @@ Apache-2.0:
 - `subtle`: BSD-3-Clause.
 - `webpki-roots`: CDLA-Permissive-2.0, a permissive data license (the crate is the Mozilla root certificate list).
 - `unicode-ident` (not compiled): MIT OR Apache-2.0, and Unicode-3.0 for its data tables.
-- `objc2-app-kit`, `objc2-core-foundation`, `objc2-core-graphics` (`app` feature), `dispatch2` (not compiled): Zlib OR
-  Apache-2.0 OR MIT.
+- `objc2-app-kit`, `objc2-avf-audio`, `objc2-core-foundation`, `objc2-core-graphics`, `objc2-speech` (`app` feature),
+  `dispatch2` (not compiled): Zlib OR Apache-2.0 OR MIT.
 - `memchr`: Unlicense OR MIT. `wasi` (not compiled): Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
 
 To make this list again after a dependency changes: `cargo metadata --locked --format-version 1`, and

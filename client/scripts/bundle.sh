@@ -7,7 +7,7 @@
 # does not open it, and it installs nothing. The signature is ad hoc: good for running on the machine that built it.
 #
 # The app shows no Dock icon and no menu bar (LSUIElement). The two usage texts are what the system shows when the
-# app first asks for the microphone and for speech recognition; the app does not ask for either yet.
+# app first asks for the microphone and for speech recognition, which it does when voice is first switched on.
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)

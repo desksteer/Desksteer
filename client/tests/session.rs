@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use common::{calls, fake_driver_cmd, fixture, log_file, machine, sse_reply, Endpoint, Reply};
 use desksteer::json::Json;
 use desksteer::panel::{words, Input, Kind, Mode, Press, Speed, HOLD_MS, REST_MS};
-use desksteer::session::{granted, pick_window, setup_rows, Env, Pane, Session, Target, View, POLL_MS};
+use desksteer::session::{granted, pick_window, setup_rows, Allowed, Env, Pane, Session, Target, View, POLL_MS};
 use desksteer::settings::Shortcut;
 
 /// The process the fake Driver lists as the client's own (`fake_driver.DESK`).
@@ -265,17 +265,21 @@ fn an_instruction_during_a_task() {
     assert_eq!(world.acted(), ["click", "click"]);
     assert!(drafts.is_empty());
 
-    // an instruction that comes too late for the task that is finishing is the next task
+    // an instruction that comes too late for the task that is finishing goes back into the field: no task starts by
+    // itself. Return on it is the next task.
     drop(s);
     let world = World::new("said-late", vec![slow("done \"first\"\n", 80), sse_reply("done \"second\"\n", 9)]);
     let mut s = world.session("", "com.apple.calculator");
     s.intent(s.now(), Input::Submit("press 7".into()));
     until(&mut s, &mut drafts, "the first turn", |v| v.note == words::LOOKING);
     s.intent(s.now(), Input::Submit("then press 8".into()));
-    let done = until(&mut s, &mut drafts, "the second task", |v| v.kind == Kind::Done && v.note == "second");
-    assert_eq!(done.waiting, 0);
+    let done = until(&mut s, &mut drafts, "the end of the first task", |v| v.kind == Kind::Done);
+    assert_eq!((done.note.as_str(), done.waiting, done.busy, drafts.as_slice()), ("first", 0, false, &["then press 8".to_string()][..]));
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!((s.poll(s.now()).busy, world.endpoint.requests().len()), (false, 1), "nothing started by itself");
+    s.intent(s.now(), Input::Submit(drafts.pop().unwrap()));
+    until(&mut s, &mut drafts, "the second task", |v| v.kind == Kind::Done && v.note == "second");
     assert!(world.prompt(2).contains("Task: then press 8") && !world.prompt(2).contains("the user says"));
-    assert!(drafts.is_empty());
 }
 
 /// The person uses the computer while a task runs: the task holds still, the command that was about to go is not
@@ -395,7 +399,7 @@ fn missing_settings() {
     assert!(view.note.starts_with("Create ") && view.note.contains("settings.json") && view.note.contains("\"endpoint\" and \"model\""), "{}", view.note);
     assert!(s.settings().is_err());
     assert_eq!(s.deadline(), None);
-    let rows = s.setup(None);
+    let rows = s.setup(Allowed::default());
     assert_eq!((rows[0].name, rows[0].open, rows[0].note.as_str()), (words::SETTINGS_FILE, true, view.note.as_str()));
 
     // asking anyway: not started, the text is kept
@@ -420,7 +424,7 @@ fn missing_settings() {
     let view = s.reload(s.now());
     assert_eq!((view.kind, view.note.as_str()), (Kind::Idle, ""));
     assert_eq!(s.settings().as_ref().map(|s| s.shortcut.clone()), Ok(Shortcut::parse("option+space").unwrap()));
-    assert!(!s.setup(None)[0].open);
+    assert!(!s.setup(Allowed::default())[0].open);
     s.intent(s.now(), Input::Submit("add 7 and 8".into()));
     let done = until(&mut s, &mut drafts, "the end of the task", |v| v.kind == Kind::Done);
     assert_eq!(done.note, "ok");
@@ -429,18 +433,25 @@ fn missing_settings() {
 /// The set-up page: every permission with its state and the page of System Settings that changes it.
 #[test]
 fn the_setup_page() {
-    let rows = setup_rows("~/settings.json", None, Some(true), Some(false), None);
+    let rows = setup_rows("~/settings.json", None, Some(true), Some(false), Allowed::default());
     let line = |i: usize| (rows[i].name, rows[i].state.as_str(), rows[i].pane, rows[i].open);
     assert_eq!(line(0), (words::SETTINGS_FILE, words::SETTINGS_FINE, None, false));
     assert_eq!(line(1), (words::ACCESSIBILITY, words::ALLOWED, Some(Pane::Accessibility), false));
     assert_eq!(line(2), (words::SCREEN_RECORDING, words::NOT_ALLOWED, Some(Pane::ScreenRecording), true));
     assert_eq!(line(3), (words::INPUT_MONITORING, words::NOT_KNOWN, Some(Pane::InputMonitoring), true));
-    assert_eq!(line(4), (words::MICROPHONE, words::LATER, Some(Pane::Microphone), false));
-    assert_eq!(line(5), (words::SPEECH, words::LATER, Some(Pane::Speech), false));
-    assert_eq!(rows[4].note, words::FOR_VOICE);
+    // voice is asked for when the person first presses the microphone: until then nothing is wrong, and nothing is open
+    assert_eq!(line(4), (words::MICROPHONE, words::NOT_ASKED, Some(Pane::Microphone), false));
+    assert_eq!(line(5), (words::SPEECH, words::NOT_ASKED, Some(Pane::Speech), false));
+    assert_eq!((rows[4].note.as_str(), rows[5].note.as_str()), (words::FOR_VOICE, words::FOR_VOICE));
+    // asked, and answered: the page says which of the two is not allowed
+    let rows = setup_rows("~/settings.json", None, Some(true), Some(true), Allowed { watching: Some(true), microphone: Some(true), speech: Some(false) });
+    let line = |i: usize| (rows[i].name, rows[i].state.as_str(), rows[i].pane, rows[i].open);
+    assert_eq!(line(4), (words::MICROPHONE, words::ALLOWED, Some(Pane::Microphone), false));
+    assert_eq!(line(5), (words::SPEECH, words::NOT_ALLOWED, Some(Pane::Speech), true));
+    let rows = setup_rows("~/settings.json", None, Some(true), Some(false), Allowed::default());
     assert!(rows[1].note.contains("Cua Driver") && rows[2].note.contains("Cua Driver") && rows[3].note.contains("Desksteer"));
     // the app may not watch the mouse and the keys: it works all the same, and says what is off
-    let rows = setup_rows("~/settings.json", Some("it is missing"), None, None, Some(false));
+    let rows = setup_rows("~/settings.json", Some("it is missing"), None, None, Allowed { watching: Some(false), ..Allowed::default() });
     assert!(rows[3].note.ends_with(words::PAUSE_OFF) && rows[3].state == words::NOT_ALLOWED);
     assert_eq!((rows[0].note.as_str(), rows[0].open), ("it is missing", true));
     for pane in [Pane::Accessibility, Pane::ScreenRecording, Pane::InputMonitoring, Pane::Microphone, Pane::Speech] {
@@ -457,16 +468,17 @@ fn the_setup_page() {
     // asked through the session: the answer comes with a poll
     let world = World::new("permissions", vec![]);
     let mut s = world.session("", "com.apple.calculator");
-    assert_eq!(s.setup(Some(true))[1].state, words::NOT_KNOWN);
+    let watching = Allowed { watching: Some(true), ..Allowed::default() };
+    assert_eq!(s.setup(watching)[1].state, words::NOT_KNOWN);
     s.check_permissions();
     assert!(s.deadline().is_some(), "an answer is waited for");
     let give_up = Instant::now() + Duration::from_secs(20);
-    while s.setup(Some(true))[1].state == words::NOT_KNOWN {
+    while s.setup(watching)[1].state == words::NOT_KNOWN {
         assert!(Instant::now() < give_up);
         s.poll(s.now());
         std::thread::sleep(Duration::from_millis(5));
     }
-    let rows = s.setup(Some(true));
+    let rows = s.setup(watching);
     assert_eq!((rows[1].state.as_str(), rows[2].state.as_str(), rows[3].state.as_str()), (words::ALLOWED, words::NOT_ALLOWED, words::ALLOWED));
     assert_eq!((world.tools(), s.deadline()), (vec!["check_permissions".to_string()], None));
 }

@@ -10,7 +10,8 @@
 //!
 //! The rest has no counterpart in the prototype. [`panel`] is the logic of the floating window, as a state machine
 //! without a window; [`session`] joins it to the loop on a worker thread; [`settings`] reads the app's settings file;
-//! [`screen`] is the arithmetic of places on the screen. The window itself is the `desksteer-app` binary, built only
+//! [`screen`] is the arithmetic of places on the screen; [`voice`] is what speech
+//! becomes, without a microphone. The window itself is the `desksteer-app` binary, built only
 //! with the `app` feature.
 
 pub mod agent_loop;
@@ -25,3 +26,4 @@ pub mod screen;
 pub mod session;
 pub mod settings;
 pub mod text;
+pub mod voice;
