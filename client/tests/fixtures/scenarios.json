@@ -80,5 +80,57 @@
       "press cmd+c\n",
       "press cmd+c\n"
     ]
+  },
+  {
+    "name": "type_into",
+    "about": "type #id \"text\": the text is typed only when the click on the element was sent",
+    "bundle": "com.apple.calculator",
+    "task": "enter numbers",
+    "replies": [
+      "type #ab \"one\"\ntype #zz \"two\"\ntype #AY \"three\"\ntype #af \"4\"\ntype #ag\ntype #ay 'six'\nclick #af\n",
+      "type #ab \"7\"\n",
+      "done \"nothing typed\"\n"
+    ]
+  },
+  {
+    "name": "type_into_read_only",
+    "about": "type #id \"text\" under a read-only policy: the click on a row is sent, the typing is refused as usual",
+    "bundle": "com.apple.systempreferences",
+    "task": "name the unit",
+    "replies": [
+      "type #ar \"x\"\ntype #af \"y\"\n",
+      "done"
+    ]
+  },
+  {
+    "name": "type_into_stop",
+    "about": "the stop flag is raised between two type #id commands",
+    "bundle": "com.apple.calculator",
+    "task": "enter 4 and 5",
+    "stop_after_commands": 2,
+    "replies": [
+      "type #af \"4\"\ntype #ag \"5\"\n"
+    ]
+  },
+  {
+    "name": "toolcall_rejected",
+    "about": "tool calls that parse to a rejection: the feedback reads like that of a plain line",
+    "bundle": "com.apple.calculator",
+    "task": "press plus",
+    "replies": [
+      "<function=press>\n<parameter=key>\n+\n</parameter>\n</function>\npress +\n<tool_call>\n<function=hotkey>\n<parameter=keys>\na+b+c+d+e\n  f\n</parameter>\n</function>\n</tool_call>\n",
+      "done"
+    ]
+  },
+  {
+    "name": "about",
+    "about": "the machine's serial number and hardware UUID in rows, names, values, window changes, hit names, the task and the model's own lines",
+    "bundle": "com.apple.calculator",
+    "task": "check that the unit {serial} ({uuid}) is shown",
+    "replies": [
+      "click #ar\nclick #at\nclick #av\nclick #au\nclick 500 713\nclick #ax\n",
+      "type \"{serial}\"\ntype {uuid}\ntype \"{uuid} and more\"\ntype #ay \"{uuid}\"\npress {uuid}+a+b+c+d\n",
+      "done \"the unit {serial} is shown\"\n"
+    ]
   }
 ]

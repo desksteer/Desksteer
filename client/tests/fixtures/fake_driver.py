@@ -7,6 +7,7 @@ It speaks the same JSON-RPC over stdio and answers from a canned, invented calcu
 
 Every tool call is appended to FILE as one JSON line {"tool": ..., "args": {...}}, so a test can check what was sent.
 The window keeps one piece of state, the number of actions it has received; the display shows that number.
+Some rows show an invented serial number and hardware UUID (MACHINE): the client is told to treat them as its machine's.
 
 `Fake` can also be used in-process (see expected.py), which is how the expected records of the loop tests are made.
 """
@@ -14,6 +15,10 @@ import base64
 import json
 import sys
 
+# Invented identifiers. The tests hand them to the client as "this machine's" serial number and hardware UUID; the
+# window below shows them, and no text that goes to the model may contain them.
+SERIAL, UUID = "ZK7Q2W9XLM4T", "0A1B2C3D-0000-4000-8000-00000000F00D"
+MACHINE = (SERIAL, UUID)
 JPEG = b"\xff\xd8 not a real picture \xff\xd9"
 WINDOWS = [
     {"pid": 4242, "window_id": 77, "app_name": "Calculator", "title": "Calculator", "layer": 0, "bounds": {"x": 200, "y": 120, "width": 240, "height": 400}},
@@ -38,6 +43,14 @@ ELEMENTS = [
     {"element_index": 14, "role": "AXRow", "frame": {"x": 210, "y": 375, "w": 220, "h": 20}, "parent_index": 4, "depth": 2},
     {"element_index": 15, "role": "AXStaticText", "value": "Memory", "frame": {"x": 210, "y": 375, "w": 110, "h": 20}, "parent_index": 14, "depth": 3},
     {"element_index": 16, "role": "AXStaticText", "value": "MR", "frame": {"x": 320, "y": 375, "w": 110, "h": 20}, "parent_index": 14, "depth": 3},
+    {"element_index": 17, "role": "AXRow", "frame": {"x": 210, "y": 400, "w": 220, "h": 20}, "parent_index": 4, "depth": 2},
+    {"element_index": 18, "role": "AXStaticText", "value": "About", "frame": {"x": 210, "y": 400, "w": 60, "h": 20}, "parent_index": 17, "depth": 3},
+    {"element_index": 19, "role": "AXStaticText", "value": "Unit " + SERIAL, "frame": {"x": 270, "y": 400, "w": 160, "h": 20}, "parent_index": 17, "depth": 3},
+    {"element_index": 20, "role": "AXStaticText", "title": "Build", "value": SERIAL + "-b2", "frame": {"x": 210, "y": 425, "w": 220, "h": 20}, "parent_index": 4, "depth": 2},
+    {"element_index": 21, "role": "AXRow", "frame": {"x": 210, "y": 450, "w": 220, "h": 20}, "parent_index": 4, "depth": 2},
+    {"element_index": 22, "role": "AXStaticText", "value": "About this invented calculator and its maker", "frame": {"x": 210, "y": 450, "w": 150, "h": 20}, "parent_index": 21, "depth": 3},
+    {"element_index": 23, "role": "AXStaticText", "value": SERIAL, "frame": {"x": 360, "y": 450, "w": 70, "h": 20}, "parent_index": 21, "depth": 3},
+    {"element_index": 24, "role": "AXButton", "title": "Stuck", "parent_index": 4, "depth": 2},
 ]
 TREE = """- [0] AXWindow "Calculator" [id=main]
   - [1] AXButton (close button) [actions=AXPress]
@@ -54,6 +67,15 @@ TREE = """- [0] AXWindow "Calculator" [id=main]
     - [14] AXRow
       - [15] AXStaticText = "Memory"
       - [16] AXStaticText = "MR"
+    - [17] AXRow
+      - [18] AXStaticText = "About"
+      - [19] AXStaticText = "Unit {serial}"
+      - AXStaticText = "Hardware UUID {uuid}"
+    - [20] AXStaticText "Build" = "{serial}-b2"
+    - [21] AXRow
+      - [22] AXStaticText = "About this invented calculator and its maker"
+      - [23] AXStaticText = "{serial}"
+    - [24] AXButton "Stuck" [actions=AXPress]
   - [10] AXMenuBar
     - [11] AXMenuBarItem "File"
 """
@@ -86,16 +108,17 @@ class Fake:
                 return {"code": "window_not_found", "reason": "no window with this id"}, None
             if "since" in a:
                 changed = self.actions != self.seen
-                diff = "1 change\n  ~ AXStaticText = \"%d\"   [id=display] [actions=AXShowMenu]\n  ~ [10] AXMenuBar\n" % self.actions if changed else ""
+                diff = ("2 changes\n  ~ AXStaticText = \"%d\"   [id=display] [actions=AXShowMenu]\n  ~ [10] AXMenuBar\n  ~ [19] AXStaticText = \"Unit %s\"\n"
+                        % (self.actions, SERIAL) if changed else "")
                 return {"since_status": "diff", "tree_diff": diff}, None
             self.reads, self.seen = self.reads + 1, self.actions
-            sc = {"snapshot_id": "s%d" % self.reads, "elements": ELEMENTS, "tree_markdown": TREE.format(display=self.actions),
+            sc = {"snapshot_id": "s%d" % self.reads, "elements": ELEMENTS, "tree_markdown": TREE.format(display=self.actions, serial=SERIAL, uuid=UUID),
                   "window_bounds": {"x": 200, "y": 120, "w": 240, "h": 400}}
             if a.get("include_screenshot") is not False:
                 sc.update(screenshot_width=240, screenshot_height=400)
             return sc, None
         if name in ("click", "double_click"):
-            if str(a.get("element_token", "")).endswith(":12"):
+            if str(a.get("element_token", "")).endswith((":12", ":24")):   # 24 has no frame: the client cannot fall back to a point
                 return {"code": "no_action", "effect": "refused", "reason": "the element takes no press action"}, None
         if name == "type_text":
             return {"code": "no_focused_text_input", "reason": "no text field has the focus"}, None

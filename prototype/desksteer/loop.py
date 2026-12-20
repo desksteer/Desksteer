@@ -12,7 +12,7 @@ import re
 import time
 
 from . import grammar
-from .driver import Driver, Win, failed, index_of, kind_of
+from .driver import Driver, Win, failed, hide, index_of, kind_of
 from .engine import Engine, ask
 from .policy import Policy
 
@@ -100,9 +100,15 @@ def watch(drv: Driver, win: Win, base: set, titles: list[str] | None = None) -> 
     return ""
 
 
-def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: str, titles: list[str] | None = None, on_event=None) -> dict:
-    """Drive one window until the model writes done, the turns or the time run out, or the watch stops the task."""
+def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: str, titles: list[str] | None = None, on_event=None, should_stop=None) -> dict:
+    """Drive one window until the model writes done, the turns or the time run out, the watch stops the task, or the user does.
+
+    on_event(kind, data) is called with "turn" (a window read is about to be sent to the model), "command" (a command was sent or refused),
+    "reply" (the model's turn is over) and "end". should_stop() is asked before every turn and before every command; once it returns
+    True nothing more is sent to the desktop.
+    """
     say = on_event or (lambda *_: None)
+    halt = should_stop or (lambda: False)
     base = {(w["app_name"], w.get("title")) for w in drv.windows()}
     system = grammar.system_prompt(PER_TURN)
     hist, fb, turns = [], [], []
@@ -112,6 +118,9 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
     for n in range(1, TURNS + 1):
         if ep() > SECONDS * 1000:
             st["stop"] = "time"
+            break
+        if halt():
+            st["stop"] = "stopped"
             break
         t0 = time.perf_counter()
         if n > 1:
@@ -125,15 +134,23 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
             break
         read_ms = round((time.perf_counter() - t0) * 1000, 1)
         rows = win.rows()
-        body = eng.body(system, grammar.user_text(instruction, w, h, hist, fb, n, TURNS, rows), jpeg)
+        # the last check on what the model reads: the machine's serial number and UUID are replaced wherever they turn up
+        body = eng.body(system, hide(grammar.user_text(instruction, w, h, hist, fb, n, TURNS, rows), win.hidden), jpeg)
+        say("turn", {"turn": n, "read_ms": read_ms, "elements": rows.count("\n") + 1 if rows else 0})
         cmds = []
-        st["acted"], st["tc"], st["last"] = False, None, None
+        st["acted"], st["tc"], st["last"], st["sent"] = False, None, None, None
 
         def run(c, ln: str, ms, token=None) -> bool:
+            """send one command; st["sent"] says afterwards whether it reached the desktop (None: the user stopped the task)"""
             got = ms()
+            shown = hide(ln.strip(), win.hidden)             # the line as it is fed back to the model: hidden before it is cut to length
+            st["sent"] = None if halt() else False
+            if st["sent"] is None:                                       # the user pressed stop: read the rest of the reply, send nothing
+                cmds.append({"line": ln[:200], "kind": "not_sent", "why": "stopped", "got_ms": got})
+                return True
             if c[0] == "reject":
                 cmds.append({"line": ln[:200], "kind": "reject", "why": c[1], "got_ms": got})
-                fb.append(f"rejected: {ln.strip()[:80]} ({c[1]})")
+                fb.append(f"rejected: {shown[:80]} ({c[1]})")
                 return True
             if c[0] == "done":
                 if st["acted"]:
@@ -142,19 +159,21 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
                     return True
                 st["done"] = c[1][0]
                 cmds.append({"line": ln[:200], "kind": "done", "got_ms": got})
+                say("command", cmds[-1])
                 return True
             why, hitname = execute(win, policy, c, w, h, token)
+            why = hide(why, win.hidden)                      # a Driver's reason is cut to length below: hide first
             row = {"line": ln[:200], "kind": c[0], "args": c[1], "got_ms": got, "exec_ms": round(ms() - got, 1)}
             if hitname:
                 row["hit"] = hitname
-                fb.append(f"{ln.strip()[:40]} -> {hitname}")
+                fb.append(f"{shown[:40]} -> {hitname}")
             if why:
                 row["kind"], row["why"] = "reject", why
-                fb.append(f"not sent: {ln.strip()[:40]} ({why[:140]})")
+                fb.append(f"not sent: {shown[:40]} ({why[:140]})")
                 st["refused"] += 1
             else:
-                hist.append(ln.strip()[:120] + (f" ({hitname})" if hitname else ""))
-                st["last"] = c
+                hist.append(shown[:120] + (f" ({hitname})" if hitname else ""))
+                st["last"], st["sent"] = c, True
                 if c[0] in grammar.UI:
                     st["acted"] = True
                     st["actions"] += 1
@@ -171,6 +190,15 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
                 ok = run(("click" if v == "type" else v, []), f"click #{m[2]}" if v == "type" else s, ms, token=index_of(m[2].lower()))
                 if v == "type":
                     t = grammar.unquote(m[3])
+                    if t and st["sent"] is None:             # the user pressed stop before the click
+                        cmds.append({"line": f'type "{t}"'[:200], "kind": "not_sent", "why": "stopped", "got_ms": ms()})
+                        return True
+                    if t and not st["sent"]:                 # the click was refused or failed: the text is NOT typed
+                        row = {"line": f'type "{t}"'[:200], "kind": "reject", "args": [t], "why": f"not typed: the click on #{m[2].lower()} was not sent", "got_ms": ms()}
+                        fb.append(f"not sent: {hide(row['line'], win.hidden)[:40]} ({row['why']})")
+                        cmds.append(row)
+                        say("command", row)
+                        return True                          # with its click the pair counts as one command
                     return run(("type", [t]) if t else ("reject", "type: needs quoted text"), f'type "{t}"' if t else s, ms)
                 return ok
             c = grammar.parse(s)
@@ -188,8 +216,7 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
             if st["last"] is not None and c[0] == st["last"][0] and c[1] == st["last"][1]:
                 cmds.append({"line": ("<function=" + " ".join(buf))[:200], "kind": "repeat", "got_ms": ms()})
                 return False
-            arg = f'"{c[1][0]}"' if c[0] in ("type", "done") else " ".join(f"{x:g}" if isinstance(x, float) else str(x) for x in c[1])
-            return run(c, f"{c[0]} {arg}", ms)
+            return run(c, grammar.toolcall_line(buf, c), ms)
 
         def on_line(ln: str, ms) -> bool:
             if st["done"] is not None:
@@ -220,9 +247,12 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
             break
         rec.update(turn=n, read_ms=read_ms, jpeg_bytes=len(jpeg) if jpeg else 0, img=[w, h], rows=rows.count("\n") + 1 if rows else 0, cmds=cmds)
         turns.append(rec)
-        say("turn", rec)
+        say("reply", {"turn": n, "first_token_ms": rec.get("first_token_ms"), "end_ms": rec.get("end_ms"), "commands": len(cmds)})
         if st["done"] is not None:
             st["stop"] = "done"
+            break
+        if halt():
+            st["stop"] = "stopped"
             break
         if not any(c["kind"] in grammar.UI | {"wait"} for c in cmds):
             fb.append(f"turn {n}: no command was executed")
@@ -231,5 +261,6 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
         if stop:
             st["stop"] = stop
             break
+    say("end", {"stop": st["stop"], "done_said": st["done"], "actions": st["actions"], "refused": st["refused"], "first_action_ms": st["first"], "wall_ms": ep()})
     return {"stop": st["stop"], "turns": turns, "n_turns": len(turns), "actions": st["actions"], "refused": st["refused"], "first_action_ms": st["first"],
             "wall_ms": ep(), "done_said": st["done"]}

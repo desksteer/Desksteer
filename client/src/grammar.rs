@@ -379,9 +379,8 @@ fn parameters(body: &str) -> Vec<(&str, &str)> {
     out
 }
 
-/// The model's tool-call spelling -> a parsed command, or `None`. `buf[0]` is the function name, the rest is what
-/// followed it, line by line.
-pub fn from_toolcall(buf: &[String]) -> Option<Parsed> {
+/// Name, numbers and first text of a tool call. `buf[0]` is the function name, the rest is what followed it, line by line.
+fn toolcall_parts(buf: &[String]) -> Option<(String, Vec<f64>, String)> {
     let lower = buf.first()?.to_lowercase();
     let name = match lower.as_str() {
         "left_click" => "click",
@@ -400,6 +399,14 @@ pub fn from_toolcall(buf: &[String]) -> Option<Parsed> {
         nums.extend(numbers(v));
     }
     let text = pv.iter().map(|(_, v)| *v).find(|v| !strip(v).is_empty()).unwrap_or("");
+    Some((name.to_string(), nums, text.to_string()))
+}
+
+/// The model's tool-call spelling -> a parsed command, or `None`. `buf[0]` is the function name, the rest is what
+/// followed it, line by line.
+pub fn from_toolcall(buf: &[String]) -> Option<Parsed> {
+    let (name, nums, text) = toolcall_parts(buf)?;
+    let (name, text) = (name.as_str(), text.as_str());
     match name {
         "click" | "double" if nums.len() >= 2 => Some(Command::nums(Kind::from_name(name)?, nums[..2].to_vec())),
         "scroll" if nums.len() >= 4 => Some(Command::nums(Kind::Scroll, nums[..4].to_vec())),
@@ -411,8 +418,9 @@ pub fn from_toolcall(buf: &[String]) -> Option<Parsed> {
     }
 }
 
-/// The line a tool call stands for, as the Python loop writes it into its records and its feedback.
-pub fn toolcall_line(c: &Parsed) -> String {
+/// The plain command line a tool call stands for: what is recorded and fed back for it. `buf` is the tool call `c`
+/// was parsed from.
+pub fn toolcall_line(buf: &[String], c: &Parsed) -> String {
     match c {
         Parsed::Command(cmd) if matches!(cmd.kind, Kind::Type | Kind::Done) => format!("{} \"{}\"", cmd.kind.name(), cmd.args[0].text()),
         Parsed::Command(cmd) => {
@@ -426,9 +434,11 @@ pub fn toolcall_line(c: &Parsed) -> String {
                 .collect();
             format!("{} {}", cmd.kind.name(), args.join(" "))
         }
-        // The Python joins "the arguments" with spaces; for a rejection the argument is the reason string, so its
-        // characters come out separated by spaces. Kept as it is, because the line goes into the feedback.
-        Parsed::Reject(why) => format!("reject {}", why.chars().map(String::from).collect::<Vec<_>>().join(" ")),
+        // only a key press can be rejected: the line the parser was given, on one line
+        Parsed::Reject(_) => {
+            let (name, _, text) = toolcall_parts(buf).unwrap_or_default();
+            format!("{name} {text}").split(is_space).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+        }
     }
 }
 

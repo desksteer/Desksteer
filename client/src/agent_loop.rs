@@ -11,7 +11,7 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use crate::driver::{failed, index_of, kind_of, Driver, Win};
+use crate::driver::{failed, hide, index_of, kind_of, Driver, Win};
 use crate::engine::{ask, Engine};
 use crate::grammar::{self, Arg, Command, Kind, Parsed};
 use crate::json::{py_eq, Json};
@@ -272,6 +272,8 @@ struct Turn<'a> {
     tc: Option<Vec<String>>,
     /// the last command that was sent in this turn
     last: Option<Command>,
+    /// whether the last line given to `run` reached the desktop (`None`: the user stopped the task)
+    sent: Option<bool>,
 }
 
 impl Turn<'_> {
@@ -284,9 +286,13 @@ impl Turn<'_> {
         self.cmds.push(row);
     }
 
+    /// Send one command; `self.sent` says afterwards whether it reached the desktop.
     fn run(&mut self, c: &Parsed, line: &str, ms: Ms, token: Option<i64>) -> Result<bool, String> {
         let got = ms();
-        if (self.should_stop)() {
+        // the line as it is fed back to the model: hidden before it is cut to length
+        let shown = hide(strip(line), &self.win.hidden);
+        self.sent = if (self.should_stop)() { None } else { Some(false) };
+        if self.sent.is_none() {
             // the user pressed stop: read the rest of the reply, send nothing
             self.note(line, "not_sent", Some("stopped"), got);
             return Ok(true);
@@ -294,7 +300,7 @@ impl Turn<'_> {
         let c = match c {
             Parsed::Reject(why) => {
                 self.note(line, "reject", Some(why), got);
-                self.task.fb.push(format!("rejected: {} ({})", head(strip(line), 80), why));
+                self.task.fb.push(format!("rejected: {} ({})", head(&shown, 80), why));
                 return Ok(true);
             }
             Parsed::Command(c) => c,
@@ -311,6 +317,7 @@ impl Turn<'_> {
             return Ok(true);
         }
         let (why, hitname) = execute(self.drv, self.win, self.policy, c, self.w, self.h, token)?;
+        let why = hide(&why, &self.win.hidden); // a Driver's reason is cut to length below: hide first
         let mut row = Json::obj([
             ("line", Json::from(head(line, 200))),
             ("kind", Json::from(c.kind.name())),
@@ -320,17 +327,18 @@ impl Turn<'_> {
         ]);
         if !hitname.is_empty() {
             row.set("hit", Json::from(hitname.as_str()));
-            self.task.fb.push(format!("{} -> {}", head(strip(line), 40), hitname));
+            self.task.fb.push(format!("{} -> {}", head(&shown, 40), hitname));
         }
         if !why.is_empty() {
             row.set("kind", Json::from("reject"));
             row.set("why", Json::from(why.as_str()));
-            self.task.fb.push(format!("not sent: {} ({})", head(strip(line), 40), head(&why, 140)));
+            self.task.fb.push(format!("not sent: {} ({})", head(&shown, 40), head(&why, 140)));
             self.task.refused += 1;
         } else {
             let hit = if hitname.is_empty() { String::new() } else { format!(" ({hitname})") };
-            self.task.hist.push(format!("{}{}", head(strip(line), 120), hit));
+            self.task.hist.push(format!("{}{}", head(&shown, 120), hit));
             self.last = Some(c.clone());
+            self.sent = Some(true);
             if c.kind.is_ui() {
                 self.acted = true;
                 self.task.actions += 1;
@@ -352,15 +360,36 @@ impl Turn<'_> {
             if verb != "type" {
                 return self.run(&click, s, ms, Some(token));
             }
-            // `type #id "text"`: click the element, then type. As in the prototype the text is typed even when the
-            // click was refused, and the two commands count as one against the turn's limit.
+            // `type #id "text"`: click the element, then type. The pair counts as one command against the turn's limit.
             self.run(&click, &format!("click #{code}"), ms, Some(token))?;
-            return match grammar::unquote(rest) {
-                Some(t) if !t.is_empty() => {
+            let text = grammar::unquote(rest).filter(|t| !t.is_empty());
+            return match (text, self.sent) {
+                (Some(t), Some(true)) => {
                     let line = format!("type \"{t}\"");
                     self.run(&Parsed::Command(Command { kind: Kind::Type, args: vec![Arg::Text(t)] }), &line, ms, None)
                 }
-                _ => self.run(&Parsed::Reject("type: needs quoted text".to_string()), s, ms, None),
+                (Some(t), None) => {
+                    // the user pressed stop before the click
+                    self.note(&format!("type \"{t}\""), "not_sent", Some("stopped"), ms());
+                    Ok(true)
+                }
+                (Some(t), Some(false)) => {
+                    // the click was refused or failed: the text is NOT typed
+                    let line = format!("type \"{t}\"");
+                    let why = format!("not typed: the click on #{} was not sent", code.to_lowercase());
+                    self.task.fb.push(format!("not sent: {} ({})", head(&hide(head(&line, 200), &self.win.hidden), 40), why));
+                    let row = Json::obj([
+                        ("line", Json::from(head(&line, 200))),
+                        ("kind", Json::from("reject")),
+                        ("args", Json::arr([Json::from(t.as_str())])),
+                        ("why", Json::from(why.as_str())),
+                        ("got_ms", Json::from(ms())),
+                    ]);
+                    (self.on_event)("command", &row);
+                    self.cmds.push(row);
+                    Ok(true)
+                }
+                (None, _) => self.run(&Parsed::Reject("type: needs quoted text".to_string()), s, ms, None),
             };
         }
         match grammar::parse(s) {
@@ -386,7 +415,7 @@ impl Turn<'_> {
                 self.note(&line, "repeat", None, ms());
                 Ok(false)
             }
-            Some(c) => self.run(&c, &grammar::toolcall_line(&c), ms, None),
+            Some(c) => self.run(&c, &grammar::toolcall_line(&buf, &c), ms, None),
         }
     }
 
@@ -468,7 +497,9 @@ pub fn run_task(
         let read_ms = round1(t0.elapsed().as_secs_f64() * 1000.0);
         let rows = win.rows();
         let n_rows = if rows.is_empty() { 0 } else { rows.matches('\n').count() + 1 };
-        let body = eng.body(&system, &grammar::user_text(instruction, &w.py_str(), &h.py_str(), &task.hist, &task.fb, n, TURNS, &rows), jpeg.as_deref());
+        // the last check on what the model reads: the machine's serial number and UUID are replaced wherever they turn up
+        let text = hide(&grammar::user_text(instruction, &w.py_str(), &h.py_str(), &task.hist, &task.fb, n, TURNS, &rows), &win.hidden);
+        let body = eng.body(&system, &text, jpeg.as_deref());
         on_event("turn", &Json::obj([("turn", Json::from(n)), ("read_ms", Json::from(read_ms)), ("elements", Json::from(n_rows))]));
         let mut turn = Turn {
             drv: &mut *drv,
@@ -483,6 +514,7 @@ pub fn run_task(
             acted: false,
             tc: None,
             last: None,
+            sent: None,
         };
         let asked = ask(eng, &body, PER_TURN, &mut |line: &str, ms: &dyn Fn() -> f64| turn.on_line(line, ms)).and_then(|rec| {
             if turn.tc.is_some() && turn.task.done.is_none() {

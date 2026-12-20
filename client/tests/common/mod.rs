@@ -194,6 +194,29 @@ pub fn call_lines(log: &std::path::Path) -> Vec<String> {
     calls(log).iter().map(|c| format!("{} {}", c.str_at("tool").unwrap_or("?"), c.get("args").unwrap_or(&Json::Null).dumps(false))).collect()
 }
 
+/// The invented serial number and hardware UUID the fake Driver's window shows (`fake_driver.MACHINE`). The tests
+/// give them to the client as the machine's; the real ones are never looked up by the library tests.
+pub fn machine() -> Vec<String> {
+    expected().get("machine").expect("machine").items().iter().map(Json::py_str).collect()
+}
+
+/// What no request to the model may contain: the invented identifiers, the start of each, and the value of the row
+/// that is hidden by its name.
+pub fn secret() -> Vec<String> {
+    expected().get("secret").expect("secret").items().iter().map(Json::py_str).collect()
+}
+
+/// The fake Driver, started with the invented identifiers as the strings to hide.
+pub fn fake_driver(log: &std::path::Path) -> Driver {
+    Driver::with_hidden(Some(&fake_driver_cmd(log)), machine()).expect("the fake Driver starts")
+}
+
+/// A task or a reply of scenarios.json with the invented identifiers in place of `{serial}` and `{uuid}`.
+pub fn fill(text: &str) -> String {
+    let ids = machine();
+    text.replace("{serial}", &ids[0]).replace("{uuid}", &ids[1])
+}
+
 /// What `tests/fixtures/expected.py` wrote: the Python prototype's answers.
 pub fn expected() -> Json {
     Json::parse(include_str!("../fixtures/expected.json")).expect("expected.json")
@@ -229,6 +252,8 @@ pub fn norm(record: &Json) -> Json {
 pub struct Ran {
     pub events: Vec<Json>,
     pub prompts: Vec<String>,
+    /// every request body the endpoint received, whole
+    pub bodies: Vec<String>,
     pub calls: Vec<Json>,
     pub result: TaskResult,
     pub drops: u32,
@@ -277,9 +302,9 @@ impl Ran {
 pub fn run_scenario(name: &str) -> Ran {
     let sc = scenario(name);
     let log = log_file(&format!("scenario-{name}"));
-    let endpoint = Endpoint::serve(sc.get("replies").unwrap().items().iter().map(|r| sse_reply(r.as_str().unwrap(), 5)).collect());
-    let mut drv = Driver::new(Some(&fake_driver_cmd(&log))).expect("the fake Driver starts");
-    let mut win = Win::new(&drv.windows().unwrap()[0]).unwrap();
+    let endpoint = Endpoint::serve(sc.get("replies").unwrap().items().iter().map(|r| sse_reply(&fill(r.as_str().unwrap()), 5)).collect());
+    let mut drv = fake_driver(&log);
+    let mut win = Win::new(&drv.windows().unwrap()[0], &drv.hidden).unwrap();
     let mut eng = engine(&endpoint);
     let policy = policy_for(sc.str_at("bundle").unwrap());
     let stop_after = sc.get("stop_after_commands").and_then(Json::as_i64);
@@ -290,7 +315,7 @@ pub fn run_scenario(name: &str) -> Ran {
         &mut drv,
         &mut win,
         &policy,
-        sc.str_at("task").unwrap(),
+        &fill(sc.str_at("task").unwrap()),
         None,
         &mut |kind, data| {
             let mut event = Json::obj([("event", Json::from(kind))]);
@@ -315,7 +340,8 @@ pub fn run_scenario(name: &str) -> Ran {
             content.last().unwrap().str_at("text").unwrap().to_string()
         })
         .collect();
-    let ran = Ran { events, prompts, calls: calls(&log), result, drops: eng.drops };
+    let bodies = endpoint.requests().iter().map(|r| String::from_utf8_lossy(&r.body).into_owned()).collect();
+    let ran = Ran { events, prompts, bodies, calls: calls(&log), result, drops: eng.drops };
     let _ = std::fs::remove_file(&log);
     ran
 }

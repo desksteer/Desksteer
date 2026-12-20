@@ -257,10 +257,14 @@ const TOOLCALLS: &[(&[&str], &str, &str)] = &[
     (&["press", "<parameter=key>cmd+a</parameter>"], "[\"press\", [\"Meta+a\"]]", "press Meta+a"),
     (&["key", "<parameter=key>Enter</parameter>"], "[\"press\", [\"Enter\"]]", "press Enter"),
     (&["hotkey", "<parameter=keys>cmd + shift + z</parameter>"], "[\"press\", [\"Meta+Shift+z\"]]", "press Meta+Shift+z"),
-    (&["press", "<parameter=key>", "+", "</parameter>"], "[\"reject\", \"press: needs KEY\"]", "reject p r e s s :   n e e d s   K E Y"),
-    (&["press", "<parameter=key>a+b+c+d+e</parameter>"], "[\"reject\", \"press: needs KEY\"]", "reject p r e s s :   n e e d s   K E Y"),
+    (&["press", "<parameter=key>", "+", "</parameter>"], "[\"reject\", \"press: needs KEY\"]", "press +"),
+    (&["press", "<parameter=key>a+b+c+d+e</parameter>"], "[\"reject\", \"press: needs KEY\"]", "press a+b+c+d+e"),
     (&["press", "<parameter=key></parameter>"], "null", ""),
     (&["press", "<parameter=key>x</think>done</parameter>"], "[\"done\", [\"\"]]", "done \"\""),
+    (&["key", "<parameter=a></parameter><parameter=key> + </parameter>"], "[\"reject\", \"press: needs KEY\"]", "press +"),
+    (&["press", "<parameter=key>", "a+b+c+d+e", "  f", "</parameter>"], "[\"reject\", \"press: needs KEY\"]", "press a+b+c+d+e f"),
+    (&["Hotkey", "<parameter=keys>", "+", "", "\t+", "</parameter>"], "[\"reject\", \"press: needs KEY\"]", "press + +"),
+    (&["press", "<parameter=key>a  +\u{1f} b\u{a0}+c+d+e</parameter>"], "[\"reject\", \"press: needs KEY\"]", "press a + b +c+d+e"),
     (&["done", ""], "[\"done\", [\"\"]]", "done \"\""),
     (&["finish", "<parameter=summary>all good</parameter>"], "[\"done\", [\"all good\"]]", "done \"all good\""),
     (&["Done", "<parameter=summary>", "two", "lines", "</parameter>"], "[\"done\", [\"two\\nlines\"]]", "done \"two\nlines\""),
@@ -300,12 +304,12 @@ fn lines_parse_as_in_the_prototype() {
 
 #[test]
 fn tool_calls_parse_as_in_the_prototype() {
-    assert_eq!(TOOLCALLS.len(), 31);
+    assert_eq!(TOOLCALLS.len(), 35);
     for (buf, expected, line) in TOOLCALLS {
         let buf: Vec<String> = buf.iter().map(|s| s.to_string()).collect();
         let parsed = from_toolcall(&buf);
         assert_eq!(json(parsed.as_ref().map(|p| p.to_json())), *expected, "tool call: {buf:?}");
-        assert_eq!(parsed.as_ref().map(toolcall_line).unwrap_or_default(), *line, "tool call: {buf:?}");
+        assert_eq!(parsed.as_ref().map(|p| toolcall_line(&buf, p)).unwrap_or_default(), *line, "tool call: {buf:?}");
     }
 }
 

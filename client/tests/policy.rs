@@ -2,13 +2,13 @@
 
 mod common;
 
-use desksteer::driver::{Driver, Win};
+use desksteer::driver::Win;
 use desksteer::json::Json;
 use desksteer::policy::{policy_for, Key};
 
 /// A window with a few invented elements; no Driver is involved.
 fn window() -> Win {
-    let mut win = Win::new(&Json::parse(r#"{"pid": 1, "window_id": 2, "app_name": "Example", "bounds": {"x": 0, "y": 0, "width": 400, "height": 300}}"#).unwrap()).unwrap();
+    let mut win = Win::new(&Json::parse(r#"{"pid": 1, "window_id": 2, "app_name": "Example", "bounds": {"x": 0, "y": 0, "width": 400, "height": 300}}"#).unwrap(), &[]).unwrap();
     win.els = Json::parse(
         r#"[
         {"element_index": 0, "role": "AXWindow", "title": "Example"},
@@ -160,13 +160,13 @@ fn answers_match_the_prototype() {
         assert_eq!(policy.typing(), want.get("typing").and_then(|t| t.str_at(app)).unwrap());
     }
     let log = common::log_file("policy");
-    let mut drv = Driver::new(Some(&common::fake_driver_cmd(&log))).unwrap();
-    let mut win = Win::new(&drv.windows().unwrap()[0]).unwrap();
+    let mut drv = common::fake_driver(&log);
+    let mut win = Win::new(&drv.windows().unwrap()[0], &drv.hidden).unwrap();
     win.observe(&mut drv, true).unwrap();
     for app in APPS {
         let policy = policy_for(app);
         let clicks = want.get("window").and_then(|w| w.get("clicks")).and_then(|c| c.get(app)).unwrap().items();
-        assert_eq!(clicks.len(), 17);
+        assert_eq!(clicks.len(), 25);
         for case in clicks {
             let e = case.items()[0].as_i64().and_then(|i| win.el(i));
             assert_eq!(policy.click(&win, e), case.items()[1].as_str().unwrap(), "{app}: element {}", case.items()[0].py_str());

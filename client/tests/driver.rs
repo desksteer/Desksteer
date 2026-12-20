@@ -3,16 +3,16 @@
 
 mod common;
 
-use common::{call_lines, expected, fake_driver_cmd, log_file};
+use common::{call_lines, expected, fake_driver, fake_driver_cmd, log_file, machine, secret};
 use desksteer::agent_loop::execute;
-use desksteer::driver::{failed, kind_of, Driver, Win};
+use desksteer::driver::{failed, hide, kind_of, parse_machine_ids, Driver, Win};
 use desksteer::grammar::{parse, Command, Kind, Parsed};
 use desksteer::json::Json;
 use desksteer::policy::policy_for;
 
 fn start(test: &str) -> (Driver, std::path::PathBuf) {
     let log = log_file(test);
-    (Driver::new(Some(&fake_driver_cmd(&log))).expect("the fake Driver starts"), log)
+    (fake_driver(&log), log)
 }
 
 fn command(line: &str) -> Command {
@@ -46,11 +46,11 @@ fn windows_are_listed() {
 #[test]
 fn a_window_is_read() {
     let (mut drv, log) = start("read");
-    let mut win = Win::new(&drv.windows().unwrap()[0]).unwrap();
+    let mut win = Win::new(&drv.windows().unwrap()[0], &drv.hidden).unwrap();
     let (jpeg, w, h, _ms) = win.observe(&mut drv, true).unwrap();
     assert_eq!(jpeg.as_deref(), Some(&b"\xff\xd8 not a real picture \xff\xd9"[..]));
     assert_eq!((w, h), (Json::Int(240), Json::Int(400)));
-    assert_eq!((win.sid.py_str().as_str(), win.els.len()), ("s1", 16));
+    assert_eq!((win.sid.py_str().as_str(), win.els.len()), ("s1", 24));
 
     // the element rows the model gets: exactly the text the Python prototype makes from the same read
     let want = expected();
@@ -69,7 +69,22 @@ fn a_window_is_read() {
     assert!(rows.contains("#aj button \"Clear\" (disabled) 146 488"));
     assert!(rows.contains("#am button \"History\" (not visible, scroll)"));
     assert!(rows.contains("#an text \"Serial number\" = \"[hidden]\""), "a serial number is not shown");
-    assert!(!rows.contains("QX-0000-TEST"));
+    // the machine's serial number and hardware UUID are hidden wherever they stand: in a name made from a row's
+    // cells, in a cell that has only a value, in a value next to a name, in a text without an id; and a name that is
+    // cut to length keeps no piece of them
+    for row in [
+        "#ar row \"About Unit [hidden]\" 500 725",
+        "#at text \"Unit [hidden]\" 625 725",
+        "text \"Hardware UUID [hidden]\"",
+        "#au text \"Build\" = \"[hidden]-b2\" 500 788",
+        "#av row \"About this invented calculator and its maker [hi\" 500 850",
+        "#ax text \"[hidden]\" 812 850",
+    ] {
+        assert!(rows.lines().any(|r| r == row), "the rows lack: {row}");
+    }
+    for s in secret() {
+        assert!(!rows.contains(&s), "{s} is in the rows");
+    }
 
     // names, kinds, menu-bar membership, centres and hit testing: the same answers as the prototype
     let names: Vec<Json> = win.els.iter().map(|e| Json::arr([e.get("element_index").unwrap().clone(), Json::from(win.name_of(e)), Json::from(kind_of(e)), Json::Bool(win.in_menubar(Some(e)))])).collect();
@@ -87,7 +102,7 @@ fn a_window_is_read() {
     // what changed since the read, in one line, without ids, action lists and menu-bar rows
     assert_eq!(win.diff(&mut drv).unwrap(), "no change");
     drv.call("click", win.target([("x", Json::Int(1)), ("y", Json::Int(1))])).unwrap();
-    assert_eq!(win.diff(&mut drv).unwrap(), "~ AXStaticText = \"1\"");
+    assert_eq!(win.diff(&mut drv).unwrap(), "~ AXStaticText = \"1\"; ~ [19] AXStaticText = \"Unit [hidden]\"");
     assert_eq!(win.diff(&mut drv).unwrap(), facts.str_at("diff").unwrap());
 
     // a read without a picture keeps the size of the last picture
@@ -110,10 +125,51 @@ fn a_window_is_read() {
     let _ = std::fs::remove_file(&log);
 }
 
+/// The lookup of the machine's identifiers failed (nothing to hide by value): the rows named "serial" are hidden all
+/// the same, and nothing else is. This is also the proof that the fake window really shows the invented identifiers.
+#[test]
+fn without_the_identifiers_only_rows_named_serial_are_hidden() {
+    let log = log_file("nothing-hidden");
+    let mut drv = Driver::with_hidden(Some(&fake_driver_cmd(&log)), Vec::new()).unwrap();
+    let mut win = Win::new(&drv.windows().unwrap()[0], &drv.hidden).unwrap();
+    win.observe(&mut drv, true).unwrap();
+    let want = expected();
+    let facts = want.get("window_nothing_hidden").unwrap();
+    let (rows, ids) = (win.rows(), machine());
+    assert_eq!(rows, facts.str_at("rows").unwrap());
+    assert!(rows.contains("#an text \"Serial number\" = \"[hidden]\"") && !rows.contains("QX-0000-TEST"));
+    assert!(rows.contains(&format!("#ar row \"About Unit {}\"", ids[0])) && rows.contains(&format!("text \"Hardware UUID {}\"", ids[1])));
+    let names: Vec<Json> = win.els.iter().map(|e| Json::arr([e.get("element_index").unwrap().clone(), Json::from(win.name_of(e)), Json::from(kind_of(e)), Json::Bool(win.in_menubar(Some(e)))])).collect();
+    assert_eq!(Json::Arr(names).dumps(false), facts.get("names").unwrap().dumps(false));
+    drv.call("click", win.target([("x", Json::Int(1)), ("y", Json::Int(1))])).unwrap();
+    assert_eq!(win.diff(&mut drv).unwrap(), facts.str_at("diff").unwrap());
+    drv.close();
+    let _ = std::fs::remove_file(&log);
+}
+
+/// Reading the identifiers from the lookup's output, and replacing them: the same answers as the prototype.
+#[test]
+fn machine_identifiers_are_read_and_hidden_as_in_the_prototype() {
+    let want = expected();
+    let cases = want.get("machine_ids").unwrap().items();
+    assert_eq!(cases.len(), 9);
+    for case in cases {
+        let text = case.items()[0].as_str().unwrap();
+        assert_eq!(Json::arr(parse_machine_ids(text).into_iter().map(Json::from)).dumps(false), case.items()[1].dumps(false), "lookup output: {text:?}");
+    }
+    assert_eq!(parse_machine_ids(cases[0].items()[0].as_str().unwrap()), machine());
+    let cases = want.get("hide").unwrap().items();
+    assert_eq!(cases.len(), 7);
+    for case in cases {
+        let text = case.items()[0].as_str().unwrap();
+        assert_eq!(hide(text, &machine()), case.items()[1].as_str().unwrap(), "text: {text:?}");
+    }
+}
+
 #[test]
 fn clicks_by_element_and_by_position() {
     let (mut drv, log) = start("clicks");
-    let mut win = Win::new(&drv.windows().unwrap()[0]).unwrap();
+    let mut win = Win::new(&drv.windows().unwrap()[0], &drv.hidden).unwrap();
     win.observe(&mut drv, true).unwrap();
     let policy = policy_for("com.apple.calculator");
     let click = Command { kind: Kind::Click, args: vec![] };
@@ -179,9 +235,9 @@ fn failing_calls_come_back_as_reasons() {
 
     // a window that cannot be read
     let small = drv.windows().unwrap().remove(1);
-    let mut win = Win::new(&small).unwrap();
+    let mut win = Win::new(&small, &drv.hidden).unwrap();
     assert_eq!(win.observe(&mut drv, true).err().as_deref(), Some(r#"window read failed: {"code": "window_not_found", "reason": "no window with this id"}"#));
-    assert!(Win::new(&Json::obj([("pid", Json::Int(1))])).is_err(), "a window entry without an id");
+    assert!(Win::new(&Json::obj([("pid", Json::Int(1))]), &[]).is_err(), "a window entry without an id");
     drv.close();
     drv.close();
     assert!(drv.call("list_windows", Json::empty()).is_err(), "a closed Driver cannot be called");

@@ -208,7 +208,8 @@ pub fn open_window(drv: &mut Driver, bundle_id: &str, urls: &[String], title: Op
                     || !before.contains(&field(w, "window_id")))
         });
         if let Some(w) = found {
-            return front(drv, Win::new(&w)?).map(Some);
+            let win = Win::new(&w, &drv.hidden)?;
+            return front(drv, win).map(Some);
         }
         sleep(Duration::from_millis(300));
     }
@@ -252,7 +253,8 @@ fn run_command(drv: &mut Driver, a: &RunArgs) -> Result<i32, String> {
             emit("end", &Json::obj([("stop", Json::from("no such window"))]));
             return Ok(2);
         };
-        (front(drv, Win::new(&mine)?)?, bundle_of(pid))
+        let win = Win::new(&mine, &drv.hidden)?;
+        (front(drv, win)?, bundle_of(pid))
     } else {
         let app = a.app.clone().unwrap_or_default();
         match open_window(drv, &app, &a.open, None, 25)? {

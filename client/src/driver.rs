@@ -4,6 +4,9 @@
 //! overrides the command (for example an ssh prefix to reach a test account). Telemetry and update checks of the Driver
 //! are switched off for the processes started here.
 //!
+//! The machine's hardware serial number and hardware UUID are read once when the Driver is started (`ioreg`, read-only)
+//! and replaced by "[hidden]" in every text made here for the model: element rows, names, values, window changes.
+//!
 //! Port of `prototype/desksteer/driver.py`: the same tool calls with the same arguments, the same element rows.
 
 use std::io::{BufRead, BufReader, Write};
@@ -20,6 +23,11 @@ pub const MAX_ROWS: usize = 150;
 pub const WINDOW_BUTTONS: [&str; 4] = ["AXCloseButton", "AXMinimizeButton", "AXFullScreenButton", "AXZoomButton"];
 /// left-to-right mark: some labels carry it, the model never sees it
 const LRM: char = '\u{200e}';
+/// What the model reads in place of a string that never goes to it.
+pub const HIDDEN: &str = "[hidden]";
+/// The hardware serial number and the hardware UUID, as `ioreg` names them.
+const MACHINE_IDS: [&str; 2] = ["IOPlatformSerialNumber", "IOPlatformUUID"];
+const IOREG: &str = "/usr/sbin/ioreg";
 
 /// Element ids are two letters: numeric ids collide with digit labels.
 pub fn code_of(i: u64) -> String {
@@ -109,17 +117,62 @@ pub fn shell_split(cmd: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// The identifiers in the output of `ioreg -rd1 -c IOPlatformExpertDevice`. Very short values are left out: they would
+/// hide ordinary text.
+pub fn parse_machine_ids(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for key in MACHINE_IDS {
+        // re.search(r'"KEY" = "([^"]*)"', text)
+        let value = text.split_once(&format!("\"{key}\" = \"")).and_then(|(_, rest)| rest.split_once('"')).map(|(value, _)| value);
+        if let Some(value) = value.filter(|v| v.chars().count() >= 6) {
+            out.push(value.to_string());
+        }
+    }
+    out
+}
+
+/// This machine's hardware serial number and hardware UUID, read once at start-up; empty when they cannot be read
+/// (the rows named "serial" are hidden all the same).
+pub fn machine_ids() -> Vec<String> {
+    machine_ids_from(IOREG)
+}
+
+/// [`machine_ids`] with the program to ask: tests name one that does not exist.
+pub fn machine_ids_from(program: &str) -> Vec<String> {
+    match Command::new(program).args(["-rd1", "-c", "IOPlatformExpertDevice"]).stdin(Stdio::null()).stderr(Stdio::null()).output() {
+        Ok(out) => parse_machine_ids(&String::from_utf8_lossy(&out.stdout)),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// `s` with every exact occurrence of a hidden string replaced: these strings never go to the model.
+pub fn hide(s: &str, hidden: &[String]) -> String {
+    let mut s = s.to_string();
+    for x in hidden.iter().filter(|x| !x.is_empty()) {
+        s = s.replace(x.as_str(), HIDDEN);
+    }
+    s
+}
+
 /// The Driver process and the JSON-RPC conversation with it.
 pub struct Driver {
     child: Child,
     stdin: Option<ChildStdin>,
     stdout: BufReader<ChildStdout>,
     n: i64,
+    /// strings that never go to the model: this machine's hardware serial number and hardware UUID
+    pub hidden: Vec<String>,
 }
 
 impl Driver {
-    /// Start the Driver. `cmd` overrides `DESKSTEER_DRIVER_CMD`, which overrides the installed app.
+    /// Start the Driver. `cmd` overrides `DESKSTEER_DRIVER_CMD`, which overrides the installed app. The machine's
+    /// serial number and hardware UUID are read here, once.
     pub fn new(cmd: Option<&str>) -> Result<Driver, String> {
+        Driver::with_hidden(cmd, machine_ids())
+    }
+
+    /// [`Driver::new`] with the strings to hide given instead of read from the machine.
+    pub fn with_hidden(cmd: Option<&str>, hidden: Vec<String>) -> Result<Driver, String> {
         let cmd = match cmd {
             Some(c) if !c.is_empty() => c.to_string(),
             _ => std::env::var("DESKSTEER_DRIVER_CMD").unwrap_or_else(|_| DEFAULT_CMD.to_string()),
@@ -135,7 +188,7 @@ impl Driver {
             .spawn()
             .map_err(|e| format!("cannot start the Driver ({program}): {e}"))?;
         let (stdin, stdout) = (child.stdin.take(), child.stdout.take().map(BufReader::new));
-        let mut drv = Driver { child, stdin, stdout: stdout.ok_or("the Driver has no output")?, n: 0 };
+        let mut drv = Driver { child, stdin, stdout: stdout.ok_or("the Driver has no output")?, n: 0, hidden };
         let client = Json::obj([("name", Json::from("desksteer")), ("version", Json::from("0"))]);
         drv.rpc("initialize", Json::obj([("protocolVersion", Json::from("2025-06-18")), ("capabilities", Json::empty()), ("clientInfo", client)]))?;
         drv.send(&Json::obj([("jsonrpc", Json::from("2.0")), ("method", Json::from("notifications/initialized")), ("params", Json::empty())]))?;
@@ -353,11 +406,13 @@ pub struct Win {
     pub bounds: Json,
     /// screenshot width and height in pixels, as the Driver reported them
     pub size: (Json, Json),
+    /// strings that never go to the model, from the Driver this window is read with
+    pub hidden: Vec<String>,
 }
 
 impl Win {
-    /// `w` is one entry of [`Driver::windows`].
-    pub fn new(w: &Json) -> Result<Win, String> {
+    /// `w` is one entry of [`Driver::windows`], `hidden` that Driver's list of strings that never go to the model.
+    pub fn new(w: &Json, hidden: &[String]) -> Result<Win, String> {
         let need = |k: &str| w.get(k).cloned().ok_or(format!("the window entry has no {k}"));
         Ok(Win {
             pid: need("pid")?,
@@ -368,6 +423,7 @@ impl Win {
             md: String::new(),
             bounds: need("bounds")?,
             size: (Json::Int(0), Json::Int(0)),
+            hidden: hidden.to_vec(),
         })
     }
 
@@ -413,7 +469,7 @@ impl Win {
         }
         let (sc, _, _) = drv.call("get_window_state", self.target([("since", self.sid.clone()), ("include_screenshot", Json::Bool(false)), ("max_elements", Json::Int(400))]))?;
         let d = first_truthy(&[sc.get("tree_diff")]).map(Json::py_str).unwrap_or_default();
-        let rows: Vec<String> = d.split('\n').skip(1).filter(|x| !strip(x).is_empty() && !x.contains("AXMenuBar")).map(clean).collect();
+        let rows: Vec<String> = d.split('\n').skip(1).filter(|x| !strip(x).is_empty() && !x.contains("AXMenuBar")).map(|x| clean(&hide(x, &self.hidden))).collect();
         Ok(if rows.is_empty() {
             if sc.str_at("since_status") == Some("diff") { "no change" } else { "" }.to_string()
         } else {
@@ -444,6 +500,7 @@ impl Win {
         false
     }
 
+    /// The element's name as the model may see it (hidden strings are replaced before anything is cut to length).
     pub fn name_of(&self, e: &Json) -> String {
         let named = first_truthy(&[e.get("label"), e.get("title"), e.get("description"), e.get("value"), e.get("placeholder")]);
         let n = match named {
@@ -455,11 +512,11 @@ impl Win {
                     .filter(|c| py_eq(c.get("parent_index"), e.get("element_index")))
                     .map(|c| first_truthy(&[c.get("label"), c.get("value")]).map(Json::py_str).unwrap_or_default())
                     .collect();
-                head(&cells.join(" "), 60).to_string()
+                head(&hide(&cells.join(" "), &self.hidden), 60).to_string()
             }
             None => String::new(),
         };
-        strip(&n.replace(LRM, "")).to_string()
+        strip(&hide(&n, &self.hidden).replace(LRM, "")).to_string()
     }
 
     /// Centre of an element in window-screenshot pixels.
@@ -506,14 +563,14 @@ impl Win {
                 skip_depth = Some(m.depth);
                 continue;
             }
-            let mut name = [m.title, m.desc].into_iter().flatten().find(|s| !s.is_empty()).unwrap_or("").replace(LRM, "");
+            let mut name = hide([m.title, m.desc].into_iter().flatten().find(|s| !s.is_empty()).unwrap_or(""), &self.hidden).replace(LRM, "");
             if name.is_empty() {
                 // re.search(r'placeholder="([^"]*)"', attrs)
                 if let Some(ph) = m.attrs.split_once("placeholder=\"").and_then(|(_, r)| r.split_once('"')) {
-                    name = ph.0.to_string();
+                    name = hide(ph.0, &self.hidden);
                 }
             }
-            let mut val = m.value.unwrap_or("").replace(LRM, "");
+            let mut val = hide(m.value.unwrap_or(""), &self.hidden).replace(LRM, "");
             let Some(idx) = m.idx else {
                 if m.role == "AXStaticText" && !val.is_empty() {
                     out.push(format!("text \"{}\"", head(&val, 80)));
@@ -537,7 +594,7 @@ impl Win {
                 None => String::new(),
             };
             if name.to_lowercase().contains("serial") || name.contains("序列号") {
-                val = "[hidden]".to_string(); // hardware serial numbers never go to the model
+                val = HIDDEN.to_string(); // hardware serial numbers never go to the model
             }
             out.push(format!(
                 "#{} {} \"{}\"{}{}{}",
@@ -597,6 +654,37 @@ mod tests {
         assert_eq!(clean("  ~ [4] AXStaticText = \"15\" [id=display] [actions=AXPress, AXShowMenu]  "), "~ [4] AXStaticText = \"15\"");
         assert_eq!(clean("+ AXButton \"a\u{200e}\"   [help=More  info] end [x=1]"), "+ AXButton \"a\" end [x=1]");
         assert_eq!(clean("a [id=unclosed"), "a [id=unclosed");
+    }
+
+    #[test]
+    fn machine_identifiers() {
+        let out = "+-o Root  <class IOPlatformExpertDevice>\n    {\n      \"IOPlatformUUID\" = \"11111111-AAAA-4BBB-8CCC-222222222222\"\n      \"serial-number\" = <00>\n      \"IOPlatformSerialNumber\" = \"INVENTED0001\"\n    }\n";
+        assert_eq!(parse_machine_ids(out), ["INVENTED0001", "11111111-AAAA-4BBB-8CCC-222222222222"]);
+        assert_eq!(parse_machine_ids("\"IOPlatformSerialNumber\" = \"0\"\n\"IOPlatformUUID\" = \"\""), Vec::<String>::new(), "too short to hide");
+        assert_eq!(parse_machine_ids("\"IOPlatformSerialNumber\" = \"INVENTED0001"), Vec::<String>::new(), "no closing quote");
+        assert_eq!(parse_machine_ids(""), Vec::<String>::new());
+        // the lookup fails: nothing to hide by value, and no error
+        assert_eq!(machine_ids_from("/nonexistent/desksteer-test-ioreg"), Vec::<String>::new());
+    }
+
+    /// The real lookup on the machine that runs the tests. Only the shape is checked, and no message here may ever
+    /// carry a value: the identifiers of this machine are not to be printed anywhere.
+    #[test]
+    fn the_lookup_on_this_machine() {
+        let ids = machine_ids();
+        assert!(ids.len() <= 2);
+        assert!(ids.iter().all(|x| x.chars().count() >= 6));
+        if std::path::Path::new(IOREG).exists() {
+            assert!(!ids.is_empty(), "the lookup program is there, and no identifier was read");
+        }
+    }
+
+    #[test]
+    fn hidden_strings() {
+        let hidden = ["INVENTED0001".to_string(), String::new(), "11111111-AAAA".to_string()];
+        assert_eq!(hide("unit INVENTED0001, id 11111111-AAAA-4BBB, again INVENTED0001", &hidden), "unit [hidden], id [hidden]-4BBB, again [hidden]");
+        assert_eq!(hide("INVENTED000 invented0001", &hidden), "INVENTED000 invented0001", "exact occurrences only");
+        assert_eq!(hide("nothing", &[]), "nothing");
     }
 
     #[test]
