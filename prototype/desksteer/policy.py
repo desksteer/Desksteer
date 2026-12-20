@@ -5,21 +5,43 @@ The limits live here, in code, and are checked before a command reaches the desk
   * every action carries the task window's process id and window id, so it cannot land in another app;
   * menu bar items and the window's close, minimise and full-screen buttons are never clickable;
   * key combinations come from a short list per app; anything else is refused;
-  * a read-only policy (System Settings) allows navigation rows and a few named buttons only, and no typing.
+  * a read-only policy (System Settings) allows navigation rows and a few named buttons only, and no typing;
+  * text is never sent into a password field: the user is asked to enter it (see loop.py);
+  * with `confirm` on, a click on a control whose name says it sends, deletes, pays or publishes waits for the user's yes.
 
 A refused command is logged and reported back to the model as feedback; it is never sent.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
-from .driver import WINDOW_BUTTONS, Win, kind_of
+from .driver import WINDOW_BUTTONS, Win, is_secure, kind_of
 
 MODS = {"Meta": "cmd", "Control": "ctrl", "Alt": "option", "Shift": "shift"}
 KEYNAMES = {"Enter": "return", "Escape": "escape", "Backspace": "delete", "Delete": "forwarddelete", "Tab": "tab", " ": "space", "ArrowUp": "up", "ArrowDown": "down",
             "ArrowLeft": "left", "ArrowRight": "right", "PageUp": "pageup", "PageDown": "pagedown", "Home": "home", "End": "end"}
 NAV = {"up", "down", "left", "right", "pageup", "pagedown", "home", "end"}
 EDIT = {"cmd+a", "cmd+c", "cmd+v", "cmd+x", "cmd+z", "cmd+s", "cmd+shift+z"} | {f"{m}+{k}" for m in ("shift", "cmd", "option", "cmd+shift", "option+shift") for k in NAV}
+# A click on a control with one of these words in its name is consequential. A Latin word counts where no ASCII letter or digit
+# stands directly before or after it ("Send…" and "Re-send" count, "Postpone" and "Border" do not); upper and lower case are the
+# same. The other words count wherever they stand in the name: their script writes no spaces between words.
+CONFIRM_WORDS = ("send", "resend", "submit", "delete", "remove", "erase", "pay", "buy", "purchase", "order", "publish", "post", "confirm", "sign", "transfer")
+CONFIRM_PARTS = ("发送", "提交", "删除", "移除", "支付", "购买", "下单", "发布", "确认", "转账")
+CONFIRM = re.compile(r"(?<![A-Za-z0-9])(?:%s)(?![A-Za-z0-9])" % "|".join(CONFIRM_WORDS), re.I | re.A)
+TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSecureTextField"}     # a click there only places the cursor
+CONTROL_ROLES = {"AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton"}
+
+
+def says_consequences(name: str) -> bool:
+    """a control's name has one of the words above"""
+    return bool(CONFIRM.search(name)) or any(k in name for k in CONFIRM_PARTS)
+
+
+def takes_text(e: dict) -> bool:
+    """an element a click puts the cursor in"""
+    return e.get("role") in TEXT_ROLES
+
 READ_ROLES = {"AXRow", "AXStaticText", "AXOutline", "AXCell", "AXGroup", "AXScrollArea", "AXWindow", "AXImage", "AXSplitGroup", "AXList", "AXTable", "AXHeading"}
 
 
@@ -30,6 +52,7 @@ class Policy:
     nav_buttons: tuple = ()           # in a read-only policy: buttons that only navigate (matched as lower-case substrings)
     blocked: tuple = ()               # element names that are never clickable (lower-case substrings)
     keys_as_text: bool = False        # the window takes keyboard input without a text field: send typed text as key presses
+    confirm: bool = False             # ask the user before a click on a control whose name is in the list above
 
     def click(self, win: Win, e: dict | None) -> str:
         """"" when a click on element `e` (None = an empty area) may be sent"""
@@ -47,6 +70,30 @@ class Policy:
         if role == "AXButton" and any(k in name for k in self.nav_buttons):
             return ""
         return f"read-only: {kind_of(e)} controls cannot be clicked"
+
+    def consequential(self, win: Win, e: dict | None) -> dict | None:
+        """the control a click on `e` would operate, when its name says the click has consequences: `e` itself (text fields and
+        the window excepted), or a button, link or menu item `e` sits in (a click on a button's picture or label)"""
+        x, first = e, True
+        while x is not None:
+            role = x.get("role", "")
+            if (role not in TEXT_ROLES | {"AXWindow"} and not is_secure(x)) if first else role in CONTROL_ROLES:
+                if says_consequences(win.name_of(x)):
+                    return x
+            p = x.get("parent_index")
+            x, first = (win.el(p) if p is not None else None), False
+        return None
+
+    def enters_text(self, c) -> bool:
+        """a command that puts characters into the field that has the cursor: typed text, a printable key, a paste"""
+        if c[0] == "type":
+            return not self.typing()
+        if c[0] != "press":
+            return False
+        k = self.key(c[1][0])
+        if k[0] != "key":
+            return False
+        return (all(m == "shift" for m in k[2]) and (len(k[1]) == 1 or k[1] == "space")) or (k[1] == "v" and k[2] == ["cmd"])
 
     def typing(self) -> str:
         return "read-only: typing is not available here" if self.read_only else ""

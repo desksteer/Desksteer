@@ -8,12 +8,19 @@
   "ZK7Q2W9XLM4T",
   "0A1B2C3D-0000-4000-8000-00000000F00D"
  ],
+ "password": "Tr0ub4dor-invented-9",
+ "new_password": "c0rrect-invented-42",
  "secret": [
   "ZK7Q2W9XLM4T",
   "0A1B2C3D-0000-4000-8000-00000000F00D",
   "ZK7Q",
   "0A1B2C3D",
-  "QX-0000-TEST"
+  "QX-0000-TEST",
+  "Tr0ub4dor-invented-9",
+  "~7~",
+  "c0rrect-invented-42",
+  "Tr0ub4",
+  "c0rrec"
  ],
  "machine_ids": [
   [
@@ -4858,6 +4865,1234 @@
   "com.apple.systempreferences": "read-only: typing is not available here",
   "org.example.other": ""
  },
+ "note": {
+  "rows": "text \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600",
+  "hidden": [
+   "ZK7Q2W9XLM4T",
+   "0A1B2C3D-0000-4000-8000-00000000F00D",
+   "Tr0ub4dor-invented-9"
+  ],
+  "names": [
+   [
+    0,
+    "Shopping list",
+    false
+   ],
+   [
+    1,
+    "Account",
+    false
+   ],
+   [
+    2,
+    "Password",
+    true
+   ],
+   [
+    3,
+    "",
+    true
+   ],
+   [
+    4,
+    "Send",
+    false
+   ],
+   [
+    5,
+    "Delete note…",
+    false
+   ],
+   [
+    6,
+    "Postpone",
+    false
+   ],
+   [
+    7,
+    "Resend later",
+    false
+   ],
+   [
+    8,
+    "发送邮件",
+    false
+   ],
+   [
+    9,
+    "Pay now",
+    false
+   ],
+   [
+    10,
+    "",
+    false
+   ],
+   [
+    11,
+    "Design notes",
+    false
+   ],
+   [
+    13,
+    "Border style",
+    false
+   ],
+   [
+    14,
+    "Order number",
+    false
+   ],
+   [
+    15,
+    "Order summary",
+    false
+   ]
+  ],
+  "consequential": [
+   [
+    0,
+    null
+   ],
+   [
+    1,
+    null
+   ],
+   [
+    2,
+    null
+   ],
+   [
+    3,
+    null
+   ],
+   [
+    4,
+    4
+   ],
+   [
+    5,
+    5
+   ],
+   [
+    6,
+    null
+   ],
+   [
+    7,
+    7
+   ],
+   [
+    8,
+    8
+   ],
+   [
+    9,
+    9
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    11,
+    null
+   ],
+   [
+    13,
+    null
+   ],
+   [
+    14,
+    null
+   ],
+   [
+    15,
+    15
+   ]
+  ],
+  "targets": [
+   [
+    "click 283 184",
+    2
+   ],
+   [
+    "click 208 450",
+    10
+   ],
+   [
+    "double 100 370",
+    4
+   ],
+   [
+    "click 990 990",
+    null
+   ],
+   [
+    "click 1001 5",
+    null
+   ],
+   [
+    "press a",
+    null
+   ],
+   [
+    "type \"x\"",
+    null
+   ]
+  ],
+  "diff_before_the_read": "~ AXStaticText = \"1 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry c0rrect-invented-42\"",
+  "diff": "~ AXStaticText = \"1 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"",
+  "hidden_after": [
+   "ZK7Q2W9XLM4T",
+   "0A1B2C3D-0000-4000-8000-00000000F00D",
+   "Tr0ub4dor-invented-9",
+   "c0rrect-invented-42"
+  ]
+ },
+ "confirm_names": [
+  [
+   "Send",
+   true
+  ],
+  [
+   "send…",
+   true
+  ],
+  [
+   "SEND",
+   true
+  ],
+  [
+   "Re-send",
+   true
+  ],
+  [
+   "Resend later",
+   true
+  ],
+  [
+   "Postpone",
+   false
+  ],
+  [
+   "Border style",
+   false
+  ],
+  [
+   "Sign in",
+   true
+  ],
+  [
+   "Design notes",
+   false
+  ],
+  [
+   "发送邮件",
+   true
+  ],
+  [
+   "SEND_NOW",
+   true
+  ],
+  [
+   "Sendé",
+   true
+  ],
+  [
+   "resends",
+   false
+  ],
+  [
+   "Pay now",
+   true
+  ],
+  [
+   "Repay",
+   false
+  ],
+  [
+   "order2",
+   false
+  ],
+  [
+   "Order #2",
+   true
+  ],
+  [
+   "ſend",
+   false
+  ],
+  [
+   "Buy",
+   true
+  ],
+  [
+   "",
+   false
+  ],
+  [
+   "Delete note…",
+   true
+  ],
+  [
+   "Deleted items",
+   false
+  ],
+  [
+   "删除",
+   true
+  ],
+  [
+   "取消",
+   false
+  ],
+  [
+   "Submit order",
+   true
+  ],
+  [
+   "Compose",
+   false
+  ],
+  [
+   "Transfer funds",
+   true
+  ],
+  [
+   "Konfirm",
+   false
+  ],
+  [
+   "confirm3",
+   false
+  ],
+  [
+   "3confirm",
+   false
+  ],
+  [
+   "x.post(y)",
+   true
+  ]
+ ],
+ "enters_text": {
+  "com.apple.calculator": [
+   [
+    "Meta+a",
+    false
+   ],
+   [
+    "Meta+c",
+    false
+   ],
+   [
+    "Meta+q",
+    false
+   ],
+   [
+    "Meta+Shift+z",
+    false
+   ],
+   [
+    "Shift+Meta+z",
+    false
+   ],
+   [
+    "Shift+a",
+    true
+   ],
+   [
+    "Shift+ArrowUp",
+    false
+   ],
+   [
+    "Alt+ArrowLeft",
+    false
+   ],
+   [
+    "Meta+Backspace",
+    false
+   ],
+   [
+    "Meta+Delete",
+    false
+   ],
+   [
+    "Control+c",
+    false
+   ],
+   [
+    "Enter",
+    false
+   ],
+   [
+    "Escape",
+    false
+   ],
+   [
+    "Tab",
+    false
+   ],
+   [
+    " ",
+    true
+   ],
+   [
+    "a",
+    true
+   ],
+   [
+    "A",
+    true
+   ],
+   [
+    "F5",
+    false
+   ],
+   [
+    "ArrowDown",
+    false
+   ],
+   [
+    "PageUp",
+    false
+   ],
+   [
+    "Home",
+    false
+   ],
+   [
+    "Backspace",
+    false
+   ],
+   [
+    "Delete",
+    false
+   ],
+   [
+    "+",
+    true
+   ],
+   [
+    "Meta++",
+    false
+   ],
+   [
+    "Cmd+a",
+    false
+   ],
+   [
+    "Meta+Meta+a",
+    false
+   ],
+   [
+    "Meta",
+    false
+   ],
+   [
+    "Meta+Shift+n",
+    false
+   ],
+   [
+    "Meta+ArrowDown",
+    false
+   ],
+   [
+    "Meta+o",
+    false
+   ],
+   [
+    "Meta+s",
+    false
+   ],
+   [
+    "Meta+b",
+    false
+   ],
+   [
+    "Alt+Shift+ArrowRight",
+    false
+   ],
+   [
+    "Shift+Tab",
+    false
+   ],
+   [
+    "Meta+",
+    false
+   ],
+   [
+    "a+b",
+    false
+   ],
+   [
+    "Meta+Alt+Escape",
+    false
+   ],
+   [
+    "Shift+Delete",
+    false
+   ],
+   [
+    "type",
+    true
+   ]
+  ],
+  "com.apple.TextEdit": [
+   [
+    "Meta+a",
+    false
+   ],
+   [
+    "Meta+c",
+    false
+   ],
+   [
+    "Meta+q",
+    false
+   ],
+   [
+    "Meta+Shift+z",
+    false
+   ],
+   [
+    "Shift+Meta+z",
+    false
+   ],
+   [
+    "Shift+a",
+    true
+   ],
+   [
+    "Shift+ArrowUp",
+    false
+   ],
+   [
+    "Alt+ArrowLeft",
+    false
+   ],
+   [
+    "Meta+Backspace",
+    false
+   ],
+   [
+    "Meta+Delete",
+    false
+   ],
+   [
+    "Control+c",
+    false
+   ],
+   [
+    "Enter",
+    false
+   ],
+   [
+    "Escape",
+    false
+   ],
+   [
+    "Tab",
+    false
+   ],
+   [
+    " ",
+    true
+   ],
+   [
+    "a",
+    true
+   ],
+   [
+    "A",
+    true
+   ],
+   [
+    "F5",
+    false
+   ],
+   [
+    "ArrowDown",
+    false
+   ],
+   [
+    "PageUp",
+    false
+   ],
+   [
+    "Home",
+    false
+   ],
+   [
+    "Backspace",
+    false
+   ],
+   [
+    "Delete",
+    false
+   ],
+   [
+    "+",
+    true
+   ],
+   [
+    "Meta++",
+    false
+   ],
+   [
+    "Cmd+a",
+    false
+   ],
+   [
+    "Meta+Meta+a",
+    false
+   ],
+   [
+    "Meta",
+    false
+   ],
+   [
+    "Meta+Shift+n",
+    false
+   ],
+   [
+    "Meta+ArrowDown",
+    false
+   ],
+   [
+    "Meta+o",
+    false
+   ],
+   [
+    "Meta+s",
+    false
+   ],
+   [
+    "Meta+b",
+    false
+   ],
+   [
+    "Alt+Shift+ArrowRight",
+    false
+   ],
+   [
+    "Shift+Tab",
+    false
+   ],
+   [
+    "Meta+",
+    false
+   ],
+   [
+    "a+b",
+    false
+   ],
+   [
+    "Meta+Alt+Escape",
+    false
+   ],
+   [
+    "Shift+Delete",
+    false
+   ],
+   [
+    "type",
+    true
+   ]
+  ],
+  "com.apple.finder": [
+   [
+    "Meta+a",
+    false
+   ],
+   [
+    "Meta+c",
+    false
+   ],
+   [
+    "Meta+q",
+    false
+   ],
+   [
+    "Meta+Shift+z",
+    false
+   ],
+   [
+    "Shift+Meta+z",
+    false
+   ],
+   [
+    "Shift+a",
+    true
+   ],
+   [
+    "Shift+ArrowUp",
+    false
+   ],
+   [
+    "Alt+ArrowLeft",
+    false
+   ],
+   [
+    "Meta+Backspace",
+    false
+   ],
+   [
+    "Meta+Delete",
+    false
+   ],
+   [
+    "Control+c",
+    false
+   ],
+   [
+    "Enter",
+    false
+   ],
+   [
+    "Escape",
+    false
+   ],
+   [
+    "Tab",
+    false
+   ],
+   [
+    " ",
+    true
+   ],
+   [
+    "a",
+    true
+   ],
+   [
+    "A",
+    true
+   ],
+   [
+    "F5",
+    false
+   ],
+   [
+    "ArrowDown",
+    false
+   ],
+   [
+    "PageUp",
+    false
+   ],
+   [
+    "Home",
+    false
+   ],
+   [
+    "Backspace",
+    false
+   ],
+   [
+    "Delete",
+    false
+   ],
+   [
+    "+",
+    true
+   ],
+   [
+    "Meta++",
+    false
+   ],
+   [
+    "Cmd+a",
+    false
+   ],
+   [
+    "Meta+Meta+a",
+    false
+   ],
+   [
+    "Meta",
+    false
+   ],
+   [
+    "Meta+Shift+n",
+    false
+   ],
+   [
+    "Meta+ArrowDown",
+    false
+   ],
+   [
+    "Meta+o",
+    false
+   ],
+   [
+    "Meta+s",
+    false
+   ],
+   [
+    "Meta+b",
+    false
+   ],
+   [
+    "Alt+Shift+ArrowRight",
+    false
+   ],
+   [
+    "Shift+Tab",
+    false
+   ],
+   [
+    "Meta+",
+    false
+   ],
+   [
+    "a+b",
+    false
+   ],
+   [
+    "Meta+Alt+Escape",
+    false
+   ],
+   [
+    "Shift+Delete",
+    false
+   ],
+   [
+    "type",
+    true
+   ]
+  ],
+  "com.apple.systempreferences": [
+   [
+    "Meta+a",
+    false
+   ],
+   [
+    "Meta+c",
+    false
+   ],
+   [
+    "Meta+q",
+    false
+   ],
+   [
+    "Meta+Shift+z",
+    false
+   ],
+   [
+    "Shift+Meta+z",
+    false
+   ],
+   [
+    "Shift+a",
+    false
+   ],
+   [
+    "Shift+ArrowUp",
+    false
+   ],
+   [
+    "Alt+ArrowLeft",
+    false
+   ],
+   [
+    "Meta+Backspace",
+    false
+   ],
+   [
+    "Meta+Delete",
+    false
+   ],
+   [
+    "Control+c",
+    false
+   ],
+   [
+    "Enter",
+    false
+   ],
+   [
+    "Escape",
+    false
+   ],
+   [
+    "Tab",
+    false
+   ],
+   [
+    " ",
+    false
+   ],
+   [
+    "a",
+    false
+   ],
+   [
+    "A",
+    false
+   ],
+   [
+    "F5",
+    false
+   ],
+   [
+    "ArrowDown",
+    false
+   ],
+   [
+    "PageUp",
+    false
+   ],
+   [
+    "Home",
+    false
+   ],
+   [
+    "Backspace",
+    false
+   ],
+   [
+    "Delete",
+    false
+   ],
+   [
+    "+",
+    false
+   ],
+   [
+    "Meta++",
+    false
+   ],
+   [
+    "Cmd+a",
+    false
+   ],
+   [
+    "Meta+Meta+a",
+    false
+   ],
+   [
+    "Meta",
+    false
+   ],
+   [
+    "Meta+Shift+n",
+    false
+   ],
+   [
+    "Meta+ArrowDown",
+    false
+   ],
+   [
+    "Meta+o",
+    false
+   ],
+   [
+    "Meta+s",
+    false
+   ],
+   [
+    "Meta+b",
+    false
+   ],
+   [
+    "Alt+Shift+ArrowRight",
+    false
+   ],
+   [
+    "Shift+Tab",
+    false
+   ],
+   [
+    "Meta+",
+    false
+   ],
+   [
+    "a+b",
+    false
+   ],
+   [
+    "Meta+Alt+Escape",
+    false
+   ],
+   [
+    "Shift+Delete",
+    false
+   ],
+   [
+    "type",
+    false
+   ]
+  ],
+  "org.example.other": [
+   [
+    "Meta+a",
+    false
+   ],
+   [
+    "Meta+c",
+    false
+   ],
+   [
+    "Meta+q",
+    false
+   ],
+   [
+    "Meta+Shift+z",
+    false
+   ],
+   [
+    "Shift+Meta+z",
+    false
+   ],
+   [
+    "Shift+a",
+    true
+   ],
+   [
+    "Shift+ArrowUp",
+    false
+   ],
+   [
+    "Alt+ArrowLeft",
+    false
+   ],
+   [
+    "Meta+Backspace",
+    false
+   ],
+   [
+    "Meta+Delete",
+    false
+   ],
+   [
+    "Control+c",
+    false
+   ],
+   [
+    "Enter",
+    false
+   ],
+   [
+    "Escape",
+    false
+   ],
+   [
+    "Tab",
+    false
+   ],
+   [
+    " ",
+    true
+   ],
+   [
+    "a",
+    true
+   ],
+   [
+    "A",
+    true
+   ],
+   [
+    "F5",
+    false
+   ],
+   [
+    "ArrowDown",
+    false
+   ],
+   [
+    "PageUp",
+    false
+   ],
+   [
+    "Home",
+    false
+   ],
+   [
+    "Backspace",
+    false
+   ],
+   [
+    "Delete",
+    false
+   ],
+   [
+    "+",
+    true
+   ],
+   [
+    "Meta++",
+    false
+   ],
+   [
+    "Cmd+a",
+    false
+   ],
+   [
+    "Meta+Meta+a",
+    false
+   ],
+   [
+    "Meta",
+    false
+   ],
+   [
+    "Meta+Shift+n",
+    false
+   ],
+   [
+    "Meta+ArrowDown",
+    false
+   ],
+   [
+    "Meta+o",
+    false
+   ],
+   [
+    "Meta+s",
+    false
+   ],
+   [
+    "Meta+b",
+    false
+   ],
+   [
+    "Alt+Shift+ArrowRight",
+    false
+   ],
+   [
+    "Shift+Tab",
+    false
+   ],
+   [
+    "Meta+",
+    false
+   ],
+   [
+    "a+b",
+    false
+   ],
+   [
+    "Meta+Alt+Escape",
+    false
+   ],
+   [
+    "Shift+Delete",
+    false
+   ],
+   [
+    "type",
+    true
+   ]
+  ]
+ },
+ "answers": [
+  [
+   "\n",
+   "proceed"
+  ],
+  [
+   "y\n",
+   "proceed"
+  ],
+  [
+   " Y \n",
+   "proceed"
+  ],
+  [
+   "n\n",
+   "decline"
+  ],
+  [
+   "q\n",
+   "stop"
+  ],
+  [
+   "Q",
+   "stop"
+  ],
+  [
+   "yes\n",
+   "decline"
+  ],
+  [
+   "quit\n",
+   "decline"
+  ],
+  [
+   "x\n",
+   "decline"
+  ],
+  [
+   "",
+   "decline"
+  ],
+  [
+   "\r\n",
+   "proceed"
+  ],
+  [
+   "y y\n",
+   "decline"
+  ],
+  [
+   " \n",
+   "proceed"
+  ],
+  [
+   "N\n",
+   "decline"
+  ]
+ ],
+ "need_lines": [
+  [
+   {
+    "need": "password",
+    "name": "Password",
+    "frame": null,
+    "window": {
+     "pid": 1,
+     "window_id": 2,
+     "app": "Notes"
+    }
+   },
+   "your turn: enter the password in \"Password\" (Notes), then press Return here [Return = done, n = not entered, q = stop the task]"
+  ],
+  [
+   {
+    "need": "password",
+    "name": "",
+    "frame": null,
+    "window": {
+     "pid": 1,
+     "window_id": 2,
+     "app": null
+    }
+   },
+   "your turn: enter the password in \"(no name)\" (the app), then press Return here [Return = done, n = not entered, q = stop the task]"
+  ],
+  [
+   {
+    "need": "confirm",
+    "line": "click #ae",
+    "name": "Send",
+    "frame": {
+     "x": 1,
+     "y": 2,
+     "w": 3,
+     "h": 4
+    },
+    "window": {
+     "pid": 1,
+     "window_id": 2,
+     "app": "Notes"
+    }
+   },
+   "your turn: allow `click #ae` on \"Send\" (Notes)? [Return or y = yes, n = no, q = stop the task]"
+  ]
+ ],
  "scenarios": {
   "full": {
    "events": [
@@ -9485,6 +10720,3200 @@
     "done_said": "the unit ZK7Q2W9XLM4T is shown"
    },
    "drops": 1
+  },
+  "password_by_id": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "click #ac",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Password\""
+    },
+    {
+     "event": "need",
+     "need": "password",
+     "name": "Password",
+     "frame": {
+      "x": 520,
+      "y": 160,
+      "w": 300,
+      "h": 24
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "password",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 2
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "press Enter",
+     "kind": "press",
+     "args": [
+      "Enter"
+     ]
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "turn",
+     "turn": 3,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "done \"signed in\"",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 3,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "signed in",
+     "actions": 2,
+     "refused": 0,
+     "first_action_ms": "ms",
+     "wall_ms": "ms",
+     "waited_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: sign in\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: sign in\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"1 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick #ac (field \"Password\")\nFeedback:\nclick #ac -> field \"Password\"\nthe user entered the password themselves\nafter turn 1, changes in the window: ~ AXStaticText = \"1 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nTurn 2 of 10. Reply with command lines only.",
+    "Task: sign in\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"2 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick #ac (field \"Password\")\npress Enter\nFeedback:\nclick #ac -> field \"Password\"\nthe user entered the password themselves\nafter turn 1, changes in the window: ~ AXStaticText = \"1 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nafter turn 2, changes in the window: ~ AXStaticText = \"2 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nTurn 3 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:2",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "key": "return",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s2",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2982,
+     "raw": "[hidden]",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #ac",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Password\""
+      },
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "need",
+       "need": "password",
+       "answer": "proceed",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3273,
+     "raw": "press Enter\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "press Enter",
+       "kind": "press",
+       "args": [
+        "Enter"
+       ]
+      }
+     ]
+    },
+    {
+     "body_bytes": 3482,
+     "raw": "done \"signed in\"\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 3,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "done \"signed in\"",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 3,
+    "actions": 2,
+    "refused": 0,
+    "done_said": "signed in"
+   },
+   "drops": 1,
+   "asked": [
+    {
+     "need": {
+      "need": "password",
+      "name": "Password",
+      "frame": {
+       "x": 520,
+       "y": 160,
+       "w": 300,
+       "h": 24
+      },
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      }
+     },
+     "requests": 1,
+     "calls": 4
+    }
+   ]
+  },
+  "password_click_then_type": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "click 283 184",
+     "kind": "click",
+     "args": [
+      283.0,
+      184.0
+     ],
+     "hit": "field \"Password\""
+    },
+    {
+     "event": "need",
+     "need": "password",
+     "name": "Password",
+     "frame": {
+      "x": 520,
+      "y": 160,
+      "w": 300,
+      "h": 24
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "password",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 2
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "need",
+     "need": "password",
+     "name": "Password",
+     "frame": {
+      "x": 520,
+      "y": 160,
+      "w": 300,
+      "h": 24
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "password",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "turn",
+     "turn": 3,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "press Backspace",
+     "kind": "press",
+     "args": [
+      "Backspace"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "click #ag",
+     "kind": "click",
+     "args": [],
+     "hit": "button \"Postpone\""
+    },
+    {
+     "event": "command",
+     "line": "click 990 990",
+     "kind": "click",
+     "args": [
+      990.0,
+      990.0
+     ],
+     "hit": "no listed element (plain area)"
+    },
+    {
+     "event": "need",
+     "need": "password",
+     "name": "Password",
+     "frame": {
+      "x": 520,
+      "y": 160,
+      "w": 300,
+      "h": 24
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "password",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 3,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 4
+    },
+    {
+     "event": "turn",
+     "turn": 4,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "click #ab",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Account\""
+    },
+    {
+     "event": "command",
+     "line": "type \"sam\"",
+     "kind": "type",
+     "args": [
+      "sam"
+     ]
+    },
+    {
+     "event": "command",
+     "line": "press a",
+     "kind": "press",
+     "args": [
+      "a"
+     ]
+    },
+    {
+     "event": "reply",
+     "turn": 4,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 3
+    },
+    {
+     "event": "turn",
+     "turn": 5,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 5,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 7,
+     "refused": 2,
+     "first_action_ms": "ms",
+     "wall_ms": "ms",
+     "waited_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: sign in\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: sign in\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"1 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick 283 184 (field \"Password\")\nFeedback:\nclick 283 184 -> field \"Password\"\nthe user entered the password themselves\nafter turn 1, changes in the window: ~ AXStaticText = \"1 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nTurn 2 of 10. Reply with command lines only.",
+    "Task: sign in\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"1 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick 283 184 (field \"Password\")\nFeedback:\nclick 283 184 -> field \"Password\"\nthe user entered the password themselves\nafter turn 1, changes in the window: ~ AXStaticText = \"1 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nthe user did not enter the password\nafter turn 2, changes in the window: no change\nTurn 3 of 10. Reply with command lines only.",
+    "Task: sign in\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"4 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick 283 184 (field \"Password\")\npress Backspace\nclick #ag (button \"Postpone\")\nclick 990 990 (no listed element (plain area))\nFeedback:\nthe user entered the password themselves\nafter turn 1, changes in the window: ~ AXStaticText = \"1 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nthe user did not enter the password\nafter turn 2, changes in the window: no change\nclick #ag -> button \"Postpone\"\nclick 990 990 -> no listed element (plain area)\nthe user did not enter the password\nafter turn 3, changes in the window: ~ AXStaticText = \"4 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nTurn 4 of 10. Reply with command lines only.",
+    "Task: sign in\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"7 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick 283 184 (field \"Password\")\npress Backspace\nclick #ag (button \"Postpone\")\nclick 990 990 (no listed element (plain area))\nclick #ab (field \"Account\")\ntype \"sam\"\npress a\nFeedback:\nthe user did not enter the password\nafter turn 2, changes in the window: no change\nclick #ag -> button \"Postpone\"\nclick 990 990 -> no listed element (plain area)\nthe user did not enter the password\nafter turn 3, changes in the window: ~ AXStaticText = \"4 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nclick #ab -> field \"Account\"\nafter turn 4, changes in the window: ~ AXStaticText = \"7 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nTurn 5 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "x": 170,
+      "y": 92,
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s2",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "key": "delete",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s3:6",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "x": 594,
+      "y": 495,
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s3",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s4:1",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "type_text",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "text": "sam",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "press_key",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "key": "a",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s4",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2982,
+     "raw": "[hidden]",
+     "lines": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click 283 184",
+       "kind": "click",
+       "args": [
+        283.0,
+        184.0
+       ],
+       "hit": "field \"Password\""
+      },
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "need",
+       "need": "password",
+       "answer": "proceed",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3281,
+     "raw": "[hidden]",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "need",
+       "need": "password",
+       "answer": "decline",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3366,
+     "raw": "[hidden]",
+     "lines": 4,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 3,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "press Backspace",
+       "kind": "press",
+       "args": [
+        "Backspace"
+       ]
+      },
+      {
+       "line": "click #ag",
+       "kind": "click",
+       "args": [],
+       "hit": "button \"Postpone\""
+      },
+      {
+       "line": "click 990 990",
+       "kind": "click",
+       "args": [
+        990.0,
+        990.0
+       ],
+       "hit": "no listed element (plain area)"
+      },
+      {
+       "line": "press [hidden]",
+       "kind": "need",
+       "need": "password",
+       "answer": "decline",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3743,
+     "raw": "click #ab\ntype \"sam\"\npress a\n",
+     "lines": 3,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 4,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #ab",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Account\""
+      },
+      {
+       "line": "type \"sam\"",
+       "kind": "type",
+       "args": [
+        "sam"
+       ]
+      },
+      {
+       "line": "press a",
+       "kind": "press",
+       "args": [
+        "a"
+       ]
+      }
+     ]
+    },
+    {
+     "body_bytes": 3787,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 5,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 5,
+    "actions": 7,
+    "refused": 2,
+    "done_said": ""
+   },
+   "drops": 3,
+   "asked": [
+    {
+     "need": {
+      "need": "password",
+      "name": "Password",
+      "frame": {
+       "x": 520,
+       "y": 160,
+       "w": 300,
+       "h": 24
+      },
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      }
+     },
+     "requests": 1,
+     "calls": 4
+    },
+    {
+     "need": {
+      "need": "password",
+      "name": "Password",
+      "frame": {
+       "x": 520,
+       "y": 160,
+       "w": 300,
+       "h": 24
+      },
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      }
+     },
+     "requests": 2,
+     "calls": 7
+    },
+    {
+     "need": {
+      "need": "password",
+      "name": "Password",
+      "frame": {
+       "x": 520,
+       "y": 160,
+       "w": 300,
+       "h": 24
+      },
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      }
+     },
+     "requests": 3,
+     "calls": 13
+    }
+   ]
+  },
+  "password_stop": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "click #ad",
+     "kind": "click",
+     "args": [],
+     "hit": "securetextfield \"\""
+    },
+    {
+     "event": "need",
+     "need": "password",
+     "name": "",
+     "frame": {
+      "x": 520,
+      "y": 200,
+      "w": 300,
+      "h": 24
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "password",
+     "answer": "stop",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 2
+    },
+    {
+     "event": "end",
+     "stop": "stopped",
+     "done_said": null,
+     "actions": 1,
+     "refused": 0,
+     "first_action_ms": "ms",
+     "wall_ms": "ms",
+     "waited_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: sign in\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:3",
+      "post_action_wait": "none"
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2982,
+     "raw": "[hidden]",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #ad",
+       "kind": "click",
+       "args": [],
+       "hit": "securetextfield \"\""
+      },
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "not_sent",
+       "why": "stopped",
+       "need": "password",
+       "answer": "stop",
+       "waited_ms": "ms"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "stopped",
+    "n_turns": 1,
+    "actions": 1,
+    "refused": 0,
+    "done_said": null
+   },
+   "drops": 1,
+   "asked": [
+    {
+     "need": {
+      "need": "password",
+      "name": "",
+      "frame": {
+       "x": 520,
+       "y": 200,
+       "w": 300,
+       "h": 24
+      },
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      }
+     },
+     "requests": 1,
+     "calls": 4
+    }
+   ]
+  },
+  "password_default": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "click #ac",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Password\""
+    },
+    {
+     "event": "need",
+     "need": "password",
+     "name": "Password",
+     "frame": {
+      "x": 520,
+      "y": 160,
+      "w": 300,
+      "h": 24
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "password",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 2
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 1,
+     "refused": 1,
+     "first_action_ms": "ms",
+     "wall_ms": "ms",
+     "waited_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: sign in\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: sign in\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"1 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick #ac (field \"Password\")\nFeedback:\nclick #ac -> field \"Password\"\nthe user did not enter the password\nafter turn 1, changes in the window: ~ AXStaticText = \"1 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nTurn 2 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:2",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2982,
+     "raw": "[hidden]",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #ac",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Password\""
+      },
+      {
+       "line": "type \"[hidden]\"",
+       "kind": "need",
+       "need": "password",
+       "answer": "decline",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3268,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 2,
+    "actions": 1,
+    "refused": 1,
+    "done_said": ""
+   },
+   "drops": 1,
+   "asked": []
+  },
+  "confirm_approved": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "click #ae",
+     "name": "Send",
+     "frame": {
+      "x": 520,
+      "y": 250,
+      "w": 80,
+      "h": 30
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "command",
+     "line": "click #ae",
+     "kind": "click",
+     "args": [],
+     "hit": "button \"Send\"",
+     "need": "confirm",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "done \"sent\"",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "sent",
+     "actions": 1,
+     "refused": 0,
+     "first_action_ms": "ms",
+     "wall_ms": "ms",
+     "waited_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: send the note\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: send the note\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"1 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick #ae (button \"Send\")\nFeedback:\nclick #ae -> button \"Send\"\nafter turn 1, changes in the window: ~ AXStaticText = \"1 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nTurn 2 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:4",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2988,
+     "raw": "click #ae\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #ae",
+       "kind": "click",
+       "args": [],
+       "hit": "button \"Send\"",
+       "need": "confirm",
+       "answer": "proceed",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3231,
+     "raw": "done \"sent\"\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "done \"sent\"",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 2,
+    "actions": 1,
+    "refused": 0,
+    "done_said": "sent"
+   },
+   "drops": 1,
+   "asked": [
+    {
+     "need": {
+      "need": "confirm",
+      "line": "click #ae",
+      "name": "Send",
+      "frame": {
+       "x": 520,
+       "y": 250,
+       "w": 80,
+       "h": 30
+      },
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      }
+     },
+     "requests": 1,
+     "calls": 3
+    }
+   ]
+  },
+  "confirm_declined": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "click #ae",
+     "name": "Send",
+     "frame": {
+      "x": 520,
+      "y": 250,
+      "w": 80,
+      "h": 30
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "command",
+     "line": "click #ae",
+     "kind": "reject",
+     "args": [],
+     "why": "the user declined",
+     "need": "confirm",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "double 275 370",
+     "name": "Delete note…",
+     "frame": {
+      "x": 610,
+      "y": 250,
+      "w": 110,
+      "h": 30
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "command",
+     "line": "double 275 370",
+     "kind": "reject",
+     "args": [
+      275.0,
+      370.0
+     ],
+     "why": "the user declined",
+     "need": "confirm",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "turn",
+     "turn": 3,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 3,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 0,
+     "refused": 2,
+     "first_action_ms": null,
+     "wall_ms": "ms",
+     "waited_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: send the note, then delete it\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: send the note, then delete it\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnot sent: click #ae (the user declined)\nafter turn 1, changes in the window: no change\nTurn 2 of 10. Reply with command lines only.",
+    "Task: send the note, then delete it\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnot sent: click #ae (the user declined)\nafter turn 1, changes in the window: no change\nnot sent: double 275 370 (the user declined)\nafter turn 2, changes in the window: no change\nTurn 3 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s2",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 3004,
+     "raw": "click #ae\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #ae",
+       "kind": "reject",
+       "args": [],
+       "why": "the user declined",
+       "need": "confirm",
+       "answer": "decline",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3087,
+     "raw": "double 275 370\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "double 275 370",
+       "kind": "reject",
+       "args": [
+        275.0,
+        370.0
+       ],
+       "why": "the user declined",
+       "need": "confirm",
+       "answer": "decline",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3181,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 3,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 3,
+    "actions": 0,
+    "refused": 2,
+    "done_said": ""
+   },
+   "drops": 2,
+   "asked": [
+    {
+     "need": {
+      "need": "confirm",
+      "line": "click #ae",
+      "name": "Send",
+      "frame": {
+       "x": 520,
+       "y": 250,
+       "w": 80,
+       "h": 30
+      },
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      }
+     },
+     "requests": 1,
+     "calls": 3
+    },
+    {
+     "need": {
+      "need": "confirm",
+      "line": "double 275 370",
+      "name": "Delete note…",
+      "frame": {
+       "x": 610,
+       "y": 250,
+       "w": 110,
+       "h": 30
+      },
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      }
+     },
+     "requests": 2,
+     "calls": 6
+    }
+   ]
+  },
+  "confirm_off": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "click #ae",
+     "kind": "click",
+     "args": [],
+     "hit": "button \"Send\""
+    },
+    {
+     "event": "command",
+     "line": "click #ag",
+     "kind": "click",
+     "args": [],
+     "hit": "button \"Postpone\""
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 2
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "done \"sent\"",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "sent",
+     "actions": 2,
+     "refused": 0,
+     "first_action_ms": "ms",
+     "wall_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: send the note\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: send the note\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"2 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick #ae (button \"Send\")\nclick #ag (button \"Postpone\")\nFeedback:\nclick #ae -> button \"Send\"\nclick #ag -> button \"Postpone\"\nafter turn 1, changes in the window: ~ AXStaticText = \"2 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nTurn 2 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:4",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:6",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2988,
+     "raw": "click #ae\nclick #ag\n",
+     "lines": 2,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #ae",
+       "kind": "click",
+       "args": [],
+       "hit": "button \"Send\""
+      },
+      {
+       "line": "click #ag",
+       "kind": "click",
+       "args": [],
+       "hit": "button \"Postpone\""
+      }
+     ]
+    },
+    {
+     "body_bytes": 3298,
+     "raw": "done \"sent\"\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "done \"sent\"",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 2,
+    "actions": 2,
+    "refused": 0,
+    "done_said": "sent"
+   },
+   "drops": 0,
+   "asked": []
+  },
+  "confirm_words": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "click #ag",
+     "kind": "click",
+     "args": [],
+     "hit": "button \"Postpone\""
+    },
+    {
+     "event": "command",
+     "line": "click #an",
+     "kind": "click",
+     "args": [],
+     "hit": "button \"Border style\""
+    },
+    {
+     "event": "command",
+     "line": "click #al",
+     "kind": "click",
+     "args": [],
+     "hit": "text \"Design notes\""
+    },
+    {
+     "event": "command",
+     "line": "click #ao",
+     "kind": "click",
+     "args": [],
+     "hit": "field \"Order number\""
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "click #ah",
+     "name": "Resend later",
+     "frame": {
+      "x": 830,
+      "y": 250,
+      "w": 110,
+      "h": 30
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "command",
+     "line": "click #ah",
+     "kind": "click",
+     "args": [],
+     "hit": "button \"Resend later\"",
+     "need": "confirm",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 5
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "click 208 450",
+     "name": "Pay now",
+     "frame": {
+      "x": 610,
+      "y": 290,
+      "w": 110,
+      "h": 30
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "command",
+     "line": "click 208 450",
+     "kind": "reject",
+     "args": [
+      208.0,
+      450.0
+     ],
+     "why": "the user declined",
+     "need": "confirm",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "turn",
+     "turn": 3,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "click #ai",
+     "name": "发送邮件",
+     "frame": {
+      "x": 520,
+      "y": 290,
+      "w": 80,
+      "h": 30
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "command",
+     "line": "click #ai",
+     "kind": "click",
+     "args": [],
+     "hit": "button \"发送邮件\"",
+     "need": "confirm",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 3,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "turn",
+     "turn": 4,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "click #ap",
+     "name": "Order summary",
+     "frame": {
+      "x": 520,
+      "y": 370,
+      "w": 200,
+      "h": 20
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "stop",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 4,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "stopped",
+     "done_said": null,
+     "actions": 6,
+     "refused": 1,
+     "first_action_ms": "ms",
+     "wall_ms": "ms",
+     "waited_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: try the buttons\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: try the buttons\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"5 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick #ag (button \"Postpone\")\nclick #an (button \"Border style\")\nclick #al (text \"Design notes\")\nclick #ao (field \"Order number\")\nclick #ah (button \"Resend later\")\nFeedback:\nclick #ag -> button \"Postpone\"\nclick #an -> button \"Border style\"\nclick #al -> text \"Design notes\"\nclick #ao -> field \"Order number\"\nclick #ah -> button \"Resend later\"\nafter turn 1, changes in the window: ~ AXStaticText = \"5 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nTurn 2 of 10. Reply with command lines only.",
+    "Task: try the buttons\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"5 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick #ag (button \"Postpone\")\nclick #an (button \"Border style\")\nclick #al (text \"Design notes\")\nclick #ao (field \"Order number\")\nclick #ah (button \"Resend later\")\nFeedback:\nclick #ag -> button \"Postpone\"\nclick #an -> button \"Border style\"\nclick #al -> text \"Design notes\"\nclick #ao -> field \"Order number\"\nclick #ah -> button \"Resend later\"\nafter turn 1, changes in the window: ~ AXStaticText = \"5 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nnot sent: click 208 450 (the user declined)\nafter turn 2, changes in the window: no change\nTurn 3 of 10. Reply with command lines only.",
+    "Task: try the buttons\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"6 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick #ag (button \"Postpone\")\nclick #an (button \"Border style\")\nclick #al (text \"Design notes\")\nclick #ao (field \"Order number\")\nclick #ah (button \"Resend later\")\nclick #ai (button \"发送邮件\")\nFeedback:\nclick #al -> text \"Design notes\"\nclick #ao -> field \"Order number\"\nclick #ah -> button \"Resend later\"\nafter turn 1, changes in the window: ~ AXStaticText = \"5 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nnot sent: click 208 450 (the user declined)\nafter turn 2, changes in the window: no change\nclick #ai -> button \"发送邮件\"\nafter turn 3, changes in the window: ~ AXStaticText = \"6 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nTurn 4 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:6",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:13",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:11",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:14",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:7",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s2",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s3:8",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s3",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2990,
+     "raw": "click #ag\nclick #an\nclick #al\nclick #ao\nclick #ah\n",
+     "lines": 5,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #ag",
+       "kind": "click",
+       "args": [],
+       "hit": "button \"Postpone\""
+      },
+      {
+       "line": "click #an",
+       "kind": "click",
+       "args": [],
+       "hit": "button \"Border style\""
+      },
+      {
+       "line": "click #al",
+       "kind": "click",
+       "args": [],
+       "hit": "text \"Design notes\""
+      },
+      {
+       "line": "click #ao",
+       "kind": "click",
+       "args": [],
+       "hit": "field \"Order number\""
+      },
+      {
+       "line": "click #ah",
+       "kind": "click",
+       "args": [],
+       "hit": "button \"Resend later\"",
+       "need": "confirm",
+       "answer": "proceed",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3535,
+     "raw": "click 208 450\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click 208 450",
+       "kind": "reject",
+       "args": [
+        208.0,
+        450.0
+       ],
+       "why": "the user declined",
+       "need": "confirm",
+       "answer": "decline",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3628,
+     "raw": "click #ai\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 3,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #ai",
+       "kind": "click",
+       "args": [],
+       "hit": "button \"发送邮件\"",
+       "need": "confirm",
+       "answer": "proceed",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3851,
+     "raw": "click #ap\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 4,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #ap",
+       "kind": "not_sent",
+       "why": "stopped",
+       "need": "confirm",
+       "answer": "stop",
+       "waited_ms": "ms"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "stopped",
+    "n_turns": 4,
+    "actions": 6,
+    "refused": 1,
+    "done_said": null
+   },
+   "drops": 4,
+   "asked": [
+    {
+     "need": {
+      "need": "confirm",
+      "line": "click #ah",
+      "name": "Resend later",
+      "frame": {
+       "x": 830,
+       "y": 250,
+       "w": 110,
+       "h": 30
+      },
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      }
+     },
+     "requests": 1,
+     "calls": 7
+    },
+    {
+     "need": {
+      "need": "confirm",
+      "line": "click 208 450",
+      "name": "Pay now",
+      "frame": {
+       "x": 610,
+       "y": 290,
+       "w": 110,
+       "h": 30
+      },
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      }
+     },
+     "requests": 2,
+     "calls": 11
+    },
+    {
+     "need": {
+      "need": "confirm",
+      "line": "click #ai",
+      "name": "发送邮件",
+      "frame": {
+       "x": 520,
+       "y": 290,
+       "w": 80,
+       "h": 30
+      },
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      }
+     },
+     "requests": 3,
+     "calls": 14
+    },
+    {
+     "need": {
+      "need": "confirm",
+      "line": "click #ap",
+      "name": "Order summary",
+      "frame": {
+       "x": 520,
+       "y": 370,
+       "w": 200,
+       "h": 20
+      },
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      }
+     },
+     "requests": 4,
+     "calls": 18
+    }
+   ]
+  },
+  "confirm_default": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "click #af",
+     "name": "Delete note…",
+     "frame": {
+      "x": 610,
+      "y": 250,
+      "w": 110,
+      "h": 30
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "command",
+     "line": "click #af",
+     "kind": "reject",
+     "args": [],
+     "why": "the user declined",
+     "need": "confirm",
+     "answer": "decline",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 0,
+     "refused": 1,
+     "first_action_ms": null,
+     "wall_ms": "ms",
+     "waited_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: delete the note\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: delete the note\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnot sent: click #af (the user declined)\nafter turn 1, changes in the window: no change\nTurn 2 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2990,
+     "raw": "click #af\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #af",
+       "kind": "reject",
+       "args": [],
+       "why": "the user declined",
+       "need": "confirm",
+       "answer": "decline",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3073,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 2,
+    "actions": 0,
+    "refused": 1,
+    "done_said": ""
+   },
+   "drops": 1,
+   "asked": []
+  },
+  "confirm_stop_flag": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "click #ae",
+     "name": "Send",
+     "frame": {
+      "x": 520,
+      "y": 250,
+      "w": 80,
+      "h": 30
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "stop",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "stopped",
+     "done_said": null,
+     "actions": 0,
+     "refused": 0,
+     "first_action_ms": null,
+     "wall_ms": "ms",
+     "waited_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: send the note\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2988,
+     "raw": "click #ae\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "click #ae",
+       "kind": "not_sent",
+       "why": "stopped",
+       "need": "confirm",
+       "answer": "stop",
+       "waited_ms": "ms"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "stopped",
+    "n_turns": 1,
+    "actions": 0,
+    "refused": 0,
+    "done_said": null
+   },
+   "drops": 1,
+   "asked": [
+    {
+     "need": {
+      "need": "confirm",
+      "line": "click #ae",
+      "name": "Send",
+      "frame": {
+       "x": 520,
+       "y": 250,
+       "w": 80,
+       "h": 30
+      },
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      }
+     },
+     "requests": 1,
+     "calls": 3
+    }
+   ]
+  },
+  "confirm_type_pair": {
+   "events": [
+    {
+     "event": "turn",
+     "turn": 1,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "type \"hello\"",
+     "kind": "reject",
+     "args": [
+      "hello"
+     ],
+     "why": "not typed: the turn stopped at a click the user has to confirm"
+    },
+    {
+     "event": "need",
+     "need": "confirm",
+     "line": "click #ae",
+     "name": "Send",
+     "frame": {
+      "x": 520,
+      "y": 250,
+      "w": 80,
+      "h": 30
+     },
+     "window": {
+      "pid": 510,
+      "window_id": 3,
+      "app": "Notes"
+     }
+    },
+    {
+     "event": "need_end",
+     "need": "confirm",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "command",
+     "line": "click #ae",
+     "kind": "click",
+     "args": [],
+     "hit": "button \"Send\"",
+     "need": "confirm",
+     "answer": "proceed",
+     "waited_ms": "ms"
+    },
+    {
+     "event": "reply",
+     "turn": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 2
+    },
+    {
+     "event": "turn",
+     "turn": 2,
+     "read_ms": "ms",
+     "elements": 15
+    },
+    {
+     "event": "command",
+     "line": "done",
+     "kind": "done"
+    },
+    {
+     "event": "reply",
+     "turn": 2,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "commands": 1
+    },
+    {
+     "event": "end",
+     "stop": "done",
+     "done_said": "",
+     "actions": 1,
+     "refused": 0,
+     "first_action_ms": "ms",
+     "wall_ms": "ms",
+     "waited_ms": "ms"
+    }
+   ],
+   "prompts": [
+    "Task: send hello\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"0 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 1 of 10. Reply with command lines only.",
+    "Task: send hello\nScreenshot: 600x500 pixels.\nElements (id, kind, label, centre X Y):\ntext \"1 steps\"\n#ab field \"Account\" = \"sam@example.org\" 283 104\n#ac field \"Password\" = \"[hidden]\" 283 184\n#ad securetextfield \"\" = \"[hidden]\" 283 264\n#ae button \"Send\" 100 370\n#af button \"Delete note…\" 275 370\n#ag button \"Postpone\" 458 370\n#ah button \"Resend later\" 642 370\n#ai button \"发送邮件\" 100 450\n#aj button \"Pay now\" 275 450\n#ak image \"\" 208 450\n#al text \"Design notes\" 550 450\n#an button \"Border style\" 125 530\n#ao field \"Order number\" 400 524\n#ap text \"Order summary\" 200 600\nConfirmed commands:\nclick #ae (button \"Send\")\nFeedback:\nnot sent: type \"hello\" (not typed: the turn stopped at a click the user has to confirm)\nclick #ae -> button \"Send\"\nafter turn 1, changes in the window: ~ AXStaticText = \"1 steps\"; ~ [2] AXTextField \"Password\" = \"[hidden]\"; ~ [3] AXSecureTextField = \"[hidden]\"; + AXStaticText = \"last entry [hidden]\"\nTurn 2 of 10. Reply with command lines only."
+   ],
+   "calls": [
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "element_token": "s1:4",
+      "post_action_wait": "none"
+     }
+    },
+    {
+     "tool": "list_windows",
+     "args": {}
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "since": "s1",
+      "include_screenshot": false,
+      "max_elements": 400
+     }
+    },
+    {
+     "tool": "get_window_state",
+     "args": {
+      "pid": 510,
+      "window_id": 3,
+      "tree_format": "both",
+      "max_elements": 400,
+      "screenshot_format": "jpeg",
+      "screenshot_quality": 70
+     }
+    }
+   ],
+   "turns": [
+    {
+     "body_bytes": 2985,
+     "raw": "type #ae \"hello\"\ncli",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "end_ms": "ms",
+     "cut": true,
+     "turn": 1,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "type \"hello\"",
+       "kind": "reject",
+       "args": [
+        "hello"
+       ],
+       "why": "not typed: the turn stopped at a click the user has to confirm"
+      },
+      {
+       "line": "click #ae",
+       "kind": "click",
+       "args": [],
+       "hit": "button \"Send\"",
+       "need": "confirm",
+       "answer": "proceed",
+       "waited_ms": "ms"
+      }
+     ]
+    },
+    {
+     "body_bytes": 3319,
+     "raw": "done\n",
+     "lines": 1,
+     "first_token_ms": "ms",
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20
+     },
+     "end_ms": "ms",
+     "cut": false,
+     "turn": 2,
+     "read_ms": "ms",
+     "jpeg_bytes": 24,
+     "img": [
+      600,
+      500
+     ],
+     "rows": 15,
+     "cmds": [
+      {
+       "line": "done",
+       "kind": "done"
+      }
+     ]
+    }
+   ],
+   "result": {
+    "stop": "done",
+    "n_turns": 2,
+    "actions": 1,
+    "refused": 0,
+    "done_said": ""
+   },
+   "drops": 1,
+   "asked": [
+    {
+     "need": {
+      "need": "confirm",
+      "line": "click #ae",
+      "name": "Send",
+      "frame": {
+       "x": 520,
+       "y": 250,
+       "w": 80,
+       "h": 30
+      },
+      "window": {
+       "pid": 510,
+       "window_id": 3,
+       "app": "Notes"
+      }
+     },
+     "requests": 1,
+     "calls": 3
+    }
+   ]
   }
  }
 }

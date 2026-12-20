@@ -2,9 +2,11 @@
 
 mod common;
 
+use desksteer::agent_loop::target;
 use desksteer::driver::Win;
+use desksteer::grammar::{parse, Arg, Command, Kind, Parsed};
 use desksteer::json::Json;
-use desksteer::policy::{policy_for, Key};
+use desksteer::policy::{policy_for, says_consequences, Key, Policy, CONFIRM_PARTS, CONFIRM_WORDS};
 
 /// A window with a few invented elements; no Driver is involved.
 fn window() -> Win {
@@ -172,6 +174,100 @@ fn answers_match_the_prototype() {
             assert_eq!(policy.click(&win, e), case.items()[1].as_str().unwrap(), "{app}: element {}", case.items()[0].py_str());
         }
     }
+    drv.close();
+    let _ = std::fs::remove_file(&log);
+}
+
+/// Which names make a click consequential: a listed word on its own, whatever the case, not a word that only contains
+/// one. The same answers as the prototype gives for the same names.
+#[test]
+fn names_that_ask_for_a_confirmation() {
+    for name in ["Send", "send\u{2026}", "SEND", "Re-send", "Resend later", "Sign in", "Order #2", "Submit order", "x.post(y)", "\u{53d1}\u{9001}\u{90ae}\u{4ef6}"] {
+        assert!(says_consequences(name), "{name:?} asks");
+    }
+    // inside another word, next to a digit, or a letter that only looks like one: not the listed word
+    for name in ["Postpone", "Border style", "Design notes", "resends", "Repay", "Deleted items", "order2", "3confirm", "Compose", "\u{17f}end", "\u{212a}onfirm", ""] {
+        assert!(!says_consequences(name), "{name:?} does not ask");
+    }
+    for word in CONFIRM_WORDS {
+        assert!(says_consequences(word) && says_consequences(&word.to_uppercase()) && says_consequences(&format!("({word})")), "{word}");
+        assert!(!says_consequences(&format!("x{word}")) && !says_consequences(&format!("{word}x")) && !says_consequences(&format!("{word}7")), "{word}");
+    }
+    for part in CONFIRM_PARTS {
+        assert!(says_consequences(part) && says_consequences(&format!("\u{7acb}\u{5373}{part}\u{5427}")), "{part}");
+    }
+    let want = common::expected();
+    let cases = want.get("confirm_names").unwrap().items();
+    assert_eq!(cases.len(), 31);
+    for case in cases {
+        let name = case.items()[0].as_str().unwrap();
+        assert_eq!(Json::Bool(says_consequences(name)), case.items()[1], "{name:?}");
+    }
+}
+
+/// What puts characters into the field that has the cursor: typed text, a printable key, a paste. The same answers as
+/// the prototype gives for every key of the list in every app.
+#[test]
+fn commands_that_enter_text() {
+    let press = |key: &str| Command { kind: Kind::Press, args: vec![Arg::Text(key.to_string())] };
+    let policy = policy_for("org.example.other");
+    for key in ["a", "A", "7", "Shift+a", "space", "Meta+v", "\u{e9}"] {
+        assert!(policy.enters_text(&press(key)), "{key} enters text");
+    }
+    for key in ["Enter", "Tab", "Backspace", "Escape", "Meta+a", "Meta+c", "Meta+Shift+v", "up"] {
+        assert!(!policy.enters_text(&press(key)), "{key} enters no text");
+    }
+    assert!(policy.enters_text(&Command { kind: Kind::Type, args: vec![Arg::Text("x".into())] }));
+    assert!(!policy.enters_text(&Command { kind: Kind::Click, args: vec![Arg::Num(1.0), Arg::Num(2.0)] }));
+    let want = common::expected();
+    for app in APPS {
+        let policy = policy_for(app);
+        let cases = want.get("enters_text").and_then(|k| k.get(app)).unwrap().items();
+        assert_eq!(cases.len(), 40);
+        for case in cases {
+            let key = case.items()[0].as_str().unwrap();
+            let c = if key == "type" { Command { kind: Kind::Type, args: vec![Arg::Text("x".into())] } } else { press(key) };
+            assert_eq!(Json::Bool(policy.enters_text(&c)), case.items()[1], "{app}: {key:?}");
+        }
+    }
+}
+
+/// The fake Driver's second window: which element a click would land on, and which control it would operate. The
+/// same answers as the prototype gives.
+#[test]
+fn controls_with_consequences() {
+    let log = common::log_file("policy-note");
+    let mut drv = common::fake_driver(&log);
+    let mut win = common::window_of(&mut drv, Some("510:3"));
+    win.observe(&mut drv, true).unwrap();
+    let policy = policy_for("");
+    assert!(!policy.confirm, "confirmations are off unless they are switched on");
+    assert!(Policy { confirm: true, ..policy_for("com.apple.TextEdit") }.confirm);
+    let index = |e: Option<&Json>| e.and_then(|e| e.get("element_index")).cloned().unwrap_or(Json::Null);
+    let want = common::expected();
+    let facts = want.get("note").unwrap();
+    let cases = facts.get("consequential").unwrap().items();
+    assert_eq!(cases.len(), win.els.len());
+    for case in cases {
+        let e = case.items()[0].as_i64().and_then(|i| win.el(i));
+        assert_eq!(index(policy.consequential(&win, e)), case.items()[1], "element {}", case.items()[0].py_str());
+    }
+    // the picture inside "Pay now" operates the button; a text field and a password field only take the cursor
+    assert_eq!(index(policy.consequential(&win, win.el(10))), Json::Int(9));
+    assert!(policy.consequential(&win, win.el(14)).is_none() && policy.consequential(&win, win.el(2)).is_none() && policy.consequential(&win, None).is_none());
+    let cases = facts.get("targets").unwrap().items();
+    assert_eq!(cases.len(), 7);
+    for case in cases {
+        let line = case.items()[0].as_str().unwrap();
+        let Some(Parsed::Command(c)) = parse(line) else { panic!("{line} is not a command") };
+        assert_eq!(index(target(&win, &c, 600.0, 500.0, None)), case.items()[1], "{line}");
+    }
+    // where a click puts the cursor: text fields (a password field is one), not buttons or texts
+    let cursor: Vec<i64> = win.els.iter().filter(|e| desksteer::policy::takes_text(e)).filter_map(|e| e.get("element_index").and_then(Json::as_i64)).collect();
+    assert_eq!(cursor, [1, 2, 3, 14]);
+    let click = Command { kind: Kind::Click, args: Vec::new() };
+    assert_eq!(index(target(&win, &click, 600.0, 500.0, Some(4))), Json::Int(4));
+    assert!(target(&win, &click, 600.0, 500.0, Some(99)).is_none());
     drv.close();
     let _ = std::fs::remove_file(&log);
 }

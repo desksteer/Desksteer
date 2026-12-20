@@ -132,5 +132,169 @@
       "type \"{serial}\"\ntype {uuid}\ntype \"{uuid} and more\"\ntype #ay \"{uuid}\"\npress {uuid}+a+b+c+d\n",
       "done \"the unit {serial} is shown\"\n"
     ]
+  },
+  {
+    "name": "password_by_id",
+    "about": "type #id \"text\" aimed at a password field: the click is sent, the text never is, the user is asked and enters it",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "task": "sign in",
+    "answers": [
+      "proceed"
+    ],
+    "replies": [
+      "type #ac \"{password}\"\nclick #ae\n",
+      "press Enter\n",
+      "done \"signed in\"\n"
+    ]
+  },
+  {
+    "name": "password_click_then_type",
+    "about": "a click that lands on a password field, then typed text, a tool call, a paste (after clicks on a button and on a plain area, which leave the cursor there): asked each time, until a click lands on another text field",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "task": "sign in",
+    "answers": [
+      "proceed",
+      "decline",
+      "decline"
+    ],
+    "replies": [
+      "click 283 184\ntype \"{password}\"\nclick #ae\n",
+      "<function=type>\n<parameter=text>{password}</parameter>\n</function>\n",
+      "press Backspace\nclick #ag\nclick 990 990\npress cmd+v\n",
+      "click #ab\ntype \"sam\"\npress a\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "password_stop",
+    "about": "the user stops the task while it waits for the password (a password field without a name)",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "task": "sign in",
+    "answers": [
+      "stop"
+    ],
+    "replies": [
+      "type #ad \"guess\"\nclick #ae\n"
+    ]
+  },
+  {
+    "name": "password_default",
+    "about": "no callback for needs: a password is declined, and nothing is typed",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "task": "sign in",
+    "replies": [
+      "type #ac \"guess\"\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "confirm_approved",
+    "about": "confirmations on: the user allows a click on Send, and the reply ends there",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "confirm": true,
+    "task": "send the note",
+    "answers": [
+      "proceed"
+    ],
+    "replies": [
+      "click #ae\nclick #ag\n",
+      "done \"sent\"\n"
+    ]
+  },
+  {
+    "name": "confirm_declined",
+    "about": "confirmations on: the user says no to a click by id and to a double click by position",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "confirm": true,
+    "task": "send the note, then delete it",
+    "answers": [
+      "decline",
+      "decline"
+    ],
+    "replies": [
+      "click #ae\n",
+      "double 275 370\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "confirm_off",
+    "about": "confirmations off (the default): the same clicks are sent without a question",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "task": "send the note",
+    "replies": [
+      "click #ae\nclick #ag\n",
+      "done \"sent\"\n"
+    ]
+  },
+  {
+    "name": "confirm_words",
+    "about": "which names ask: a listed word on its own, not inside another word; a button's picture; a name in Chinese; a text field never",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "confirm": true,
+    "task": "try the buttons",
+    "answers": [
+      "proceed",
+      "decline",
+      "proceed",
+      "stop"
+    ],
+    "replies": [
+      "click #ag\nclick #an\nclick #al\nclick #ao\nclick #ah\nclick #ae\n",
+      "click 208 450\n",
+      "click #ai\n",
+      "click #ap\nclick #ag\n"
+    ]
+  },
+  {
+    "name": "confirm_default",
+    "about": "confirmations on and no callback for needs: the click is not sent",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "confirm": true,
+    "task": "delete the note",
+    "replies": [
+      "click #af\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "confirm_stop_flag",
+    "about": "the stop flag is raised while the user is asked (a stop button, a signal): the answer is yes, and still nothing is sent",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "confirm": true,
+    "stop_when_asked": true,
+    "task": "send the note",
+    "answers": [
+      "proceed"
+    ],
+    "replies": [
+      "click #ae\nclick #ag\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "confirm_type_pair",
+    "about": "type #id \"text\" on a control that asks: the reply stops at the click, the text is not typed",
+    "bundle": "org.example.notes",
+    "window": "510:3",
+    "confirm": true,
+    "task": "send hello",
+    "answers": [
+      "proceed"
+    ],
+    "replies": [
+      "type #ae \"hello\"\nclick #ag\n",
+      "done\n"
+    ]
   }
 ]

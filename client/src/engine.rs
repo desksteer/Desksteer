@@ -260,11 +260,33 @@ impl Iterator for Stream {
     }
 }
 
+/// What a line handler made of one line of the reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Line {
+    /// not a command
+    Other,
+    /// counted as a command
+    Command,
+    /// counted as a command, and the reply must not be read any further: the connection is dropped, as at the limit
+    Cut,
+}
+
+impl From<bool> for Line {
+    fn from(counted: bool) -> Line {
+        if counted {
+            Line::Command
+        } else {
+            Line::Other
+        }
+    }
+}
+
 /// Send one request and call `on_line(line, ms)` for every complete line as it arrives; stop after `limit` commands.
 ///
-/// `on_line` returns true when the line counted as a command; an error from it ends the request. `ms` is a function
-/// giving milliseconds since the request started. The returned record holds what the prototype records per request.
-pub fn ask(eng: &mut Engine, body: &[u8], limit: usize, on_line: &mut dyn FnMut(&str, &dyn Fn() -> f64) -> Result<bool, String>) -> Result<Json, String> {
+/// `on_line` says what the line was: a [`Line`], or simply true when it counted as a command; an error from it ends
+/// the request. `ms` is a function giving milliseconds since the request started. The returned record holds what the
+/// prototype records per request.
+pub fn ask<L: Into<Line>>(eng: &mut Engine, body: &[u8], limit: usize, on_line: &mut dyn FnMut(&str, &dyn Fn() -> f64) -> Result<L, String>) -> Result<Json, String> {
     let t0 = Instant::now();
     let ms = move || round1(t0.elapsed().as_secs_f64() * 1000.0);
     let mut rec = Json::obj([("body_bytes", Json::from(body.len())), ("raw", Json::from("")), ("lines", Json::Int(0))]);
@@ -284,8 +306,9 @@ pub fn ask(eng: &mut Engine, body: &[u8], limit: usize, on_line: &mut dyn FnMut(
                     let line: String = buf.drain(..=i).collect();
                     let line = &line[..line.len() - 1];
                     if !strip(line).is_empty() {
-                        n += on_line(line, &ms)? as usize;
-                        cut = n >= limit;
+                        let took: Line = on_line(line, &ms)?.into();
+                        n += (took != Line::Other) as usize;
+                        cut = n >= limit || took == Line::Cut;
                     }
                 }
                 if cut {
@@ -294,7 +317,7 @@ pub fn ask(eng: &mut Engine, body: &[u8], limit: usize, on_line: &mut dyn FnMut(
             }
             Event::End => {
                 if !strip(&buf).is_empty() && !cut {
-                    n += on_line(&buf, &ms)? as usize;
+                    n += (on_line(&buf, &ms)?.into() != Line::Other) as usize;
                 }
             }
         }

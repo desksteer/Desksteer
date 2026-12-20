@@ -5,7 +5,10 @@
 //!   * every action carries the task window's process id and window id, so it cannot land in another app;
 //!   * menu bar items and the window's close, minimise and full-screen buttons are never clickable;
 //!   * key combinations come from a short list per app; anything else is refused;
-//!   * a read-only policy (System Settings) allows navigation rows and a few named buttons only, and no typing.
+//!   * a read-only policy (System Settings) allows navigation rows and a few named buttons only, and no typing;
+//!   * text is never sent into a password field: the user is asked to enter it (see `agent_loop`);
+//!   * with `confirm` on, a click on a control whose name says it sends, deletes, pays or publishes waits for the
+//!     user's yes.
 //!
 //! A refused command is logged and reported back to the model as feedback; it is never sent.
 //!
@@ -13,7 +16,8 @@
 
 use std::collections::BTreeSet;
 
-use crate::driver::{kind_of, Win, WINDOW_BUTTONS};
+use crate::driver::{is_secure, kind_of, Win, WINDOW_BUTTONS};
+use crate::grammar::{Arg, Command, Kind};
 use crate::json::Json;
 
 const NAV: [&str; 8] = ["up", "down", "left", "right", "pageup", "pagedown", "home", "end"];
@@ -74,6 +78,30 @@ pub enum Key {
     Refuse(String),
 }
 
+/// A click on a control with one of these words in its name is consequential. A Latin word counts where no ASCII
+/// letter or digit stands directly before or after it ("Send…" and "Re-send" count, "Postpone" and "Border" do not);
+/// upper and lower case are the same.
+pub const CONFIRM_WORDS: [&str; 15] = ["send", "resend", "submit", "delete", "remove", "erase", "pay", "buy", "purchase", "order", "publish", "post", "confirm", "sign", "transfer"];
+/// These count wherever they stand in the name: their script writes no spaces between words.
+pub const CONFIRM_PARTS: [&str; 10] = ["发送", "提交", "删除", "移除", "支付", "购买", "下单", "发布", "确认", "转账"];
+/// A click there only places the cursor.
+const TEXT_ROLES: [&str; 5] = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSecureTextField"];
+const CONTROL_ROLES: [&str; 7] = ["AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton"];
+
+/// A control's name has one of the words above.
+pub fn says_consequences(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase(); // ASCII letters only: the byte positions stay those of `name`
+    let bytes = lower.as_bytes();
+    let apart = |b: Option<&u8>| !b.is_some_and(u8::is_ascii_alphanumeric);
+    CONFIRM_WORDS.iter().any(|w| lower.match_indices(w).any(|(i, _)| apart(i.checked_sub(1).and_then(|j| bytes.get(j))) && apart(bytes.get(i + w.len()))))
+        || CONFIRM_PARTS.iter().any(|k| name.contains(k))
+}
+
+/// An element a click puts the cursor in.
+pub fn takes_text(e: &Json) -> bool {
+    e.str_at("role").is_some_and(|role| TEXT_ROLES.contains(&role))
+}
+
 #[derive(Clone, Debug)]
 pub struct Policy {
     pub combos: BTreeSet<String>,
@@ -84,11 +112,13 @@ pub struct Policy {
     pub blocked: &'static [&'static str],
     /// the window takes keyboard input without a text field: send typed text as key presses
     pub keys_as_text: bool,
+    /// ask the user before a click on a control whose name is in the list above
+    pub confirm: bool,
 }
 
 impl Default for Policy {
     fn default() -> Policy {
-        Policy { combos: edit_combos(), read_only: false, nav_buttons: &[], blocked: &[], keys_as_text: false }
+        Policy { combos: edit_combos(), read_only: false, nav_buttons: &[], blocked: &[], keys_as_text: false, confirm: false }
     }
 }
 
@@ -113,6 +143,35 @@ impl Policy {
             return String::new();
         }
         format!("read-only: {} controls cannot be clicked", kind_of(e))
+    }
+
+    /// The control a click on `e` would operate, when its name says the click has consequences: `e` itself (text
+    /// fields and the window excepted), or a button, link or menu item `e` sits in (a click on a button's picture or
+    /// label).
+    pub fn consequential<'a>(&self, win: &'a Win, e: Option<&'a Json>) -> Option<&'a Json> {
+        let (mut x, mut first) = (e, true);
+        while let Some(el) = x {
+            let role = el.str_at("role").unwrap_or("");
+            let counts = if first { !TEXT_ROLES.contains(&role) && role != "AXWindow" && !is_secure(Some(el)) } else { CONTROL_ROLES.contains(&role) };
+            if counts && says_consequences(&win.name_of(el)) {
+                return Some(el);
+            }
+            x = win.parent(el);
+            first = false;
+        }
+        None
+    }
+
+    /// A command that puts characters into the field that has the cursor: typed text, a printable key, a paste.
+    pub fn enters_text(&self, c: &Command) -> bool {
+        match c.kind {
+            Kind::Type => self.typing().is_empty(),
+            Kind::Press => match self.key(c.args.first().map_or("", Arg::text)) {
+                Key::Send { key, mods } => (mods.iter().all(|m| *m == "shift") && (key.chars().count() == 1 || key == "space")) || (key == "v" && mods == ["cmd"]),
+                Key::Refuse(_) => false,
+            },
+            _ => false,
+        }
     }
 
     /// "" when typing may be sent.

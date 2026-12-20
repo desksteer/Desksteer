@@ -12,11 +12,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use desksteer::agent_loop::{run_task, TaskResult};
+use desksteer::agent_loop::{run_task, Answer, Need, TaskResult};
 use desksteer::driver::{Driver, Win};
 use desksteer::engine::Engine;
 use desksteer::json::Json;
-use desksteer::policy::policy_for;
+use desksteer::policy::{policy_for, Policy};
 
 /// One canned answer of the fake endpoint.
 pub enum Reply {
@@ -211,10 +211,34 @@ pub fn fake_driver(log: &std::path::Path) -> Driver {
     Driver::with_hidden(Some(&fake_driver_cmd(log)), machine()).expect("the fake Driver starts")
 }
 
-/// A task or a reply of scenarios.json with the invented identifiers in place of `{serial}` and `{uuid}`.
+/// A task or a reply of scenarios.json with the invented identifiers and password in place of `{serial}`, `{uuid}`
+/// and `{password}`.
 pub fn fill(text: &str) -> String {
     let ids = machine();
-    text.replace("{serial}", &ids[0]).replace("{uuid}", &ids[1])
+    text.replace("{serial}", &ids[0]).replace("{uuid}", &ids[1]).replace("{password}", &password())
+}
+
+/// The invented value of the fake window's password field (`fake_driver.PASSWORD`).
+pub fn password() -> String {
+    expected().str_at("password").expect("password").to_string()
+}
+
+/// One of the fake Driver's windows: "PID:WINDOW_ID", or the first one.
+pub fn window_of(drv: &mut Driver, want: Option<&str>) -> Win {
+    let ws = drv.windows().unwrap();
+    let id = |w: &Json| format!("{}:{}", w.get("pid").unwrap().py_str(), w.get("window_id").unwrap().py_str());
+    let w = want.map_or(&ws[0], |want| ws.iter().find(|w| id(w) == want).unwrap_or_else(|| panic!("no window {want}")));
+    Win::new(w, &drv.hidden).unwrap()
+}
+
+/// An answer as scenarios.json writes it.
+pub fn answer(name: &str) -> Answer {
+    match name {
+        "proceed" => Answer::Proceed,
+        "decline" => Answer::Decline,
+        "stop" => Answer::Stop,
+        other => panic!("no such answer: {other}"),
+    }
 }
 
 /// What `tests/fixtures/expected.py` wrote: the Python prototype's answers.
@@ -227,7 +251,7 @@ pub fn scenario(name: &str) -> Json {
     all.items().iter().find(|s| s.str_at("name") == Some(name)).unwrap_or_else(|| panic!("no scenario {name}")).clone()
 }
 
-const CLOCK: [&str; 5] = ["read_ms", "first_token_ms", "end_ms", "wall_ms", "first_action_ms"];
+const CLOCK: [&str; 6] = ["read_ms", "first_token_ms", "end_ms", "wall_ms", "first_action_ms", "waited_ms"];
 
 /// A record without its clock readings (as expected.py does it): durations become "ms", per-command times go.
 pub fn norm(record: &Json) -> Json {
@@ -254,6 +278,9 @@ pub struct Ran {
     pub prompts: Vec<String>,
     /// every request body the endpoint received, whole
     pub bodies: Vec<String>,
+    /// what the user was asked, and what had happened by then: `{"need", "requests", "calls"}` each; `None` for the
+    /// scenarios that name no window (their record has no such part)
+    pub asked: Option<Vec<Json>>,
     pub calls: Vec<Json>,
     pub result: TaskResult,
     pub drops: u32,
@@ -269,6 +296,8 @@ impl Ran {
                 match kind {
                     "turn" | "reply" => format!("{kind} {}", e.get("turn").map(Json::py_str).unwrap_or_default()),
                     "command" => format!("command {} [{}]", e.str_at("line").unwrap_or(""), e.str_at("kind").unwrap_or("")),
+                    "need" => format!("need {} {:?}", e.str_at("need").unwrap_or(""), e.str_at("name").unwrap_or("")),
+                    "need_end" => format!("need_end {}", e.str_at("answer").unwrap_or("")),
                     _ => format!("{kind} {}", e.str_at("stop").unwrap_or("")),
                 }
             })
@@ -278,7 +307,7 @@ impl Ran {
     /// The record in the shape expected.py writes for a scenario.
     pub fn record(&self) -> Json {
         let r = &self.result;
-        Json::obj([
+        let mut record = Json::obj([
             ("events", Json::arr(self.events.iter().cloned())),
             ("prompts", Json::arr(self.prompts.iter().map(|p| Json::from(p.as_str())))),
             ("calls", Json::arr(self.calls.iter().cloned())),
@@ -294,7 +323,11 @@ impl Ran {
                 ]),
             ),
             ("drops", Json::Int(self.drops as i64)),
-        ])
+        ]);
+        if let Some(asked) = &self.asked {
+            record.set("asked", Json::arr(asked.iter().cloned()));
+        }
+        record
     }
 }
 
@@ -304,12 +337,23 @@ pub fn run_scenario(name: &str) -> Ran {
     let log = log_file(&format!("scenario-{name}"));
     let endpoint = Endpoint::serve(sc.get("replies").unwrap().items().iter().map(|r| sse_reply(&fill(r.as_str().unwrap()), 5)).collect());
     let mut drv = fake_driver(&log);
-    let mut win = Win::new(&drv.windows().unwrap()[0], &drv.hidden).unwrap();
+    let mut win = window_of(&mut drv, sc.str_at("window"));
     let mut eng = engine(&endpoint);
-    let policy = policy_for(sc.str_at("bundle").unwrap());
+    let policy = Policy { confirm: sc.get("confirm").is_some_and(Json::truthy), ..policy_for(sc.str_at("bundle").unwrap()) };
     let stop_after = sc.get("stop_after_commands").and_then(Json::as_i64);
     let commands = std::cell::Cell::new(0i64);
     let mut events = Vec::new();
+    // the user's answers, in order; without the key the loop gets no callback and uses its own default
+    let mut answers: Option<VecDeque<Answer>> = sc.get("answers").map(|a| a.items().iter().map(|x| answer(x.as_str().unwrap())).collect());
+    let has_answers = answers.is_some();
+    let mut asked: Vec<Json> = Vec::new();
+    let was_asked = std::cell::Cell::new(false);
+    let stop_when_asked = sc.get("stop_when_asked").is_some_and(Json::truthy);
+    let mut on_need = |need: &Need| {
+        was_asked.set(true);
+        asked.push(Json::obj([("need", need.to_json()), ("requests", Json::from(endpoint.requests().len())), ("calls", Json::from(calls(&log).len()))]));
+        answers.as_mut().and_then(VecDeque::pop_front).unwrap_or_else(|| panic!("{name}: the loop asked for more answers than the scenario gives"))
+    };
     let result = run_task(
         &mut eng,
         &mut drv,
@@ -327,10 +371,12 @@ pub fn run_scenario(name: &str) -> Ran {
                 commands.set(commands.get() + 1);
             }
         },
-        &|| stop_after.is_some_and(|n| commands.get() >= n),
+        &|| stop_after.is_some_and(|n| commands.get() >= n) || (stop_when_asked && was_asked.get()),
+        if has_answers { Some(&mut on_need) } else { None },
     )
     .expect("the loop runs");
     drv.close();
+    assert!(answers.is_none_or(|a| a.is_empty()), "{name}: answers were never asked for");
     let prompts = endpoint
         .requests()
         .iter()
@@ -341,7 +387,8 @@ pub fn run_scenario(name: &str) -> Ran {
         })
         .collect();
     let bodies = endpoint.requests().iter().map(|r| String::from_utf8_lossy(&r.body).into_owned()).collect();
-    let ran = Ran { events, prompts, bodies, calls: calls(&log), result, drops: eng.drops };
+    let asked = sc.has("window").then_some(asked);
+    let ran = Ran { events, prompts, bodies, asked, calls: calls(&log), result, drops: eng.drops };
     let _ = std::fs::remove_file(&log);
     ran
 }

@@ -7,6 +7,10 @@
 //! The machine's hardware serial number and hardware UUID are read once when the Driver is started (`ioreg`, read-only)
 //! and replaced by "[hidden]" in every text made here for the model: element rows, names, values, window changes.
 //!
+//! The value of a password field (role or subrole `AXSecureTextField`) is treated the same way: it is never a name,
+//! never a value in a row or in a window change, and every value seen in a read joins the strings that are replaced
+//! everywhere.
+//!
 //! Port of `prototype/desksteer/driver.py`: the same tool calls with the same arguments, the same element rows.
 
 use std::io::{BufRead, BufReader, Write};
@@ -25,6 +29,10 @@ pub const WINDOW_BUTTONS: [&str; 4] = ["AXCloseButton", "AXMinimizeButton", "AXF
 const LRM: char = '\u{200e}';
 /// What the model reads in place of a string that never goes to it.
 pub const HIDDEN: &str = "[hidden]";
+/// A password field: on macOS a text field with this subrole.
+pub const SECURE: &str = "AXSecureTextField";
+/// A password field's value shorter than this is hidden where it stands, but not searched for in other text.
+pub const SECRET_MIN: usize = 4;
 /// The hardware serial number and the hardware UUID, as `ioreg` names them.
 const MACHINE_IDS: [&str; 2] = ["IOPlatformSerialNumber", "IOPlatformUUID"];
 const IOREG: &str = "/usr/sbin/ioreg";
@@ -115,6 +123,11 @@ pub fn shell_split(cmd: &str) -> Result<Vec<String>, String> {
         out.push(word);
     }
     Ok(out)
+}
+
+/// A password field.
+pub fn is_secure(e: Option<&Json>) -> bool {
+    e.is_some_and(|e| e.str_at("role") == Some(SECURE) || e.str_at("subrole") == Some(SECURE))
 }
 
 /// The identifiers in the output of `ioreg -rd1 -c IOPlatformExpertDevice`. Very short values are left out: they would
@@ -406,7 +419,7 @@ pub struct Win {
     pub bounds: Json,
     /// screenshot width and height in pixels, as the Driver reported them
     pub size: (Json, Json),
-    /// strings that never go to the model, from the Driver this window is read with
+    /// strings that never go to the model: the Driver's, then what password fields held in the reads so far
     pub hidden: Vec<String>,
 }
 
@@ -450,6 +463,14 @@ impl Win {
         self.sid = sid.clone();
         self.els = first_truthy(&[sc.get("elements")]).map(Json::items).unwrap_or_default().to_vec();
         self.md = first_truthy(&[sc.get("tree_markdown")]).map(Json::py_str).unwrap_or_default();
+        for e in &self.els {
+            // what a password field holds is hidden from now on, wherever it turns up
+            if let Some(v) = first_truthy(&[e.get("value")]).filter(|_| is_secure(Some(e))).map(Json::py_str) {
+                if v.chars().count() >= SECRET_MIN && !self.hidden.contains(&v) {
+                    self.hidden.push(v);
+                }
+            }
+        }
         if let Some(b) = first_truthy(&[sc.get("window_bounds")]) {
             let pick = |long: &str, short: &str| b.get(long).or(b.get(short)).cloned().unwrap_or(Json::Null);
             self.bounds = Json::obj([("x", pick("x", "x")), ("y", pick("y", "y")), ("width", pick("width", "w")), ("height", pick("height", "h"))]);
@@ -464,17 +485,65 @@ impl Win {
 
     /// What changed since the last read, in the Driver's words (tree only).
     pub fn diff(&self, drv: &mut Driver) -> Result<String, String> {
+        Ok(self.changes(self.since(drv)?.as_ref()))
+    }
+
+    /// Ask the Driver what changed since the last read (`None` before the first read); `changes` makes the line of it.
+    pub fn since(&self, drv: &mut Driver) -> Result<Option<Json>, String> {
         if !self.sid.truthy() {
-            return Ok(String::new());
+            return Ok(None);
         }
         let (sc, _, _) = drv.call("get_window_state", self.target([("since", self.sid.clone()), ("include_screenshot", Json::Bool(false)), ("max_elements", Json::Int(400))]))?;
+        Ok(Some(sc))
+    }
+
+    /// The Driver's answer to `since` in one line. The loop makes the line after the next read, so that what a
+    /// password field holds by then (the user may just have entered it) is hidden in it as well.
+    pub fn changes(&self, sc: Option<&Json>) -> String {
+        let Some(sc) = sc else { return String::new() };
         let d = first_truthy(&[sc.get("tree_diff")]).map(Json::py_str).unwrap_or_default();
-        let rows: Vec<String> = d.split('\n').skip(1).filter(|x| !strip(x).is_empty() && !x.contains("AXMenuBar")).map(|x| clean(&hide(x, &self.hidden))).collect();
-        Ok(if rows.is_empty() {
+        let rows: Vec<String> = d.split('\n').skip(1).filter(|x| !strip(x).is_empty() && !x.contains("AXMenuBar")).map(|x| clean(&hide(&self.no_secret(x), &self.hidden))).collect();
+        if rows.is_empty() {
             if sc.str_at("since_status") == Some("diff") { "no change" } else { "" }.to_string()
         } else {
             head(&rows.iter().filter(|r| !r.is_empty()).map(String::as_str).collect::<Vec<_>>().join("; "), 400).to_string()
-        })
+        }
+    }
+
+    /// A row of a window change without its value when the row is a password field: one of the last read, or by its role.
+    fn no_secret(&self, row: &str) -> String {
+        // re.search(r"\[(\d+)\]", row): the first number in square brackets
+        let mut index = None;
+        for (i, _) in row.match_indices('[') {
+            let digits: Vec<u32> = row[i + 1..].chars().map_while(digit).collect();
+            let after = row[i + 1..].chars().nth(digits.len());
+            if !digits.is_empty() && after == Some(']') {
+                index = Some(digits.iter().try_fold(0i64, |n, d| n.checked_mul(10)?.checked_add(*d as i64)));
+                break;
+            }
+        }
+        if !row.contains(SECURE) && !is_secure(index.flatten().and_then(|i| self.el(i))) {
+            return row.to_string();
+        }
+        // re.sub(r' = "(?:[^"\\]|\\.)*"', ' = "[hidden]"', row)
+        const OPEN: &str = " = \"";
+        let (mut out, mut rest) = (String::new(), row);
+        while let Some(i) = rest.find(OPEN) {
+            match quoted(&rest[i + OPEN.len()..]) {
+                Some((_, after)) => {
+                    out.push_str(&rest[..i]);
+                    out.push_str(OPEN);
+                    out.push_str(HIDDEN);
+                    out.push('"');
+                    rest = after;
+                }
+                None => {
+                    out.push_str(&rest[..i + 1]);
+                    rest = &rest[i + 1..];
+                }
+            }
+        }
+        out + rest
     }
 
     /// The element with this index in the last read.
@@ -482,7 +551,8 @@ impl Win {
         self.els.iter().find(|e| py_eq(e.get("element_index"), Some(&Json::Int(i))))
     }
 
-    fn parent(&self, e: &Json) -> Option<&Json> {
+    /// The element `e` sits in, if it is in the last read.
+    pub fn parent(&self, e: &Json) -> Option<&Json> {
         let p = e.get("parent_index").filter(|p| **p != Json::Null)?;
         self.els.iter().find(|x| py_eq(x.get("element_index"), Some(p)))
     }
@@ -502,7 +572,9 @@ impl Win {
 
     /// The element's name as the model may see it (hidden strings are replaced before anything is cut to length).
     pub fn name_of(&self, e: &Json) -> String {
-        let named = first_truthy(&[e.get("label"), e.get("title"), e.get("description"), e.get("value"), e.get("placeholder")]);
+        // what a password field holds is never its name
+        let value = if is_secure(Some(e)) { None } else { e.get("value") };
+        let named = first_truthy(&[e.get("label"), e.get("title"), e.get("description"), value, e.get("placeholder")]);
         let n = match named {
             Some(n) => n.py_str(),
             None if matches!(e.str_at("role"), Some("AXRow") | Some("AXCell")) => {
@@ -595,6 +667,9 @@ impl Win {
             };
             if name.to_lowercase().contains("serial") || name.contains("序列号") {
                 val = HIDDEN.to_string(); // hardware serial numbers never go to the model
+            }
+            if !val.is_empty() && is_secure(e) {
+                val = HIDDEN.to_string(); // nor does what a password field holds
             }
             out.push(format!(
                 "#{} {} \"{}\"{}{}{}",

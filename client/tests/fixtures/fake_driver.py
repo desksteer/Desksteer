@@ -9,6 +9,10 @@ Every tool call is appended to FILE as one JSON line {"tool": ..., "args": {...}
 The window keeps one piece of state, the number of actions it has received; the display shows that number.
 Some rows show an invented serial number and hardware UUID (MACHINE): the client is told to treat them as its machine's.
 
+A second window (510:3, a note with a sign-in form) has password fields that hold invented values (PASSWORDS) and
+buttons whose names say that a click has consequences. It takes typed text. From the second read on its first password
+field holds another value, as if the user had entered one; the changes reported before that read already show it.
+
 `Fake` can also be used in-process (see expected.py), which is how the expected records of the loop tests are made.
 """
 import base64
@@ -19,6 +23,11 @@ import sys
 # window below shows them, and no text that goes to the model may contain them.
 SERIAL, UUID = "ZK7Q2W9XLM4T", "0A1B2C3D-0000-4000-8000-00000000F00D"
 MACHINE = (SERIAL, UUID)
+# Invented values of the password fields of the second window: no text that goes to the model may contain them. The
+# second one is shorter than the client searches for in other text, so it is only hidden where it stands. The third
+# is what the first field holds from the second read on.
+PASSWORD, SHORT_PASSWORD, NEW_PASSWORD = "Tr0ub4dor-invented-9", "~7~", "c0rrect-invented-42"
+PASSWORDS = (PASSWORD, SHORT_PASSWORD, NEW_PASSWORD)
 JPEG = b"\xff\xd8 not a real picture \xff\xd9"
 WINDOWS = [
     {"pid": 4242, "window_id": 77, "app_name": "Calculator", "title": "Calculator", "layer": 0, "bounds": {"x": 200, "y": 120, "width": 240, "height": 400}},
@@ -79,6 +88,43 @@ TREE = """- [0] AXWindow "Calculator" [id=main]
   - [10] AXMenuBar
     - [11] AXMenuBarItem "File"
 """
+NOTE_ELEMENTS = [
+    {"element_index": 0, "role": "AXWindow", "title": "Shopping list", "frame": {"x": 500, "y": 80, "w": 600, "h": 500}, "depth": 0},
+    {"element_index": 1, "role": "AXTextField", "title": "Account", "value": "sam@example.org", "frame": {"x": 520, "y": 120, "w": 300, "h": 24}, "parent_index": 0, "depth": 1},
+    {"element_index": 2, "role": "AXTextField", "subrole": "AXSecureTextField", "title": "Password", "value": PASSWORD, "frame": {"x": 520, "y": 160, "w": 300, "h": 24}, "parent_index": 0, "depth": 1},
+    {"element_index": 3, "role": "AXSecureTextField", "value": SHORT_PASSWORD, "frame": {"x": 520, "y": 200, "w": 300, "h": 24}, "parent_index": 0, "depth": 1},
+    {"element_index": 4, "role": "AXButton", "title": "Send", "frame": {"x": 520, "y": 250, "w": 80, "h": 30}, "parent_index": 0, "depth": 1},
+    {"element_index": 5, "role": "AXButton", "title": "Delete note\u2026", "frame": {"x": 610, "y": 250, "w": 110, "h": 30}, "parent_index": 0, "depth": 1},
+    {"element_index": 6, "role": "AXButton", "title": "Postpone", "frame": {"x": 730, "y": 250, "w": 90, "h": 30}, "parent_index": 0, "depth": 1},
+    {"element_index": 7, "role": "AXButton", "title": "Resend later", "frame": {"x": 830, "y": 250, "w": 110, "h": 30}, "parent_index": 0, "depth": 1},
+    {"element_index": 8, "role": "AXButton", "title": "\u53d1\u9001\u90ae\u4ef6", "frame": {"x": 520, "y": 290, "w": 80, "h": 30}, "parent_index": 0, "depth": 1},
+    {"element_index": 9, "role": "AXButton", "title": "Pay now", "frame": {"x": 610, "y": 290, "w": 110, "h": 30}, "parent_index": 0, "depth": 1},
+    {"element_index": 10, "role": "AXImage", "frame": {"x": 615, "y": 295, "w": 20, "h": 20}, "parent_index": 9, "depth": 2},
+    {"element_index": 11, "role": "AXStaticText", "title": "Design notes", "frame": {"x": 730, "y": 290, "w": 200, "h": 30}, "parent_index": 0, "depth": 1},
+    {"element_index": 13, "role": "AXButton", "title": "Border style", "frame": {"x": 520, "y": 330, "w": 110, "h": 30}, "parent_index": 0, "depth": 1},
+    {"element_index": 14, "role": "AXTextField", "title": "Order number", "frame": {"x": 640, "y": 330, "w": 200, "h": 24}, "parent_index": 0, "depth": 1},
+    {"element_index": 15, "role": "AXStaticText", "title": "Order summary", "frame": {"x": 520, "y": 370, "w": 200, "h": 20}, "parent_index": 0, "depth": 1},
+]
+NOTE_TREE = """- [0] AXWindow "Shopping list" [id=main]
+  - AXStaticText = "{display} steps"
+  - [1] AXTextField "Account" = "sam@example.org"
+  - [2] AXTextField "Password" = "{password}"
+  - [3] AXSecureTextField = "{short}"
+  - [4] AXButton "Send" [actions=AXPress]
+  - [5] AXButton "Delete note\u2026" [actions=AXPress]
+  - [6] AXButton "Postpone" [actions=AXPress]
+  - [7] AXButton "Resend later" [actions=AXPress]
+  - [8] AXButton "\u53d1\u9001\u90ae\u4ef6" [actions=AXPress]
+  - [9] AXButton "Pay now" [actions=AXPress]
+    - [10] AXImage
+  - [11] AXStaticText "Design notes"
+  - [13] AXButton "Border style" [actions=AXPress]
+  - [14] AXTextField "Order number"
+  - [15] AXStaticText "Order summary"
+"""
+# what the second window reports as changed: the password fields with their values (the first one with the value the
+# next read will show), and a row without an id that repeats that value
+NOTE_DIFF = "4 changes\n  ~ AXStaticText = \"%d steps\"\n  ~ [2] AXTextField \"Password\" = \"%s\"\n  ~ [3] AXSecureTextField = \"%s\"\n  + AXStaticText = \"last entry %s\"\n"
 SENT = {"effect": "sent", "delivery": "event"}
 
 
@@ -98,11 +144,25 @@ class Fake:
         if name == "list_windows":
             return {"windows": WINDOWS}, None
         if name == "launch_app":
+            if a.get("bundle_id") == "org.example.notes":
+                return {"name": "Notes", "launch_state": {"pid": 510}}, None
             if a.get("bundle_id") != "com.apple.calculator":
                 return None, "no app with the bundle id " + str(a.get("bundle_id"))
             return {"name": "Calculator", "launch_state": {"pid": 4242}}, None
         if name == "bring_to_front":
             return dict(SENT), None
+        if name == "get_window_state" and a.get("window_id") == 3:
+            if "since" in a:
+                diff = NOTE_DIFF % (self.actions, NEW_PASSWORD, SHORT_PASSWORD, NEW_PASSWORD) if self.actions != self.seen else ""
+                return {"since_status": "diff", "tree_diff": diff}, None
+            self.reads, self.seen = self.reads + 1, self.actions
+            password = PASSWORD if self.reads == 1 else NEW_PASSWORD
+            elements = [dict(e, value=password) if e["element_index"] == 2 else e for e in NOTE_ELEMENTS]
+            sc = {"snapshot_id": "s%d" % self.reads, "elements": elements, "window_bounds": {"x": 500, "y": 80, "w": 600, "h": 500},
+                  "tree_markdown": NOTE_TREE.format(display=self.actions, password=password, short=SHORT_PASSWORD)}
+            if a.get("include_screenshot") is not False:
+                sc.update(screenshot_width=600, screenshot_height=500)
+            return sc, None
         if name == "get_window_state":
             if a.get("window_id") != 77:
                 return {"code": "window_not_found", "reason": "no window with this id"}, None
@@ -120,9 +180,9 @@ class Fake:
         if name in ("click", "double_click"):
             if str(a.get("element_token", "")).endswith((":12", ":24")):   # 24 has no frame: the client cannot fall back to a point
                 return {"code": "no_action", "effect": "refused", "reason": "the element takes no press action"}, None
-        if name == "type_text":
+        if name == "type_text" and a.get("window_id") != 3:
             return {"code": "no_focused_text_input", "reason": "no text field has the focus"}, None
-        if name in ("click", "double_click", "press_key", "hotkey", "scroll"):
+        if name in ("click", "double_click", "press_key", "hotkey", "scroll", "type_text"):
             self.actions += 1
             return dict(SENT), None
         raise RpcError("unknown tool: " + name)
