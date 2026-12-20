@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""Make the expected values of the Rust tests by running the Python prototype (standard library only).
+
+    python3 expected.py [PROTOTYPE_DIR]      default: ../../../prototype (the directory that holds the desksteer package)
+
+Writes, next to this file and one level up:
+
+    ../grammar.rs        the table of lines and what the prototype's parser makes of them
+    expected.json        prompts, a request body, element rows, policy answers, and the records of the scenarios in
+                         scenarios.json as the prototype's loop produces them
+
+The scenario records need the prototype's loop with events and a stop flag: run_task(..., on_event, should_stop).
+
+Nothing here starts a Driver or opens a connection: the prototype's Driver class talks to fake_driver.Fake in-process,
+and the engine is a stub that hands out the scenario's replies.
+"""
+import json
+import os
+import sys
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "..", "..", "prototype")))
+sys.path.insert(0, HERE)
+
+from desksteer import driver, engine, grammar, loop, policy  # noqa: E402
+from fake_driver import Fake  # noqa: E402
+
+LINES = [
+    # click and double
+    "click 10 20", "click 10,20", "click 10.5 20.25", "click(10, 20)", "click(10, 20);", "click(10, 20) ;", "click (10, 20)", "click(10, 20) now",
+    "Click 10 20", "CLICK 10 20", "cLICK 10 20", "click", "click 10", "click ten twenty", "click 10 20 30", "click -5 20", "click x=10 y=20",
+    "click 1e3 5", "click #ab", "click 10-20", "click 1,000 2", "click 10 20.", "click 1.5.2 3", "click .5 .25", "click --3 4", "click 0 1000",
+    "left_click 5 6", "LEFT_CLICK 5 6", "Left_Click(5, 6)", "click\t10 20", "  click 10 20  ", "`click 10 20`", "```click 10 20```", "click  10   20",
+    "click [10, 20]", "click at (10, 20)", "click 10px 20px", "click １０ ２０", "click ٣ ٤.٥",
+    "double 1 2", "doubleclick 1 2", "double_click 1 2", "dblclick 1 2", "DoubleClick 1 2", "DBLCLICK 1 2", "double 1", "double", "double_click(3,4)",
+    "double click 3 4", "double-click 3 4",
+    # type
+    'type "hello"', "type 'hello'", "type hello world", 'type "a\\nb"', 'type "say \\"hi\\""', "type “smart”", "type ‘smart’",
+    'type "unclosed', 'type ""', "type", "type ", 'type   "  spaced  "  ', 'write "x"', 'WRITE "x"', 'type("x")', 'type("a) b");', 'type "a" + "b"',
+    'type "tab\\there"', 'type "back\\\\slash"', 'type "\\q"', "type '", 'type "', 'type "a"b"', "type 12", 'type "×÷ 日本"',
+    "type 'it\\'s'", "type \"mixed'", "type “mixed\"", 'type "trailing\\"', "type \\n", 'type "24*17="', "Type \"x\"", "type\t\"x\"",
+    # press
+    "press enter", "press Enter", "press RETURN", "press cmd+a", "press Cmd + A", "press ctrl+shift+z", "press a", "press A", "press f5", "press F5",
+    'press "cmd+c"', "press 'tab'", "press", "press ", "press +", "press ++", "press a+b+c+d+e", "press a+b+c+d", "press space", "press cmd+", "press +a",
+    "key enter", "hotkey cmd+s", "keypress esc", "KeyPress Esc", "press cmd+backspace", "press pageup", "press Left", "press option+left",
+    'press " cmd+a "', "press cmd + shift + 4", "press ß", "press ünï", "press(enter)", "press cmd-a", "press del", "press delete",
+    "press command+control+alt+shift", "press cmd +  + a", "press ''", "press \"", "press escape now", "press cmd+shift+N", "press home", "press end",
+    "press up", "press down", "press right", "press pagedown", "press meta+z", "press ctrl+c", "press alt+tab", "press 1", "press =", "press cmd+=",
+    # scroll
+    "scroll 500 500 0 300", "scroll 500 500 0 -300", "scroll 1 2 3", "scroll", "scroll(1,2,3,4)", "scroll 1 2 3 4 5", "scroll 500 500 dx=0 dy=120",
+    "scroll 500, 500, -40.5, 0", "Scroll 1 2 3 4", "scroll down",
+    # wait
+    "wait 500", "wait 5000", "wait -5", "wait -0", "wait 0", "wait", "sleep 100", "SLEEP 100", "wait 1.5", "wait(250)", "wait 250ms", "wait abc",
+    "wait 2000", "wait 2000.5", "wait 1 2",
+    # done
+    "done", 'done "all set"', "done all set", "finish", 'finish "ok"', "FINISH", "done()", 'done("ok")', "DONE", "Done.", "done.", 'done "unclosed',
+    "done ''", "done “ok”", 'done "a\\nb"', "done 15", "done:", "done ",
+    # list markers, thinking, tool-call openers
+    "1. click 10 20", '2) type "x"', "- press enter", "* wait 10", "• done", "12.click 1 2", "-click 1 2", "1.  click 1 2", "1.\tclick 1 2",
+    "- - click 1 2", "١. click 1 2", "10) done", "<think>hmm</think>click 1 2", "thought</think> done", "a</think>b</think>wait 5",
+    "</think>", "<think>click 1 2", "<function=done>", "<function=finish>", "<function=FINISH>", "<function=click>", "<function=Done>x", "<function=>",
+    "<function=done", "`<function=done>`", "1. <function=done>",
+    # prose
+    "I will click the button", "The task is complete.", "", "   ", "clicking 10 20", "okay", "Type the text", "press: enter", 'type: "x"', "click: 1 2",
+    "click, 1 2", "Wait 5", "wait, what?", "typewriter", "pressing enter", "scrolling 1 2 3 4", "écrire \"x\"", "click\u00a010\u00a020",
+]
+
+TOOLCALLS = [
+    ["click", "", "<parameter=x>146</parameter>", "<parameter=y>338</parameter>", ""],
+    ["click", "<parameter=coordinate>[10, 20]</parameter>"],
+    ["click", "<parameter=x>10</parameter>"],
+    ["left_click", "<parameter=120>", "<parameter=340>"],
+    ["LEFT_CLICK", "<parameter= 120 >x</parameter><parameter=-3.5>"],
+    ["double_click", "<parameter=x> 1 </parameter> <parameter=y> 2 </parameter>"],
+    ["doubleclick", "<parameter=point>3,4"],
+    ["double", "<parameter=point>3"],
+    ["scroll", "<parameter=coordinate>[500, 500]</parameter><parameter=delta>[0, 300]</parameter>"],
+    ["scroll", "<parameter=x>1</parameter><parameter=y>2</parameter><parameter=dy>3</parameter>"],
+    ["wait", "<parameter=ms>5000</parameter>"],
+    ["sleep", "<parameter=ms>-5</parameter>"],
+    ["wait", "<parameter=ms>soon</parameter>"],
+    ["type", "<parameter=text>", "hello world", "</parameter>"],
+    ["write", "<parameter=text>  a\nb  </parameter>"],
+    ["type", "<parameter=text></parameter>"],
+    ["type", "<parameter=a>  </parameter><parameter=b>second</parameter>"],
+    ["type", "<parameter=text>never closed"],
+    ["type", "<parameter=text"],
+    ["press", "<parameter=key>cmd+a</parameter>"],
+    ["key", "<parameter=key>Enter</parameter>"],
+    ["hotkey", "<parameter=keys>cmd + shift + z</parameter>"],
+    ["press", "<parameter=key>", "+", "</parameter>"],
+    ["press", "<parameter=key>a+b+c+d+e</parameter>"],
+    ["press", "<parameter=key></parameter>"],
+    ["press", "<parameter=key>x</think>done</parameter>"],
+    ["done", ""],
+    ["finish", "<parameter=summary>all good</parameter>"],
+    ["Done", "<parameter=summary>", "two", "lines", "</parameter>"],
+    ["open", "<parameter=app>Notes</parameter>"],
+    ["", ""],
+]
+
+UNQUOTE = ['"a b"', "  'x'  ", "“hi”", "plain text", '"a\\nb\\t\\"c\\\\ \\x"', '""', "", '"open', '"', "''", "a\\", '"a\\\nb"', "'mixed\"", " ‘a’ "]
+
+KEYS = ["Meta+a", "Meta+c", "Meta+q", "Meta+Shift+z", "Shift+Meta+z", "Shift+a", "Shift+ArrowUp", "Alt+ArrowLeft", "Meta+Backspace", "Meta+Delete", "Control+c",
+        "Enter", "Escape", "Tab", " ", "a", "A", "F5", "ArrowDown", "PageUp", "Home", "Backspace", "Delete", "+", "Meta++", "Cmd+a", "Meta+Meta+a", "Meta",
+        "Meta+Shift+n", "Meta+ArrowDown", "Meta+o", "Meta+s", "Meta+b", "Alt+Shift+ArrowRight", "Shift+Tab", "Meta+", "a+b", "Meta+Alt+Escape", "Shift+Delete"]
+BUNDLES = ["com.apple.calculator", "com.apple.TextEdit", "com.apple.finder", "com.apple.systempreferences", "org.example.other"]
+
+
+def rust(s):
+    """a Rust string literal"""
+    out = []
+    for ch in s:
+        if ch in '"\\':
+            out.append("\\" + ch)
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ord(ch) < 0x20 or ord(ch) > 0x7e:
+            out.append("\\u{%x}" % ord(ch))
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
+def dump(v):
+    return json.dumps(v, ensure_ascii=False)
+
+
+def toolcall_line(c):
+    # the expression loop.py uses for the line of a tool call
+    arg = f'"{c[1][0]}"' if c[0] in ("type", "done") else " ".join(f"{x:g}" if isinstance(x, float) else str(x) for x in c[1])
+    return f"{c[0]} {arg}"
+
+
+def grammar_rs():
+    rows = ["// Generated by tests/fixtures/expected.py from the Python prototype's parser. Do not edit by hand: change the",
+            "// lists in that script and run it again.", "",
+            "use desksteer::grammar::{from_toolcall, parse, toolcall_line, unquote};", "use desksteer::json::Json;", "",
+            "/// (line, what `grammar.parse(line)` returns in Python, written as JSON; `null` is prose)",
+            "const LINES: &[(&str, &str)] = &["]
+    rows += ["    (%s, %s)," % (rust(ln), rust(dump(grammar.parse(ln)))) for ln in LINES]
+    rows += ["];", "", "/// (the lines of a tool call, what `grammar.from_toolcall` returns, the line the loop records for it)",
+             "const TOOLCALLS: &[(&[&str], &str, &str)] = &["]
+    for buf in TOOLCALLS:
+        c = grammar.from_toolcall(buf)
+        rows.append("    (&[%s], %s, %s)," % (", ".join(rust(b) for b in buf), rust(dump(c)), rust(toolcall_line(c) if c else "")))
+    rows += ["];", "", "/// (text, what `grammar.unquote(text)` returns, as JSON)", "const UNQUOTE: &[(&str, &str)] = &["]
+    rows += ["    (%s, %s)," % (rust(s), rust(dump(grammar.unquote(s)))) for s in UNQUOTE]
+    rows += ["];", "", '''fn json(v: Option<Json>) -> String {
+    v.unwrap_or(Json::Null).dumps(false)
+}
+
+#[test]
+fn lines_parse_as_in_the_prototype() {
+    assert_eq!(LINES.len(), %d);
+    for (line, expected) in LINES {
+        assert_eq!(json(parse(line).map(|p| p.to_json())), *expected, "line: {line:?}");
+    }
+}
+
+#[test]
+fn tool_calls_parse_as_in_the_prototype() {
+    assert_eq!(TOOLCALLS.len(), %d);
+    for (buf, expected, line) in TOOLCALLS {
+        let buf: Vec<String> = buf.iter().map(|s| s.to_string()).collect();
+        let parsed = from_toolcall(&buf);
+        assert_eq!(json(parsed.as_ref().map(|p| p.to_json())), *expected, "tool call: {buf:?}");
+        assert_eq!(parsed.as_ref().map(toolcall_line).unwrap_or_default(), *line, "tool call: {buf:?}");
+    }
+}
+
+#[test]
+fn unquote_as_in_the_prototype() {
+    for (text, expected) in UNQUOTE {
+        assert_eq!(json(unquote(text).map(Json::from)), *expected, "text: {text:?}");
+    }
+}''' % (len(LINES), len(TOOLCALLS))]
+    return "\n".join(rows) + "\n"
+
+
+class StubDriver(driver.Driver):
+    """the prototype's Driver with the process replaced by fake_driver.Fake"""
+
+    def __init__(self, fake):
+        self.fake, self.n = fake, 0
+
+    def _rpc(self, method, params):
+        self.n += 1
+        return self.fake.handle({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params})
+
+
+class StubEngine:
+    """the prototype's request body, and replies from a list instead of an endpoint"""
+    model, extra = "test-model", {}
+    body = engine.Engine.body
+
+    def __init__(self, replies, delta_chars):
+        self.replies, self.delta_chars, self.bodies, self.drops = list(replies), delta_chars, [], 0
+
+    def stream(self, body):
+        self.bodies.append(body)
+        text = self.replies.pop(0)
+        for i in range(0, len(text), self.delta_chars):
+            yield "delta", text[i:i + self.delta_chars]
+        yield "usage", {"prompt_tokens": 100, "completion_tokens": 20}
+        yield "end", None
+
+    def drop(self):
+        self.drops += 1
+
+
+MS = ("read_ms", "first_token_ms", "end_ms", "wall_ms", "first_action_ms")
+
+
+def norm(d):
+    """a record without its clock readings: durations become "ms", per-command times are dropped"""
+    return {k: (("ms" if isinstance(v, (int, float)) else v) if k in MS else v) for k, v in d.items() if k not in ("got_ms", "exec_ms")}
+
+
+def run_scenario(sc):
+    fake = Fake()
+    drv = StubDriver(fake)
+    win = driver.Win(drv, drv.windows()[0])
+    eng = StubEngine(sc["replies"], 5)
+    events, seen = [], {"commands": 0}
+
+    def on_event(kind, data):
+        events.append({"event": kind, **norm(data)})
+        seen["commands"] += kind == "command"
+
+    stop_after = sc.get("stop_after_commands")
+    out = loop.run_task(eng, drv, win, policy.policy_for(sc["bundle"]), sc["task"], on_event=on_event,
+                        should_stop=(lambda: seen["commands"] >= stop_after) if stop_after is not None else None)
+    return {
+        "events": events,
+        "prompts": [json.loads(b)["messages"][1]["content"][-1]["text"] for b in eng.bodies],
+        "calls": fake.log,
+        "turns": [{**norm(t), "cmds": [norm(c) for c in t.get("cmds", [])]} for t in out["turns"]],
+        "result": {k: out[k] for k in ("stop", "n_turns", "actions", "refused", "done_said")},
+        "drops": eng.drops,
+    }
+
+
+def window_facts():
+    fake = Fake()
+    drv = StubDriver(fake)
+    win = driver.Win(drv, drv.windows()[0])
+    win.observe()
+    hits = []
+    for gx in range(0, 1001, 50):
+        for gy in range(0, 1001, 50):
+            e = win.hit(gx / 1000 * 240, gy / 1000 * 400)
+            hits.append([gx, gy, None if e is None else e["element_index"]])
+    clicks = {b: [[e["element_index"], policy.policy_for(b).click(win, e)] for e in win.els] + [[None, policy.policy_for(b).click(win, None)]] for b in BUNDLES}
+    drv.call("click", dict(win.P, x=1, y=1))
+    return {
+        "rows": win.rows(),
+        "names": [[e["element_index"], win.name_of(e), driver.kind_of(e), win.in_menubar(e)] for e in win.els],
+        "centres": [[e["element_index"], win.centre(e)] for e in win.els],
+        "hits": hits,
+        "clicks": clicks,
+        "diff": win.diff(),
+    }
+
+
+def watch_facts():
+    """what the watch after a turn says about the fake Driver's windows"""
+    fake = Fake()
+    drv = StubDriver(fake)
+    ws = drv.windows()
+    win, moved = driver.Win(drv, ws[0]), driver.Win(drv, dict(ws[0], window_id=5))
+    base = {(w["app_name"], w.get("title")) for w in ws}
+    return {
+        "nothing new": loop.watch(drv, win, base),
+        "a window of another app": loop.watch(drv, win, {("Calculator", "Calculator"), ("Calculator", "")}),
+        "the task window is gone": loop.watch(drv, moved, base),
+        "an allowed title": loop.watch(drv, win, base, ["Calculator", "Untitled"]),
+        "another title": loop.watch(drv, win, base, ["Untitled"]),
+    }
+
+
+def main():
+    import inspect
+    if "should_stop" not in inspect.signature(loop.run_task).parameters:
+        raise SystemExit("this prototype's loop.run_task has no should_stop: point PROTOTYPE_DIR at the version with events and a stop flag")
+    with open(os.path.join(HERE, "scenarios.json")) as fh:
+        scenarios = json.load(fh)
+    system, text = grammar.system_prompt(6), grammar.user_text("add 7 and 8", 240, 400, ["click #af"] * 14, ["fb %d" % i for i in range(10)], 3, 10, '#af button "7" 146 338')
+    stub = types.SimpleNamespace(model="test-model", extra={"temperature": 0.2, "reasoning_effort": "none", "note": "é"})
+    expected = {
+        "system_prompt_6": system,
+        "user_text": text,
+        "user_text_first_turn": grammar.user_text("t", 1, 2, [], [], 1, 10, ""),
+        "body_with_image": engine.Engine.body(stub, system, text + " 日本", b"\xff\xd8 not a real picture \xff\xd9").decode(),
+        "body_without_image": engine.Engine.body(types.SimpleNamespace(model="m", extra={}), "s", "t", None).decode(),
+        "window": window_facts(),
+        "keys": {b: [[k, list(policy.policy_for(b).key(k))] for k in KEYS] for b in BUNDLES},
+        "watch": watch_facts(),
+        "typing": {b: policy.policy_for(b).typing() for b in BUNDLES},
+        "scenarios": {sc["name"]: run_scenario(sc) for sc in scenarios},
+    }
+    with open(os.path.join(HERE, "expected.json"), "w") as fh:
+        json.dump(expected, fh, ensure_ascii=False, indent=1)
+        fh.write("\n")
+    with open(os.path.join(HERE, "..", "grammar.rs"), "w") as fh:
+        fh.write(grammar_rs())
+    print("lines: %d, tool calls: %d, unquote: %d, keys: %d x %d, scenarios: %d" % (len(LINES), len(TOOLCALLS), len(UNQUOTE), len(KEYS), len(BUNDLES), len(scenarios)))
+
+
+if __name__ == "__main__":
+    main()

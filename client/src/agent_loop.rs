@@ -1,0 +1,581 @@
+//! The loop: read the window, ask the model, send each command line as it arrives, read again.
+//!
+//! Three things the loop does that a plain "screenshot in, click out" loop does not:
+//!
+//!   * the model gets an element list (ids, labels, positions) next to the screenshot;
+//!   * "done" only counts in a turn of its own, after a fresh read of the window;
+//!   * feedback after every turn: which element each click landed on, what changed in the window, what was refused and why.
+//!
+//! Port of `prototype/desksteer/loop.py`. The feedback texts go to the model and are copied from it; do not rephrase them.
+
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use crate::driver::{failed, index_of, kind_of, Driver, Win};
+use crate::engine::{ask, Engine};
+use crate::grammar::{self, Arg, Command, Kind, Parsed};
+use crate::json::{py_eq, Json};
+use crate::policy::{Key, Policy};
+use crate::text::{fmt_g, head, is_word, lstrip, round, round1, strip};
+
+pub const TURNS: usize = 10;
+pub const PER_TURN: usize = 6;
+pub const SECONDS: f64 = 90.0;
+
+/// What a task run returns: why it stopped and the record of every turn.
+#[derive(Clone, Debug)]
+pub struct TaskResult {
+    /// "done", "turns", "time", "stopped", "error", "window_gone...", or what the watch saw
+    pub stop: String,
+    pub turns: Vec<Json>,
+    pub n_turns: usize,
+    pub actions: i64,
+    pub refused: i64,
+    pub first_action_ms: Option<f64>,
+    pub wall_ms: f64,
+    pub done_said: Option<String>,
+}
+
+fn none() -> Json {
+    Json::from("none")
+}
+
+fn no(why: impl Into<String>) -> Result<(String, String), String> {
+    Ok((why.into(), String::new()))
+}
+
+/// Send one parsed command. -> (reason it was not sent or "", name of the element a click landed on). `token` is the
+/// element index of a `click #id`. `Err` means the conversation with the Driver broke.
+pub fn execute(drv: &mut Driver, win: &Win, policy: &Policy, c: &Command, w: f64, h: f64, token: Option<i64>) -> Result<(String, String), String> {
+    let on_grid = |v: f64| (0.0..=1000.0).contains(&v);
+    let a = |i: usize| c.args.get(i).map_or(0.0, Arg::num);
+    match c.kind {
+        Kind::Click | Kind::Double => {
+            let tool = if c.kind == Kind::Click { "click" } else { "double_click" };
+            let at = |px: f64, py: f64| win.target([("x", Json::Int(round(px))), ("y", Json::Int(round(py))), ("post_action_wait", none())]);
+            if let Some(token) = token {
+                let Some(e) = win.el(token) else { return no("no such element in this turn's list") };
+                let why = policy.click(win, Some(e));
+                if !why.is_empty() {
+                    return no(why);
+                }
+                let hitname = format!("{} \"{}\"", kind_of(e), head(&win.name_of(e), 32));
+                let (mut sc, _, _) = drv.call(tool, Json::obj([("element_token", Json::from(format!("{}:{}", win.sid.py_str(), token))), ("post_action_wait", none())]))?;
+                if let (false, Some((px, py))) = (failed(&sc).is_empty(), win.centre(e)) {
+                    sc = drv.call(tool, at(px, py))?.0; // some rows take no accessibility action: click their centre instead
+                }
+                return Ok((failed(&sc), hitname));
+            }
+            if !(on_grid(a(0)) && on_grid(a(1))) {
+                return no(format!("{} {} {}: outside the screenshot", c.kind.name(), fmt_g(a(0)), fmt_g(a(1))));
+            }
+            let (px, py) = (a(0) / 1000.0 * w, a(1) / 1000.0 * h);
+            let e = win.hit(px, py);
+            let why = policy.click(win, e);
+            if !why.is_empty() {
+                return no(why);
+            }
+            let hitname = e.map_or("no listed element (plain area)".to_string(), |e| format!("{} \"{}\"", kind_of(e), head(&win.name_of(e), 32)));
+            let (sc, _, _) = drv.call(tool, at(px, py))?;
+            Ok((failed(&sc), hitname))
+        }
+        Kind::Type => {
+            let why = policy.typing();
+            if !why.is_empty() {
+                return no(why);
+            }
+            let text = c.args.first().map_or("", Arg::text);
+            let (mut sc, _, _) = drv.call("type_text", win.target([("text", Json::from(text)), ("post_action_wait", none())]))?;
+            if policy.keys_as_text && sc.str_at("code") == Some("no_focused_text_input") && text.chars().count() <= 40 {
+                for ch in text.chars() {
+                    // no text field in this window: send the text as key presses
+                    let ch = match ch {
+                        '×' => "*".to_string(),
+                        '÷' => "/".to_string(),
+                        '−' => "-".to_string(),
+                        '\n' => "return".to_string(),
+                        ' ' => continue,
+                        other => other.to_string(),
+                    };
+                    let (key, mods): (&str, &[&str]) = match ch.as_str() {
+                        "*" => ("8", &["shift"]),
+                        "+" => ("=", &["shift"]),
+                        other => (other, &[]),
+                    };
+                    let mods = Json::arr(mods.iter().map(|m| Json::from(*m)));
+                    sc = drv.call("press_key", win.target([("key", Json::from(key)), ("modifiers", mods), ("post_action_wait", none())]))?.0;
+                    let why = failed(&sc);
+                    if !why.is_empty() {
+                        return no(format!("key {ch}: {why}"));
+                    }
+                    sleep(Duration::from_millis(40));
+                }
+            }
+            no(failed(&sc))
+        }
+        Kind::Press => match policy.key(c.args.first().map_or("", Arg::text)) {
+            Key::Refuse(why) => no(why),
+            Key::Send { key, mods } => {
+                let (sc, _, _) = if mods.is_empty() {
+                    drv.call("press_key", win.target([("key", Json::from(key)), ("post_action_wait", none())]))?
+                } else {
+                    let keys = Json::arr(mods.iter().map(|m| Json::from(*m)).chain([Json::from(key)]));
+                    drv.call("hotkey", win.target([("keys", keys), ("post_action_wait", none())]))?
+                };
+                no(failed(&sc))
+            }
+        },
+        Kind::Scroll => {
+            if !(on_grid(a(0)) && on_grid(a(1))) {
+                return no("scroll: outside the screenshot");
+            }
+            let (dx, dy) = (a(2), a(3));
+            let direction = match (dy.abs() >= dx.abs(), dy > 0.0, dx > 0.0) {
+                (true, true, _) => "down",
+                (true, false, _) => "up",
+                (false, _, true) => "right",
+                (false, _, false) => "left",
+            };
+            let amount = round(dx.abs().max(dy.abs()) / 100.0).clamp(1, 10);
+            let args = win.target([
+                ("x", Json::Int(round(a(0) / 1000.0 * w))),
+                ("y", Json::Int(round(a(1) / 1000.0 * h))),
+                ("direction", Json::from(direction)),
+                ("amount", Json::Int(amount)),
+            ]);
+            let (sc, _, _) = drv.call("scroll", args)?;
+            no(failed(&sc))
+        }
+        Kind::Wait => {
+            sleep(Duration::from_secs_f64(a(0).clamp(0.0, 2000.0) / 1000.0));
+            no("")
+        }
+        Kind::Done => no(""),
+    }
+}
+
+/// Python's `repr()` of a window title, for the watch's message (plain quoting; only the common escapes).
+fn title_repr(title: Option<&Json>) -> String {
+    match title {
+        Some(Json::Str(s)) => {
+            let q = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
+            let body: String = s
+                .chars()
+                .map(|c| match c {
+                    '\\' => "\\\\".to_string(),
+                    '\n' => "\\n".to_string(),
+                    '\r' => "\\r".to_string(),
+                    '\t' => "\\t".to_string(),
+                    c if c == q => format!("\\{c}"),
+                    c => c.to_string(),
+                })
+                .collect();
+            format!("{q}{body}{q}")
+        }
+        Some(other) => other.py_str(),
+        None => "None".to_string(),
+    }
+}
+
+/// After a turn: "" or the reason the task has to stop (a window of another app appeared, the task window left its
+/// allowed titles). `base` holds the (app, title) pairs of the windows that were open when the task started.
+pub fn watch(drv: &mut Driver, win: &Win, base: &[(Json, Json)], titles: Option<&[String]>) -> Result<String, String> {
+    let pair = |w: &Json| (w.get("app_name").cloned().unwrap_or(Json::Null), w.get("title").cloned().unwrap_or(Json::Null));
+    let ws = drv.windows()?;
+    if let Some(foreign) = ws.iter().find(|w| !py_eq(w.get("app_name"), Some(&win.app_name)) && !base.contains(&pair(w))) {
+        return Ok(format!("outside: a window of {} appeared", pair(foreign).0.py_str()));
+    }
+    let find = |ws: &[Json]| ws.iter().find(|w| py_eq(w.get("window_id"), Some(&win.wid))).cloned();
+    let Some(mut mine) = find(&ws) else { return Ok("window_gone".into()) };
+    let allowed = |w: &Json| titles.is_none_or(|t| t.is_empty() || w.str_at("title").is_some_and(|x| t.iter().any(|a| a == x)));
+    if !allowed(&mine) {
+        sleep(Duration::from_secs(1)); // a title can show a progress text for a moment
+        mine = find(&drv.windows()?).unwrap_or(mine);
+        if !allowed(&mine) {
+            return Ok(format!("left: the window shows {}", title_repr(mine.get("title"))));
+        }
+    }
+    Ok(String::new())
+}
+
+/// The window's (app, title) pair list that [`watch`] compares against.
+fn open_windows(drv: &mut Driver) -> Result<Vec<(Json, Json)>, String> {
+    Ok(drv.windows()?.iter().map(|w| (w.get("app_name").cloned().unwrap_or(Json::Null), w.get("title").cloned().unwrap_or(Json::Null))).collect())
+}
+
+/// `^(click|double|type)\s+#([a-z]{2})\b\s*(.*)$`, letters in either case: (verb, id as written, the rest)
+fn id_form(s: &str) -> Option<(&'static str, &str, &str)> {
+    let verb = ["click", "double", "type"].into_iter().find(|v| s.get(..v.len()).is_some_and(|p| p.eq_ignore_ascii_case(v)))?;
+    let after = &s[verb.len()..];
+    let rest = lstrip(after);
+    if rest.len() == after.len() {
+        return None;
+    }
+    let rest = rest.strip_prefix('#')?;
+    let code = rest.get(..2).filter(|c| c.bytes().all(|b| b.is_ascii_alphabetic()))?;
+    let tail = &rest[2..];
+    if tail.chars().next().is_some_and(is_word) || tail.contains('\n') {
+        return None;
+    }
+    Some((verb, code, lstrip(tail)))
+}
+
+/// The first `<function=(\w+)>` in a line: (where it starts, the name, where it ends)
+fn find_function(s: &str) -> Option<(usize, &str, usize)> {
+    const OPEN: &str = "<function=";
+    let mut from = 0;
+    while let Some(i) = s[from..].find(OPEN) {
+        let start = from + i;
+        let name_at = start + OPEN.len();
+        let n: usize = s[name_at..].chars().take_while(|c| is_word(*c)).map(char::len_utf8).sum();
+        if n > 0 && s[name_at + n..].starts_with('>') {
+            return Some((start, &s[name_at..name_at + n], name_at + n + 1));
+        }
+        from = start + 1;
+    }
+    None
+}
+
+/// What one task carries from turn to turn.
+struct Task {
+    hist: Vec<String>,
+    fb: Vec<String>,
+    done: Option<String>,
+    first: Option<f64>,
+    actions: i64,
+    refused: i64,
+    started: Instant,
+}
+
+impl Task {
+    fn ep(&self) -> f64 {
+        round1(self.started.elapsed().as_secs_f64() * 1000.0)
+    }
+}
+
+type Ms<'a> = &'a dyn Fn() -> f64;
+
+/// One turn: the lines of one reply, as they arrive.
+struct Turn<'a> {
+    drv: &'a mut Driver,
+    win: &'a Win,
+    policy: &'a Policy,
+    w: f64,
+    h: f64,
+    task: &'a mut Task,
+    on_event: &'a mut dyn FnMut(&str, &Json),
+    should_stop: &'a dyn Fn() -> bool,
+    cmds: Vec<Json>,
+    /// a UI command was sent in this turn
+    acted: bool,
+    /// a tool call that is still being written: the function name, then its lines
+    tc: Option<Vec<String>>,
+    /// the last command that was sent in this turn
+    last: Option<Command>,
+}
+
+impl Turn<'_> {
+    fn note(&mut self, line: &str, kind: &str, why: Option<&str>, got: f64) {
+        let mut row = Json::obj([("line", Json::from(head(line, 200))), ("kind", Json::from(kind))]);
+        if let Some(why) = why {
+            row.set("why", Json::from(why));
+        }
+        row.set("got_ms", Json::from(got));
+        self.cmds.push(row);
+    }
+
+    fn run(&mut self, c: &Parsed, line: &str, ms: Ms, token: Option<i64>) -> Result<bool, String> {
+        let got = ms();
+        if (self.should_stop)() {
+            // the user pressed stop: read the rest of the reply, send nothing
+            self.note(line, "not_sent", Some("stopped"), got);
+            return Ok(true);
+        }
+        let c = match c {
+            Parsed::Reject(why) => {
+                self.note(line, "reject", Some(why), got);
+                self.task.fb.push(format!("rejected: {} ({})", head(strip(line), 80), why));
+                return Ok(true);
+            }
+            Parsed::Command(c) => c,
+        };
+        if c.kind == Kind::Done {
+            if self.acted {
+                self.note(line, "done_ignored", None, got);
+                self.task.fb.push("done ignored: write done alone in a new turn, after checking the fresh screenshot".to_string());
+                return Ok(true);
+            }
+            self.task.done = Some(c.args.first().map_or("", Arg::text).to_string());
+            self.note(line, "done", None, got);
+            (self.on_event)("command", &self.cmds[self.cmds.len() - 1]);
+            return Ok(true);
+        }
+        let (why, hitname) = execute(self.drv, self.win, self.policy, c, self.w, self.h, token)?;
+        let mut row = Json::obj([
+            ("line", Json::from(head(line, 200))),
+            ("kind", Json::from(c.kind.name())),
+            ("args", c.args_json()),
+            ("got_ms", Json::from(got)),
+            ("exec_ms", Json::from(round1(ms() - got))),
+        ]);
+        if !hitname.is_empty() {
+            row.set("hit", Json::from(hitname.as_str()));
+            self.task.fb.push(format!("{} -> {}", head(strip(line), 40), hitname));
+        }
+        if !why.is_empty() {
+            row.set("kind", Json::from("reject"));
+            row.set("why", Json::from(why.as_str()));
+            self.task.fb.push(format!("not sent: {} ({})", head(strip(line), 40), head(&why, 140)));
+            self.task.refused += 1;
+        } else {
+            let hit = if hitname.is_empty() { String::new() } else { format!(" ({hitname})") };
+            self.task.hist.push(format!("{}{}", head(strip(line), 120), hit));
+            self.last = Some(c.clone());
+            if c.kind.is_ui() {
+                self.acted = true;
+                self.task.actions += 1;
+                if self.task.first.is_none() {
+                    self.task.first = Some(self.task.ep());
+                }
+            }
+        }
+        (self.on_event)("command", &row);
+        self.cmds.push(row);
+        Ok(true)
+    }
+
+    /// A line in the plain spelling: `click #id`, `type #id "text"`, or anything the grammar parses.
+    fn plain(&mut self, s: &str, ms: Ms) -> Result<bool, String> {
+        if let Some((verb, code, rest)) = id_form(strip(s)) {
+            let token = index_of(&code.to_ascii_lowercase());
+            let click = Parsed::Command(Command { kind: if verb == "double" { Kind::Double } else { Kind::Click }, args: Vec::new() });
+            if verb != "type" {
+                return self.run(&click, s, ms, Some(token));
+            }
+            // `type #id "text"`: click the element, then type. As in the prototype the text is typed even when the
+            // click was refused, and the two commands count as one against the turn's limit.
+            self.run(&click, &format!("click #{code}"), ms, Some(token))?;
+            return match grammar::unquote(rest) {
+                Some(t) if !t.is_empty() => {
+                    let line = format!("type \"{t}\"");
+                    self.run(&Parsed::Command(Command { kind: Kind::Type, args: vec![Arg::Text(t)] }), &line, ms, None)
+                }
+                _ => self.run(&Parsed::Reject("type: needs quoted text".to_string()), s, ms, None),
+            };
+        }
+        match grammar::parse(s) {
+            Some(c) => self.run(&c, s, ms, None),
+            None => {
+                self.note(s, "prose", None, ms());
+                Ok(false)
+            }
+        }
+    }
+
+    /// The tool call that was being written is complete (or the reply ended): run it.
+    fn flush_tc(&mut self, ms: Ms) -> Result<bool, String> {
+        let Some(buf) = self.tc.take() else { return Ok(false) };
+        let line = format!("<function={}", buf.join(" "));
+        match grammar::from_toolcall(&buf) {
+            None => {
+                self.note(&line, "prose", None, ms());
+                Ok(false)
+            }
+            // models often write a command as a line and then again as a tool call
+            Some(Parsed::Command(c)) if self.last.as_ref() == Some(&c) => {
+                self.note(&line, "repeat", None, ms());
+                Ok(false)
+            }
+            Some(c) => self.run(&c, &grammar::toolcall_line(&c), ms, None),
+        }
+    }
+
+    fn on_line(&mut self, line: &str, ms: Ms) -> Result<bool, String> {
+        if self.task.done.is_some() {
+            return Ok(false);
+        }
+        let s = strip(line.rsplit("</think>").next().unwrap_or(line));
+        if let Some(tc) = self.tc.as_mut() {
+            if s.contains("</function>") || s.contains("</tool_call>") {
+                let before = s.split("</function>").next().unwrap_or("").split("</tool_call>").next().unwrap_or("");
+                tc.push(before.to_string());
+                return self.flush_tc(ms);
+            }
+            tc.push(s.to_string());
+            return Ok(false);
+        }
+        if let Some((start, name, end)) = find_function(s) {
+            let before = s[..start].replace("<tool_call>", "");
+            let counted = if strip(&before).is_empty() { false } else { self.plain(strip(&before), ms)? };
+            self.tc = Some(vec![name.to_string(), s[end..].to_string()]);
+            return Ok(counted);
+        }
+        let s = s.replace("<tool_call>", "");
+        if strip(&s).is_empty() {
+            Ok(false)
+        } else {
+            self.plain(strip(&s), ms)
+        }
+    }
+}
+
+/// Drive one window until the model writes done, the turns or the time run out, the watch stops the task, or the user does.
+///
+/// `on_event(kind, data)` is called with "turn" (a window read is about to be sent to the model), "command" (a command
+/// was sent or refused), "reply" (the model's turn is over) and "end". `should_stop()` is asked before every turn and
+/// before every command; once it returns true nothing more is sent to the desktop.
+///
+/// `Err` means the conversation with the Driver broke outside a turn (the prototype raises there).
+#[allow(clippy::too_many_arguments)]
+pub fn run_task(
+    eng: &mut Engine,
+    drv: &mut Driver,
+    win: &mut Win,
+    policy: &Policy,
+    instruction: &str,
+    titles: Option<&[String]>,
+    on_event: &mut dyn FnMut(&str, &Json),
+    should_stop: &dyn Fn() -> bool,
+) -> Result<TaskResult, String> {
+    let base = open_windows(drv)?;
+    let system = grammar::system_prompt(PER_TURN);
+    let mut task = Task { hist: Vec::new(), fb: Vec::new(), done: None, first: None, actions: 0, refused: 0, started: Instant::now() };
+    let mut turns: Vec<Json> = Vec::new();
+    let mut stop = "turns".to_string();
+    for n in 1..=TURNS {
+        if task.ep() > SECONDS * 1000.0 {
+            stop = "time".into();
+            break;
+        }
+        if should_stop() {
+            stop = "stopped".into();
+            break;
+        }
+        let t0 = Instant::now();
+        if n > 1 {
+            let d = win.diff(drv)?;
+            if !d.is_empty() {
+                task.fb.push(format!("after turn {}, changes in the window: {}", n - 1, d));
+            }
+        }
+        let (jpeg, w, h) = match win.observe(drv, true) {
+            Ok((jpeg, w, h, _)) => (jpeg, w, h),
+            Err(e) => {
+                stop = format!("window_gone: {}", head(&e, 80));
+                break;
+            }
+        };
+        let read_ms = round1(t0.elapsed().as_secs_f64() * 1000.0);
+        let rows = win.rows();
+        let n_rows = if rows.is_empty() { 0 } else { rows.matches('\n').count() + 1 };
+        let body = eng.body(&system, &grammar::user_text(instruction, &w.py_str(), &h.py_str(), &task.hist, &task.fb, n, TURNS, &rows), jpeg.as_deref());
+        on_event("turn", &Json::obj([("turn", Json::from(n)), ("read_ms", Json::from(read_ms)), ("elements", Json::from(n_rows))]));
+        let mut turn = Turn {
+            drv: &mut *drv,
+            win: &*win,
+            policy,
+            w: w.as_f64().unwrap_or(0.0),
+            h: h.as_f64().unwrap_or(0.0),
+            task: &mut task,
+            on_event: &mut *on_event,
+            should_stop,
+            cmds: Vec::new(),
+            acted: false,
+            tc: None,
+            last: None,
+        };
+        let asked = ask(eng, &body, PER_TURN, &mut |line: &str, ms: &dyn Fn() -> f64| turn.on_line(line, ms)).and_then(|rec| {
+            if turn.tc.is_some() && turn.task.done.is_none() {
+                let end_ms = rec.num_at("end_ms").unwrap_or(0.0);
+                turn.flush_tc(&|| end_ms)?;
+            }
+            Ok(rec)
+        });
+        let cmds = turn.cmds;
+        let mut rec = match asked {
+            Ok(rec) => rec,
+            Err(e) => {
+                turns.push(Json::obj([("turn", Json::from(n)), ("error", Json::from(head(&e, 200)))]));
+                stop = "error".into();
+                break;
+            }
+        };
+        let acted = cmds.iter().any(|c| c.str_at("kind").and_then(|k| Kind::from_name(k)).is_some_and(|k| k.is_ui() || k == Kind::Wait));
+        let reply = Json::obj([
+            ("turn", Json::from(n)),
+            ("first_token_ms", rec.get("first_token_ms").cloned().unwrap_or(Json::Null)),
+            ("end_ms", rec.get("end_ms").cloned().unwrap_or(Json::Null)),
+            ("commands", Json::from(cmds.len())),
+        ]);
+        rec.set("turn", Json::from(n));
+        rec.set("read_ms", Json::from(read_ms));
+        rec.set("jpeg_bytes", Json::from(jpeg.as_ref().map_or(0, Vec::len)));
+        rec.set("img", Json::arr([w, h]));
+        rec.set("rows", Json::from(n_rows));
+        rec.set("cmds", Json::Arr(cmds));
+        turns.push(rec);
+        on_event("reply", &reply);
+        if task.done.is_some() {
+            stop = "done".into();
+            break;
+        }
+        if should_stop() {
+            stop = "stopped".into();
+            break;
+        }
+        if !acted {
+            task.fb.push(format!("turn {n}: no command was executed"));
+        }
+        sleep(Duration::from_millis(250));
+        let seen = watch(drv, win, &base, titles)?;
+        if !seen.is_empty() {
+            stop = seen;
+            break;
+        }
+    }
+    let wall_ms = task.ep();
+    on_event(
+        "end",
+        &Json::obj([
+            ("stop", Json::from(stop.as_str())),
+            ("done_said", Json::from(task.done.clone())),
+            ("actions", Json::Int(task.actions)),
+            ("refused", Json::Int(task.refused)),
+            ("first_action_ms", Json::from(task.first)),
+            ("wall_ms", Json::from(wall_ms)),
+        ]),
+    );
+    Ok(TaskResult { stop, n_turns: turns.len(), turns, actions: task.actions, refused: task.refused, first_action_ms: task.first, wall_ms: task.ep(), done_said: task.done })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn id_commands() {
+        assert_eq!(id_form("click #ab"), Some(("click", "ab", "")));
+        assert_eq!(id_form("Double  #Cd, then"), Some(("double", "Cd", ", then")));
+        assert_eq!(id_form("type #ab \"7+8\""), Some(("type", "ab", "\"7+8\"")));
+        assert_eq!(id_form("click #abc"), None);
+        assert_eq!(id_form("click #a1"), None);
+        assert_eq!(id_form("click#ab"), None);
+        assert_eq!(id_form("press #ab"), None);
+        assert_eq!(id_form("click 10 20"), None);
+    }
+
+    #[test]
+    fn tool_call_openers() {
+        assert_eq!(find_function("x <function=click> y"), Some((2, "click", 18)));
+        assert_eq!(find_function("<function=> <function=a_b1>"), Some((12, "a_b1", 27)));
+        assert_eq!(find_function("<function=click"), None);
+    }
+
+    #[test]
+    fn titles_like_python_repr() {
+        assert_eq!(title_repr(Some(&Json::from("Untitled"))), "'Untitled'");
+        assert_eq!(title_repr(Some(&Json::from("it's"))), "\"it's\"");
+        assert_eq!(title_repr(Some(&Json::Null)), "None");
+        assert_eq!(title_repr(None), "None");
+    }
+}

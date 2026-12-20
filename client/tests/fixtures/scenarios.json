@@ -1,0 +1,84 @@
+[
+  {
+    "name": "full",
+    "about": "two turns of commands, then done in a turn of its own",
+    "bundle": "com.apple.calculator",
+    "task": "add 7 and 8",
+    "replies": [
+      "type \"7+8=\"\n",
+      "click #ai\nclick 146 338\nclick #am\n",
+      "done \"the display shows 15\"\n"
+    ]
+  },
+  {
+    "name": "refused",
+    "about": "commands the policy refuses, a point outside the screenshot, prose, done in a turn that already acted",
+    "bundle": "com.apple.calculator",
+    "task": "quit the calculator",
+    "replies": [
+      "press cmd+q\nclick #ab\nI will try the menu instead.\nclick #al\nclick 40 30\nclick 1200 5\nscroll 500 500 0 300\nclick #af\n",
+      "click #zz\ntype #ag\npress cmd+c\ndone \"copied\"\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "limit",
+    "about": "more commands than a turn may hold; typing where no field has the focus",
+    "bundle": "",
+    "task": "press every key",
+    "replies": [
+      "click #af\nclick #ag\nclick #ah\nclick #ai\ndouble #af\nclick #ag\nclick #ah\nclick #ai\n",
+      "type \"hi\"\npress shift+a\npress cmd+left\npress cmd+q\nwait 20\n",
+      "The keys are pressed.\n",
+      "done"
+    ]
+  },
+  {
+    "name": "stop",
+    "about": "the stop flag is raised after the first command",
+    "bundle": "com.apple.calculator",
+    "task": "press 7 8 +",
+    "stop_after_commands": 1,
+    "replies": [
+      "click #af\nclick #ag\nclick #ah\n"
+    ]
+  },
+  {
+    "name": "toolcalls",
+    "about": "commands spelled as tool calls, after a thinking block, with list markers",
+    "bundle": "com.apple.calculator",
+    "task": "press 7",
+    "replies": [
+      "<think>\nThe 7 key is at the top left.\n</think>1. click(146, 338)\n<tool_call>\n<function=click>\n<parameter=x>146</parameter>\n<parameter=y>338</parameter>\n</function>\n</tool_call>\n<function=press>\n<parameter=key>\n+\n</parameter>\n</function>\n- wait 10\n<function=scroll><parameter=coordinate>[500, 500]</parameter><parameter=delta>[120, 0]</parameter>\n</function>\n",
+      "<tool_call>\n<function=finish>\n<parameter=summary>\n7 is pressed\n</parameter>\n</function>\n</tool_call>\n"
+    ]
+  },
+  {
+    "name": "read_only",
+    "about": "a read-only policy: no typing, no buttons, rows and arrow keys only",
+    "bundle": "com.apple.systempreferences",
+    "task": "what is the serial number",
+    "replies": [
+      "type \"hello\"\nclick #af\nclick #ao\npress down\npress enter\nclick 500 30\n",
+      "done \"hidden\""
+    ]
+  },
+  {
+    "name": "turns",
+    "about": "the model never writes done: the task ends when the turns run out",
+    "bundle": "com.apple.calculator",
+    "task": "wait for nothing",
+    "replies": [
+      "wait 1\n",
+      "wait 1\n",
+      "wait 1\n",
+      "wait 1\n",
+      "Still waiting.\n",
+      "Still waiting.\n",
+      "press cmd+c\n",
+      "press cmd+c\n",
+      "press cmd+c\n",
+      "press cmd+c\n"
+    ]
+  }
+]

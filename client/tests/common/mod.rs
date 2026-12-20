@@ -1,0 +1,321 @@
+//! Shared by the integration tests: a fake model endpoint on a local port, the command of the fake Driver, and the
+//! expected records made from the Python prototype (`tests/fixtures/expected.py`).
+//!
+//! Nothing here reaches a real Driver or a real endpoint.
+#![allow(dead_code)]
+
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use desksteer::agent_loop::{run_task, TaskResult};
+use desksteer::driver::{Driver, Win};
+use desksteer::engine::Engine;
+use desksteer::json::Json;
+use desksteer::policy::policy_for;
+
+/// One canned answer of the fake endpoint.
+pub enum Reply {
+    /// HTTP 200 with a chunked body. Every piece is written and flushed on its own, `pause_ms` apart. With
+    /// `finish: false` the body is left open and the server waits for the client to close the connection.
+    Sse { pieces: Vec<Vec<u8>>, pause_ms: u64, finish: bool },
+    /// an error status with a plain body
+    Status(u16, &'static str),
+}
+
+#[derive(Clone, Debug)]
+pub struct Request {
+    /// which connection carried the request (counted from 1; connections that never send a request count too)
+    pub connection: usize,
+    pub head: String,
+    pub body: Vec<u8>,
+}
+
+#[derive(Default)]
+struct State {
+    replies: Mutex<VecDeque<Reply>>,
+    requests: Mutex<Vec<Request>>,
+    connections: AtomicUsize,
+    hung_up: AtomicUsize,
+}
+
+/// A model endpoint that answers each request with the next canned reply.
+pub struct Endpoint {
+    pub port: u16,
+    state: Arc<State>,
+}
+
+impl Endpoint {
+    pub fn serve(replies: Vec<Reply>) -> Endpoint {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+        let port = listener.local_addr().expect("local address").port();
+        let state = Arc::new(State { replies: Mutex::new(replies.into()), ..State::default() });
+        let shared = state.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let state = shared.clone();
+                let connection = state.connections.fetch_add(1, Ordering::SeqCst) + 1;
+                std::thread::spawn(move || serve_connection(stream, connection, &state));
+            }
+        });
+        Endpoint { port, state }
+    }
+
+    pub fn url(&self) -> String {
+        format!("http://127.0.0.1:{}/v1", self.port)
+    }
+
+    pub fn requests(&self) -> Vec<Request> {
+        self.state.requests.lock().unwrap().clone()
+    }
+
+    /// Wait until `n` replies were ended by the client closing the connection.
+    pub fn wait_hung_up(&self, n: usize) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if self.state.hung_up.load(Ordering::SeqCst) >= n {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+}
+
+/// head and body of one request, or None when the connection closes before a request arrives
+fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
+    let mut buf = Vec::new();
+    let mut byte = [0u8; 1];
+    while !buf.ends_with(b"\r\n\r\n") {
+        if stream.read(&mut byte).ok()? == 0 {
+            return None;
+        }
+        buf.push(byte[0]);
+    }
+    let head = String::from_utf8_lossy(&buf).to_string();
+    let length = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())).unwrap_or(0);
+    let mut body = vec![0u8; length];
+    stream.read_exact(&mut body).ok()?;
+    Some((head, body))
+}
+
+fn serve_connection(mut stream: TcpStream, connection: usize, state: &State) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    while let Some((head, body)) = read_request(&mut stream) {
+        state.requests.lock().unwrap().push(Request { connection, head, body });
+        let reply = state.replies.lock().unwrap().pop_front();
+        match reply {
+            None => {
+                let _ = stream.write_all(b"HTTP/1.1 500 No Reply Left\r\nContent-Length: 0\r\n\r\n");
+            }
+            Some(Reply::Status(code, text)) => {
+                let _ = write!(stream, "HTTP/1.1 {code} Canned\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{text}", text.len());
+            }
+            Some(Reply::Sse { pieces, pause_ms, finish }) => {
+                let mut sent = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+                for piece in pieces {
+                    sent = sent.and_then(|_| write!(stream, "{:x}\r\n", piece.len())).and_then(|_| stream.write_all(&piece)).and_then(|_| stream.write_all(b"\r\n"));
+                    sent = sent.and_then(|_| stream.flush());
+                    std::thread::sleep(Duration::from_millis(pause_ms.max(1)));
+                }
+                if finish && sent.is_ok() {
+                    sent = stream.write_all(b"0\r\n\r\n");
+                }
+                if sent.is_err() {
+                    state.hung_up.fetch_add(1, Ordering::SeqCst); // the client left while the reply was being written
+                    return;
+                }
+                if !finish {
+                    let mut byte = [0u8; 1];
+                    match stream.read(&mut byte) {
+                        Ok(0) => state.hung_up.fetch_add(1, Ordering::SeqCst),
+                        Err(e) if !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => state.hung_up.fetch_add(1, Ordering::SeqCst),
+                        _ => 0,
+                    };
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// One server-sent event carrying a piece of the reply text.
+pub fn delta(text: &str) -> String {
+    let choice = Json::obj([("index", Json::Int(0)), ("delta", Json::obj([("content", Json::from(text))]))]);
+    format!("data: {}\n\n", Json::obj([("choices", Json::arr([choice]))]).dumps(false))
+}
+
+pub const USAGE: &str = "data: {\"choices\": [], \"usage\": {\"prompt_tokens\": 100, \"completion_tokens\": 20}}\n\n";
+pub const DONE: &str = "data: [DONE]\n\n";
+
+/// A complete reply: the text in deltas of `chars` characters, one event per HTTP chunk, then usage and the end mark.
+pub fn sse_reply(text: &str, chars: usize) -> Reply {
+    let all: Vec<char> = text.chars().collect();
+    let mut pieces: Vec<Vec<u8>> = all.chunks(chars).map(|c| delta(&c.iter().collect::<String>()).into_bytes()).collect();
+    pieces.push(USAGE.as_bytes().to_vec());
+    pieces.push(DONE.as_bytes().to_vec());
+    Reply::Sse { pieces, pause_ms: 0, finish: true }
+}
+
+/// An engine that talks to the fake endpoint; nothing is read from the environment.
+pub fn engine(endpoint: &Endpoint) -> Engine {
+    Engine::connect(&endpoint.url(), "test-model", "", Json::empty()).expect("the fake endpoint is up")
+}
+
+pub fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join(name)
+}
+
+/// A fresh file for the fake Driver's log of tool calls.
+pub fn log_file(test: &str) -> PathBuf {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let path = std::env::temp_dir().join(format!("desksteer-test-{}-{}-{test}.jsonl", std::process::id(), COUNT.fetch_add(1, Ordering::SeqCst)));
+    let _ = std::fs::remove_file(&path);
+    path
+}
+
+/// The command that starts the fake Driver (never the real one).
+pub fn fake_driver_cmd(log: &std::path::Path) -> String {
+    format!("python3 '{}' --log '{}'", fixture("fake_driver.py").display(), log.display())
+}
+
+/// The tool calls the fake Driver received so far: `{"tool": ..., "args": {...}}` each.
+pub fn calls(log: &std::path::Path) -> Vec<Json> {
+    let text = std::fs::read_to_string(log).unwrap_or_default();
+    text.lines().map(|l| Json::parse(l).expect("a JSON line in the log")).collect()
+}
+
+/// The calls as short texts, for readable assertions: `click {"pid": 4242, ...}`.
+pub fn call_lines(log: &std::path::Path) -> Vec<String> {
+    calls(log).iter().map(|c| format!("{} {}", c.str_at("tool").unwrap_or("?"), c.get("args").unwrap_or(&Json::Null).dumps(false))).collect()
+}
+
+/// What `tests/fixtures/expected.py` wrote: the Python prototype's answers.
+pub fn expected() -> Json {
+    Json::parse(include_str!("../fixtures/expected.json")).expect("expected.json")
+}
+
+pub fn scenario(name: &str) -> Json {
+    let all = Json::parse(include_str!("../fixtures/scenarios.json")).expect("scenarios.json");
+    all.items().iter().find(|s| s.str_at("name") == Some(name)).unwrap_or_else(|| panic!("no scenario {name}")).clone()
+}
+
+const CLOCK: [&str; 5] = ["read_ms", "first_token_ms", "end_ms", "wall_ms", "first_action_ms"];
+
+/// A record without its clock readings (as expected.py does it): durations become "ms", per-command times go.
+pub fn norm(record: &Json) -> Json {
+    let Json::Obj(pairs) = record else { return record.clone() };
+    Json::Obj(
+        pairs
+            .iter()
+            .filter(|(k, _)| k != "got_ms" && k != "exec_ms")
+            .map(|(k, v)| {
+                let v = match v {
+                    Json::Int(_) | Json::Float(_) if CLOCK.contains(&k.as_str()) => Json::from("ms"),
+                    Json::Arr(items) if k == "cmds" => Json::arr(items.iter().map(norm)),
+                    other => other.clone(),
+                };
+                (k.clone(), v)
+            })
+            .collect(),
+    )
+}
+
+/// Everything one run of the loop produced, in the shape of expected.json's scenario records.
+pub struct Ran {
+    pub events: Vec<Json>,
+    pub prompts: Vec<String>,
+    pub calls: Vec<Json>,
+    pub result: TaskResult,
+    pub drops: u32,
+}
+
+impl Ran {
+    /// The events as short texts: `command click #af`, `turn 1`, `end done`.
+    pub fn outline(&self) -> Vec<String> {
+        self.events
+            .iter()
+            .map(|e| {
+                let kind = e.str_at("event").unwrap_or("?");
+                match kind {
+                    "turn" | "reply" => format!("{kind} {}", e.get("turn").map(Json::py_str).unwrap_or_default()),
+                    "command" => format!("command {} [{}]", e.str_at("line").unwrap_or(""), e.str_at("kind").unwrap_or("")),
+                    _ => format!("{kind} {}", e.str_at("stop").unwrap_or("")),
+                }
+            })
+            .collect()
+    }
+
+    /// The record in the shape expected.py writes for a scenario.
+    pub fn record(&self) -> Json {
+        let r = &self.result;
+        Json::obj([
+            ("events", Json::arr(self.events.iter().cloned())),
+            ("prompts", Json::arr(self.prompts.iter().map(|p| Json::from(p.as_str())))),
+            ("calls", Json::arr(self.calls.iter().cloned())),
+            ("turns", Json::arr(r.turns.iter().map(norm))),
+            (
+                "result",
+                Json::obj([
+                    ("stop", Json::from(r.stop.as_str())),
+                    ("n_turns", Json::from(r.n_turns)),
+                    ("actions", Json::Int(r.actions)),
+                    ("refused", Json::Int(r.refused)),
+                    ("done_said", Json::from(r.done_said.clone())),
+                ]),
+            ),
+            ("drops", Json::Int(self.drops as i64)),
+        ])
+    }
+}
+
+/// Run one scenario of scenarios.json: the loop against the fake Driver and the fake endpoint.
+pub fn run_scenario(name: &str) -> Ran {
+    let sc = scenario(name);
+    let log = log_file(&format!("scenario-{name}"));
+    let endpoint = Endpoint::serve(sc.get("replies").unwrap().items().iter().map(|r| sse_reply(r.as_str().unwrap(), 5)).collect());
+    let mut drv = Driver::new(Some(&fake_driver_cmd(&log))).expect("the fake Driver starts");
+    let mut win = Win::new(&drv.windows().unwrap()[0]).unwrap();
+    let mut eng = engine(&endpoint);
+    let policy = policy_for(sc.str_at("bundle").unwrap());
+    let stop_after = sc.get("stop_after_commands").and_then(Json::as_i64);
+    let commands = std::cell::Cell::new(0i64);
+    let mut events = Vec::new();
+    let result = run_task(
+        &mut eng,
+        &mut drv,
+        &mut win,
+        &policy,
+        sc.str_at("task").unwrap(),
+        None,
+        &mut |kind, data| {
+            let mut event = Json::obj([("event", Json::from(kind))]);
+            if let Json::Obj(pairs) = norm(data) {
+                pairs.into_iter().for_each(|(k, v)| event.set(&k, v));
+            }
+            events.push(event);
+            if kind == "command" {
+                commands.set(commands.get() + 1);
+            }
+        },
+        &|| stop_after.is_some_and(|n| commands.get() >= n),
+    )
+    .expect("the loop runs");
+    drv.close();
+    let prompts = endpoint
+        .requests()
+        .iter()
+        .map(|r| {
+            let body = Json::parse_bytes(&r.body).expect("a JSON request body");
+            let content = body.get("messages").unwrap().items()[1].get("content").unwrap().items();
+            content.last().unwrap().str_at("text").unwrap().to_string()
+        })
+        .collect();
+    let ran = Ran { events, prompts, calls: calls(&log), result, drops: eng.drops };
+    let _ = std::fs::remove_file(&log);
+    ran
+}

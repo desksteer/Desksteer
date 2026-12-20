@@ -1,0 +1,200 @@
+//! The Driver client against the fake Driver (`fixtures/fake_driver.py`): a child process that speaks the same JSON-RPC
+//! over stdio and answers from a canned, invented calculator window. The real Driver is never started here.
+
+mod common;
+
+use common::{call_lines, expected, fake_driver_cmd, log_file};
+use desksteer::agent_loop::execute;
+use desksteer::driver::{failed, kind_of, Driver, Win};
+use desksteer::grammar::{parse, Command, Kind, Parsed};
+use desksteer::json::Json;
+use desksteer::policy::policy_for;
+
+fn start(test: &str) -> (Driver, std::path::PathBuf) {
+    let log = log_file(test);
+    (Driver::new(Some(&fake_driver_cmd(&log))).expect("the fake Driver starts"), log)
+}
+
+fn command(line: &str) -> Command {
+    match parse(line) {
+        Some(Parsed::Command(c)) => c,
+        other => panic!("{line} is not a command: {other:?}"),
+    }
+}
+
+#[test]
+fn windows_are_listed() {
+    let (mut drv, log) = start("windows");
+    let ws = drv.windows().unwrap();
+    // the menu-bar extra (layer 25) is not a window a task can be given
+    let ids: Vec<String> = ws.iter().map(|w| format!("{}:{}", w.get("pid").unwrap().py_str(), w.get("window_id").unwrap().py_str())).collect();
+    assert_eq!(ids, ["4242:77", "4242:78", "510:3"]);
+    let listed: Vec<String> = desksteer::cli::list_windows(&mut drv).unwrap().iter().map(|w| w.dumps(false)).collect();
+    assert_eq!(
+        listed,
+        [
+            r#"{"pid": 4242, "window_id": 77, "app": "Calculator", "title": "Calculator", "width": 240, "height": 400}"#,
+            r#"{"pid": 510, "window_id": 3, "app": "Notes", "title": "Shopping list", "width": 600, "height": 500}"#,
+        ],
+        "windows too small to work in are left out"
+    );
+    assert_eq!(call_lines(&log), ["list_windows {}", "list_windows {}"]);
+    drv.close();
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn a_window_is_read() {
+    let (mut drv, log) = start("read");
+    let mut win = Win::new(&drv.windows().unwrap()[0]).unwrap();
+    let (jpeg, w, h, _ms) = win.observe(&mut drv, true).unwrap();
+    assert_eq!(jpeg.as_deref(), Some(&b"\xff\xd8 not a real picture \xff\xd9"[..]));
+    assert_eq!((w, h), (Json::Int(240), Json::Int(400)));
+    assert_eq!((win.sid.py_str().as_str(), win.els.len()), ("s1", 16));
+
+    // the element rows the model gets: exactly the text the Python prototype makes from the same read
+    let want = expected();
+    let facts = want.get("window").unwrap();
+    let rows = win.rows();
+    assert_eq!(rows, facts.str_at("rows").unwrap());
+    assert_eq!(
+        rows.lines().take(3).collect::<Vec<_>>(),
+        ["text \"0\"", "#af button \"7\" 146 338", "#ag button \"8\" 396 338"],
+        "the first rows: the display, then the keys; the window itself is not a row"
+    );
+    // title-bar buttons (#ab, #ac) and the menu bar (#ak, #al) are hidden from the rows
+    for hidden in ["#ab", "#ac", "#ak", "#al", "close button", "minimize button", "File"] {
+        assert!(!rows.contains(hidden), "{hidden} is in the rows");
+    }
+    assert!(rows.contains("#aj button \"Clear\" (disabled) 146 488"));
+    assert!(rows.contains("#am button \"History\" (not visible, scroll)"));
+    assert!(rows.contains("#an text \"Serial number\" = \"[hidden]\""), "a serial number is not shown");
+    assert!(!rows.contains("QX-0000-TEST"));
+
+    // names, kinds, menu-bar membership, centres and hit testing: the same answers as the prototype
+    let names: Vec<Json> = win.els.iter().map(|e| Json::arr([e.get("element_index").unwrap().clone(), Json::from(win.name_of(e)), Json::from(kind_of(e)), Json::Bool(win.in_menubar(Some(e)))])).collect();
+    assert_eq!(Json::Arr(names).dumps(false), facts.get("names").unwrap().dumps(false));
+    let centres: Vec<Json> = win.els.iter().map(|e| Json::arr([e.get("element_index").unwrap().clone(), win.centre(e).map_or(Json::Null, |(x, y)| Json::arr([Json::Float(x), Json::Float(y)]))])).collect();
+    assert_eq!(Json::Arr(centres).dumps(false), facts.get("centres").unwrap().dumps(false));
+    for hit in facts.get("hits").unwrap().items() {
+        let (gx, gy) = (hit.items()[0].as_f64().unwrap(), hit.items()[1].as_f64().unwrap());
+        let got = win.hit(gx / 1000.0 * 240.0, gy / 1000.0 * 400.0).map_or(Json::Null, |e| e.get("element_index").unwrap().clone());
+        assert_eq!(got, hit.items()[2], "the element under {gx} {gy}");
+    }
+    assert_eq!(win.hit(35.0, 135.0).and_then(|e| e.str_at("title")), Some("7"));
+    assert!(!win.has_text_input());
+
+    // what changed since the read, in one line, without ids, action lists and menu-bar rows
+    assert_eq!(win.diff(&mut drv).unwrap(), "no change");
+    drv.call("click", win.target([("x", Json::Int(1)), ("y", Json::Int(1))])).unwrap();
+    assert_eq!(win.diff(&mut drv).unwrap(), "~ AXStaticText = \"1\"");
+    assert_eq!(win.diff(&mut drv).unwrap(), facts.str_at("diff").unwrap());
+
+    // a read without a picture keeps the size of the last picture
+    let (jpeg, w, h, _) = win.observe(&mut drv, false).unwrap();
+    assert_eq!((jpeg, w, h, win.sid.py_str().as_str()), (None, Json::Int(240), Json::Int(400), "s2"));
+    assert!(win.rows().starts_with("text \"1\"\n"));
+    assert_eq!(
+        call_lines(&log),
+        [
+            "list_windows {}",
+            r#"get_window_state {"pid": 4242, "window_id": 77, "tree_format": "both", "max_elements": 400, "screenshot_format": "jpeg", "screenshot_quality": 70}"#,
+            r#"get_window_state {"pid": 4242, "window_id": 77, "since": "s1", "include_screenshot": false, "max_elements": 400}"#,
+            r#"click {"pid": 4242, "window_id": 77, "x": 1, "y": 1}"#,
+            r#"get_window_state {"pid": 4242, "window_id": 77, "since": "s1", "include_screenshot": false, "max_elements": 400}"#,
+            r#"get_window_state {"pid": 4242, "window_id": 77, "since": "s1", "include_screenshot": false, "max_elements": 400}"#,
+            r#"get_window_state {"pid": 4242, "window_id": 77, "tree_format": "both", "max_elements": 400, "include_screenshot": false}"#,
+        ]
+    );
+    drv.close();
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn clicks_by_element_and_by_position() {
+    let (mut drv, log) = start("clicks");
+    let mut win = Win::new(&drv.windows().unwrap()[0]).unwrap();
+    win.observe(&mut drv, true).unwrap();
+    let policy = policy_for("com.apple.calculator");
+    let click = Command { kind: Kind::Click, args: vec![] };
+    let double = Command { kind: Kind::Double, args: vec![] };
+    let mut run = |c: &Command, token: Option<i64>| execute(&mut drv, &win, &policy, c, 240.0, 400.0, token).unwrap();
+
+    // by element: the token names the read and the element
+    assert_eq!(run(&click, Some(5)), (String::new(), "button \"7\"".to_string()));
+    assert_eq!(run(&double, Some(8)), (String::new(), "button \"Equals\"".to_string()));
+    // by position: grid coordinates become window pixels, and the feedback names what is under the point
+    assert_eq!(run(&command("click 146 338"), None), (String::new(), "button \"7\"".to_string()));
+    assert_eq!(run(&command("double 500 30"), None), (String::new(), "no listed element (plain area)".to_string()));
+    // an element that takes no accessibility action is clicked at its centre instead
+    assert_eq!(run(&click, Some(12)), (String::new(), "button \"History\"".to_string()));
+    // not sent at all: an id that is not in the list, a point outside the screenshot, a title-bar button
+    assert_eq!(run(&click, Some(99)), ("no such element in this turn's list".to_string(), String::new()));
+    assert_eq!(run(&command("click 1000.5 10"), None), ("click 1000.5 10: outside the screenshot".to_string(), String::new()));
+    assert_eq!(run(&click, Some(1)).0, "the window's close, minimise and full-screen buttons are not available");
+    assert_eq!(run(&command("click 58 35"), None).0, "the window's close, minimise and full-screen buttons are not available");
+    // keys, scrolling
+    assert_eq!(run(&command("press cmd+c"), None), (String::new(), String::new()));
+    assert_eq!(run(&command("press enter"), None), (String::new(), String::new()));
+    assert_eq!(run(&command("scroll 500 500 0 -260"), None), (String::new(), String::new()));
+    assert_eq!(run(&command("scroll 500 500 2400 100"), None), (String::new(), String::new()));
+    assert_eq!(run(&command("scroll 500 1001 0 10"), None).0, "scroll: outside the screenshot");
+    assert_eq!(
+        call_lines(&log)[2..],
+        [
+            r#"click {"element_token": "s1:5", "post_action_wait": "none"}"#,
+            r#"double_click {"element_token": "s1:8", "post_action_wait": "none"}"#,
+            r#"click {"pid": 4242, "window_id": 77, "x": 35, "y": 135, "post_action_wait": "none"}"#,
+            r#"double_click {"pid": 4242, "window_id": 77, "x": 120, "y": 12, "post_action_wait": "none"}"#,
+            r#"click {"element_token": "s1:12", "post_action_wait": "none"}"#,
+            r#"click {"pid": 4242, "window_id": 77, "x": 35, "y": 495, "post_action_wait": "none"}"#,
+            r#"hotkey {"pid": 4242, "window_id": 77, "keys": ["cmd", "c"], "post_action_wait": "none"}"#,
+            r#"press_key {"pid": 4242, "window_id": 77, "key": "return", "post_action_wait": "none"}"#,
+            r#"scroll {"pid": 4242, "window_id": 77, "x": 120, "y": 200, "direction": "up", "amount": 3}"#,
+            r#"scroll {"pid": 4242, "window_id": 77, "x": 120, "y": 200, "direction": "right", "amount": 10}"#,
+        ]
+    );
+    drv.close();
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn failing_calls_come_back_as_reasons() {
+    let (mut drv, log) = start("failing");
+    // a tool the Driver does not have: a JSON-RPC error, kept as the Driver wrote it
+    let (sc, img, _) = drv.call("no_such_tool", Json::obj([("x", Json::Int(1))])).unwrap();
+    assert_eq!(sc.dumps(false), r#"{"error": "{\"message\": \"unknown tool: no_such_tool\", \"code\": -32602, \"data\": {\"tool\": \"no_such_tool\"}}"}"#);
+    assert_eq!(img, None);
+    assert_eq!(failed(&sc), r#"{"message": "unknown tool: no_such_tool", "code": -32602, "data": {"tool": "no_such_tool"}}"#);
+    // a tool that reports an error in its result
+    let (sc, _, _) = drv.call("launch_app", Json::obj([("bundle_id", Json::from("org.example.missing"))])).unwrap();
+    assert_eq!(sc.dumps(false), r#"{"text": "no app with the bundle id org.example.missing", "error": "no app with the bundle id org.example.missing"}"#);
+    assert_eq!(failed(&sc), "no app with the bundle id org.example.missing");
+    // a refusal with a code and a reason
+    let (sc, _, _) = drv.call("type_text", Json::obj([("text", Json::from("x"))])).unwrap();
+    assert_eq!(failed(&sc), "no_focused_text_input: no text field has the focus");
+    // the conversation goes on after a failed call
+    let (sc, _, _) = drv.call("bring_to_front", Json::empty()).unwrap();
+    assert_eq!(failed(&sc), "");
+
+    // a window that cannot be read
+    let small = drv.windows().unwrap().remove(1);
+    let mut win = Win::new(&small).unwrap();
+    assert_eq!(win.observe(&mut drv, true).err().as_deref(), Some(r#"window read failed: {"code": "window_not_found", "reason": "no window with this id"}"#));
+    assert!(Win::new(&Json::obj([("pid", Json::Int(1))])).is_err(), "a window entry without an id");
+    drv.close();
+    drv.close();
+    assert!(drv.call("list_windows", Json::empty()).is_err(), "a closed Driver cannot be called");
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn a_driver_that_does_not_start_or_goes_away() {
+    let gone = Driver::new(Some("python3 -c pass")).err().unwrap();
+    assert_eq!(gone, "the Driver connection closed (is Cua Driver installed, and does DESKSTEER_DRIVER_CMD point at it?)");
+    let missing = Driver::new(Some("/nonexistent/desksteer-test-driver mcp")).err().unwrap();
+    assert!(missing.starts_with("cannot start the Driver (/nonexistent/desksteer-test-driver): "), "{missing}");
+    assert!(Driver::new(Some("python3 'unclosed")).is_err());
+    let noise = Driver::new(Some("python3 -c \"print('this is not JSON', flush=True)\"")).err().unwrap();
+    assert!(noise.starts_with("the Driver sent a line that is not JSON"), "{noise}");
+}
