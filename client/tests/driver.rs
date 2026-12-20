@@ -191,7 +191,7 @@ fn what_a_password_field_holds_is_never_read_out() {
     for text in [&rows, &diff, &win.rows()] {
         assert!(!text.contains(&password) && !text.contains(&password[..6]) && !text.contains(next) && !text.contains("~7~"));
     }
-    // the Driver's own word on the cursor is not read yet (FOCUS SIGNAL in the sources): whatever the answer says
+    // an answer that reports changes has no word on the cursor (FOCUS SIGNAL in the sources)
     assert!(win.focused(since.as_ref()).is_none() && win.focused(None).is_none());
     // a row that says it is a password field loses its value even when its number is not one of the last read
     win.els.clear();
@@ -308,4 +308,31 @@ fn a_driver_that_does_not_start_or_goes_away() {
     assert!(Driver::new(Some("python3 'unclosed")).is_err());
     let noise = Driver::new(Some("python3 -c \"print('this is not JSON', flush=True)\"")).err().unwrap();
     assert!(noise.starts_with("the Driver sent a line that is not JSON"), "{noise}");
+}
+
+/// The Driver's word on where the cursor is: read from an answer to `since` as the prototype reads it, and never
+/// taken for a change of the window.
+#[test]
+fn the_focused_element_of_an_unchanged_read() {
+    let log = log_file("driver-focus");
+    let mut drv = fake_driver(&log);
+    let entry = drv.windows().unwrap().into_iter().find(|w| w.get("window_id") == Some(&Json::Int(9))).unwrap();
+    let mut win = Win::new(&entry, &drv.hidden).unwrap();
+    win.observe(&mut drv, true).unwrap();
+    let want = expected();
+    let facts = want.get("focus").unwrap().items();
+    assert!(facts.len() >= 20);
+    for fact in facts {
+        let (answer, index, line) = (&fact.items()[0], &fact.items()[1], fact.items()[2].as_str().unwrap());
+        let answer = (*answer != Json::Null).then_some(answer);
+        let got = win.focused(answer).and_then(|e| e.get("element_index")).cloned().unwrap_or(Json::Null);
+        assert_eq!(&got, index, "the focused element of {}", answer.map(|a| a.dumps(false)).unwrap_or_default());
+        assert_eq!(win.changes(answer), line, "the changes of {}", answer.map(|a| a.dumps(false)).unwrap_or_default());
+    }
+    // the row the Driver sends for a password field: the element, and nothing of what the field holds
+    let row = Json::parse(r#"{"since_status": "no_change", "focused_element": "[3] AXTextField \"Passcode\""}"#).unwrap();
+    let e = win.focused(Some(&row)).expect("the password field");
+    assert!(desksteer::driver::is_secure(Some(e)));
+    drv.close();
+    let _ = std::fs::remove_file(&log);
 }

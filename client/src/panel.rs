@@ -9,6 +9,9 @@
 //!     [`Input::Activity`] whenever they move the mouse or press a key anywhere;
 //!   * [`Input::Tick`] lets time pass ([`Panel::deadline`] says when one is due).
 //!
+//!   * what the shell finds out by itself comes in as [`Input::Setup`] (something is to be set before a task can
+//!     run) and [`Input::NotStarted`] (the task that was asked for could not be started).
+//!
 //! The effects map onto the loop like this: `StartTask` starts a run (with [`Panel::pace_ms`] as its pace and a
 //! cleared stop flag), `Say` puts a text where the run's `inbox` finds it, `RaiseStop` raises the stop flag, `Answer`
 //! is what `on_need` returns, `Hold` sets what the run's `hold` returns. When a run ends the shell empties its queue
@@ -50,6 +53,8 @@ pub mod words {
     pub const DONE: &str = "Done";
     pub const STOPPED: &str = "Stopped";
     pub const FAILED: &str = "Could not finish";
+    pub const NOT_STARTED: &str = "Not started";
+    pub const SETUP: &str = "Set up";
 
     pub const ASK_ME: &str = "What should I do?";
     pub const ADD: &str = "Add an instruction";
@@ -77,6 +82,77 @@ pub mod words {
     pub const DELIBERATE: &str = "Deliberate";
     pub const BALANCED: &str = "Balanced";
     pub const FAST: &str = "Fast";
+
+    pub const NO_WINDOW: &str = "There is no window to work in. Bring the app's window to the front and ask again.";
+    pub const NO_DRIVER: &str = "Cua Driver could not be started. Is it installed?";
+    pub const VOICE_LATER: &str = "Voice comes later.";
+    pub const PAUSE_OFF: &str = "Pausing while you use the computer is off: Desksteer is not allowed to watch the mouse and the keys.";
+
+    // the set-up page
+    pub const SETUP_TITLE: &str = "Desksteer set-up";
+    pub const SETUP_INTRO: &str = "Desksteer never changes a permission itself. Each button opens the page of System Settings where you can.";
+    pub const SETTINGS_FILE: &str = "Settings file";
+    pub const SETTINGS_FINE: &str = "Read.";
+    pub const ACCESSIBILITY: &str = "Accessibility";
+    pub const ACCESSIBILITY_NOTE: &str = "For Cua Driver: it reads the window and operates it.";
+    pub const SCREEN_RECORDING: &str = "Screen Recording";
+    pub const SCREEN_RECORDING_NOTE: &str = "For Cua Driver: it takes the picture of the window.";
+    pub const INPUT_MONITORING: &str = "Input Monitoring";
+    pub const INPUT_MONITORING_NOTE: &str = "For Desksteer: a task pauses while you use the computer.";
+    pub const MICROPHONE: &str = "Microphone";
+    pub const SPEECH: &str = "Speech Recognition";
+    pub const FOR_VOICE: &str = "For voice, later.";
+    pub const ALLOWED: &str = "Allowed";
+    pub const NOT_ALLOWED: &str = "Not allowed";
+    pub const NOT_KNOWN: &str = "Not known";
+    pub const LATER: &str = "Later";
+    pub const OPEN_SETTINGS: &str = "Open System Settings";
+    pub const CHECK_AGAIN: &str = "Check again";
+    pub const CLOSE: &str = "Close";
+    pub const SPEED: &str = "Speed";
+    pub const SHOW_SETUP: &str = "Set-up";
+    pub const HIDE: &str = "Hide";
+    pub const QUIT: &str = "Quit Desksteer";
+
+    pub fn cannot_work_in(app: &str) -> String {
+        format!("Desksteer cannot work in {} yet.", if app.is_empty() { "this app" } else { app })
+    }
+
+    /// `path`: the settings file, as a person would write it.
+    pub fn no_settings(path: &str) -> String {
+        format!("Create {path} with \"endpoint\" and \"model\": where your model is served, and its name.")
+    }
+
+    pub fn bad_settings(path: &str, why: &str) -> String {
+        format!("{path} cannot be used: {why}")
+    }
+
+    // what can be wrong with the settings file
+    pub const NOT_READABLE: &str = "it cannot be read";
+    pub const NOT_AN_OBJECT: &str = "it is not a JSON object";
+    pub const BAD_SPEED: &str = "\"speed\" is \"deliberate\", \"balanced\" or \"fast\"";
+    pub const BAD_SHORTCUT: &str = "\"shortcut\" is a key with Control, Option or Command, like \"control+space\"";
+    pub const TWO_KEYS: &str = "name the key file or the environment variable, not both";
+    pub const NO_KEY_FILE: &str = "the key file it names cannot be read";
+    pub const NO_KEY_VARIABLE: &str = "the environment variable it names for the key is not set";
+
+    pub fn not_text(name: &str) -> String {
+        format!("\"{name}\" is not a text")
+    }
+
+    pub fn no_engine(why: &str) -> String {
+        format!("The model cannot be reached: {why}")
+    }
+
+    pub fn shortcut(keys: &str) -> String {
+        format!("{keys} shows and hides the window.")
+    }
+
+    pub fn shortcut_taken(keys: &str) -> String {
+        format!("{keys} could not be taken as the shortcut: something else uses it. Name another one as \"shortcut\" in the settings file.")
+    }
+
+    pub const VOICE: &str = "Voice";
 
     pub const PASSWORD_HERE: &str = "Enter your password here.";
     pub const CLICK_HERE: &str = "The click would land here.";
@@ -316,6 +392,10 @@ pub enum Input {
     Activity,
     /// nothing happened: time passed
     Tick,
+    /// what is to be set before a task can run, in the shell's words (`None`: nothing any more)
+    Setup(Option<String>),
+    /// the task that was asked for could not be started, and why; `setup`: because something is to be set first
+    NotStarted { text: String, instruction: String, setup: bool },
     /// the window was dropped with its centre at `x` on a screen `screen_w` wide
     Drag { x: f64, screen_w: f64 },
     Speed(Speed),
@@ -371,6 +451,8 @@ pub enum Kind {
     Done,
     Stopped,
     Failed,
+    /// something is to be set before a task can run
+    Setup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -425,7 +507,8 @@ enum Phase {
     YourTurn(Ask),
     Done { text: String, at: Ms },
     Stopped { at: Ms },
-    Failed { text: String },
+    Failed { title: &'static str, text: String },
+    Setup { text: String },
 }
 
 /// The window's state. `step` is the only way in.
@@ -499,7 +582,7 @@ impl Panel {
     }
 
     /// A task is running, whatever it waits for.
-    fn busy(&self) -> bool {
+    pub fn busy(&self) -> bool {
         matches!(self.phase, Phase::Working { .. } | Phase::YourTurn(_))
     }
 
@@ -643,7 +726,7 @@ impl Panel {
                 self.phase = match stop.as_str() {
                     "done" => Phase::Done { text: done_said.map(|t| one_line(&t)).filter(|t| !t.is_empty()).unwrap_or_else(|| words::FINISHED.to_string()), at },
                     "stopped" => Phase::Stopped { at },
-                    other => Phase::Failed { text: words::failed(other) },
+                    other => Phase::Failed { title: words::FAILED, text: words::failed(other) },
                 };
                 if !left.is_empty() {
                     if stop == "done" {
@@ -653,6 +736,22 @@ impl Panel {
                     } else {
                         out.push(Effect::Draft(left));
                     }
+                }
+            }
+            Input::Setup(text) => match (text, &self.phase) {
+                (Some(text), Phase::Idle | Phase::Setup { .. } | Phase::Failed { .. }) => self.phase = Phase::Setup { text },
+                (None, Phase::Setup { .. }) => self.phase = Phase::Idle,
+                _ => {} // a task is running or has just ended: it is told when the next one is asked for
+            },
+            Input::NotStarted { text, instruction, setup } => {
+                if matches!(self.phase, Phase::Working { .. }) {
+                    self.core_held = false;
+                    self.esc_at = None;
+                    // nothing of what was asked is lost: it is back in the text field
+                    let mut asked = vec![instruction];
+                    asked.extend(self.unsaid.drain(..));
+                    out.push(Effect::Draft(asked.join(" ")));
+                    self.phase = if setup { Phase::Setup { text } } else { Phase::Failed { title: words::NOT_STARTED, text } };
                 }
             }
             Input::Submit(text) => {
@@ -747,7 +846,8 @@ impl Panel {
             }
             Phase::Done { text, .. } => (Kind::Done, words::DONE, text.clone(), None, Vec::new()),
             Phase::Stopped { .. } => (Kind::Stopped, words::STOPPED, words::STOPPED_NOTE.to_string(), None, Vec::new()),
-            Phase::Failed { text } => (Kind::Failed, words::FAILED, text.clone(), None, Vec::new()),
+            Phase::Failed { title, text } => (Kind::Failed, *title, text.clone(), None, Vec::new()),
+            Phase::Setup { text } => (Kind::Setup, words::SETUP, text.clone(), None, Vec::new()),
         };
         let note = if self.esc_at.is_some() { words::ESC_AGAIN.to_string() } else { note };
         View {

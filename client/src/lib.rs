@@ -8,8 +8,10 @@
 //! [`policy`] (what is refused), [`agent_loop`] (the turn loop) and [`cli`] (the command line).
 //! [`json`] and [`text`] hold what the prototype gets from Python itself.
 //!
-//! [`panel`] has no counterpart in the prototype: it is the logic of the floating window, as a state machine without
-//! a window.
+//! The rest has no counterpart in the prototype. [`panel`] is the logic of the floating window, as a state machine
+//! without a window; [`session`] joins it to the loop on a worker thread; [`settings`] reads the app's settings file;
+//! [`screen`] is the arithmetic of places on the screen. The window itself is the `desksteer-app` binary, built only
+//! with the `app` feature.
 
 pub mod agent_loop;
 pub mod cli;
@@ -19,4 +21,7 @@ pub mod grammar;
 pub mod json;
 pub mod panel;
 pub mod policy;
+pub mod screen;
+pub mod session;
+pub mod settings;
 pub mod text;

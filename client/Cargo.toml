@@ -14,11 +14,36 @@ path = "src/lib.rs"
 name = "desksteer"
 path = "src/main.rs"
 
+# The window (macOS): built only with `--features app`. The default build and its tests never compile it.
+[[bin]]
+name = "desksteer-app"
+path = "src/app/main.rs"
+required-features = ["app"]
+
+[features]
+app = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:objc2-core-foundation", "dep:objc2-core-graphics"]
+
 [dependencies]
 serde = { version = "1", default-features = false, features = ["std"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 # Held at 3.5: from 3.6 the `rustls` feature builds aws-lc-rs instead of ring. See DEPENDENCIES.md.
 ureq = { version = "~3.5.2", default-features = false, features = ["rustls"] }
+
+# The window's own dependencies: the system's frameworks through the objc2 crates, each with the classes it uses and
+# nothing else. See DEPENDENCIES.md.
+objc2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = [
+    "std", "NSArray", "NSDate", "NSGeometry", "NSNotification", "NSObjCRuntime", "NSRunLoop", "NSString", "NSTimer", "NSURL",
+    "objc2-core-foundation",
+] }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = [
+    "std", "NSActionCell", "NSApplication", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSControl", "NSEvent", "NSFont",
+    "NSFontDescriptor", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSPanel", "NSParagraphStyle", "NSPopUpButton",
+    "NSResponder", "NSRunningApplication", "NSScreen", "NSText", "NSTextField", "NSView", "NSVisualEffectView", "NSWindow",
+    "NSWorkspace", "objc2-core-foundation",
+] }
+objc2-core-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "CFCGTypes", "CFMachPort", "CFRunLoop"] }
+objc2-core-graphics = { version = "0.3", optional = true, default-features = false, features = ["std", "CGEvent", "CGEventTypes"] }
 
 # No debug information for the dependencies: it is most of the size of the build directory, and the client's own code
 # keeps its own.

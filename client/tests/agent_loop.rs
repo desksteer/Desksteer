@@ -235,6 +235,11 @@ fn scenarios_run_as_in_the_prototype() {
         "said_hidden",
         "said_password",
         "paced",
+        "focus_password",
+        "focus_ordinary",
+        "focus_other",
+        "hold_again",
+        "said_kept",
     ];
     let known = match expected.get("scenarios") {
         Some(Json::Obj(pairs)) => pairs.len(),

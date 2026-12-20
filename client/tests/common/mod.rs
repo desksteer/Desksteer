@@ -185,7 +185,12 @@ pub fn fake_driver_cmd(log: &std::path::Path) -> String {
 
 /// The fake Driver whose sign-up window changes after the first read without a picture (`fake_driver.CHANGES`).
 pub fn fake_driver_that_changes(log: &std::path::Path, how: Option<&str>) -> Driver {
-    let cmd = fake_driver_cmd(log) + &how.map(|how| format!(" --changes {how}")).unwrap_or_default();
+    fake_driver_with(log, how, None)
+}
+
+/// The same, and with `focus` its sign-up window says which element has the focus when nothing changed.
+pub fn fake_driver_with(log: &std::path::Path, how: Option<&str>, focus: Option<i64>) -> Driver {
+    let cmd = fake_driver_cmd(log) + &how.map(|how| format!(" --changes {how}")).unwrap_or_default() + &focus.map(|i| format!(" --focus {i}")).unwrap_or_default();
     Driver::with_hidden(Some(&cmd), machine()).expect("the fake Driver starts")
 }
 
@@ -264,7 +269,7 @@ pub fn scenario(name: &str) -> Json {
     all.items().iter().find(|s| s.str_at("name") == Some(name)).unwrap_or_else(|| panic!("no scenario {name}")).clone()
 }
 
-const CLOCK: [&str; 7] = ["read_ms", "first_token_ms", "end_ms", "wall_ms", "first_action_ms", "waited_ms", "held_ms"];
+const CLOCK: [&str; 8] = ["read_ms", "first_token_ms", "end_ms", "wall_ms", "first_action_ms", "waited_ms", "held_ms", "paced_ms"];
 
 /// A record without its clock readings (as expected.py does it): durations become "ms", per-command times go.
 pub fn norm(record: &Json) -> Json {
@@ -356,7 +361,7 @@ pub fn run_scenario(name: &str) -> Ran {
     let sc = scenario(name);
     let log = log_file(&format!("scenario-{name}"));
     let endpoint = Endpoint::serve(sc.get("replies").unwrap().items().iter().map(|r| sse_reply(&fill(r.as_str().unwrap()), 5)).collect());
-    let mut drv = fake_driver_that_changes(&log, sc.str_at("changes"));
+    let mut drv = fake_driver_with(&log, sc.str_at("changes"), sc.get("focus").and_then(Json::as_i64));
     let mut win = window_of(&mut drv, sc.str_at("window"));
     let mut eng = engine(&endpoint);
     let policy = rules_of(sc.str_at("bundle").unwrap(), sc.get("allow"), sc.get("confirm").is_some_and(Json::truthy));

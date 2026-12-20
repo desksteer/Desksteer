@@ -49,6 +49,8 @@ pub const HOLD_POLL: Duration = Duration::from_millis(50);
 pub const HELD: &str = "the user was using the computer: look again";
 /// Characters of an instruction given during a task.
 pub const SAID_MAX: usize = 300;
+/// Instructions given during a task that stay in the feedback.
+pub const SAID_KEPT: usize = 5;
 
 /// What a task run returns: why it stopped and the record of every turn.
 #[derive(Clone, Debug)]
@@ -67,6 +69,8 @@ pub struct TaskResult {
     pub waited_ms: Option<f64>,
     /// the time spent on hold while the user was using the computer (`None`: there was no hold); not in `wall_ms`
     pub held_ms: Option<f64>,
+    /// the time spent in the pauses of `pace_ms` (`None`: there was no pause); not in `wall_ms`
+    pub paced_ms: Option<f64>,
 }
 
 /// What a window on the desktop adds to a run. `Hooks::default()` changes nothing.
@@ -75,13 +79,14 @@ pub struct Hooks<'a> {
     /// Asked before every turn and before every command that would be sent: while it returns true (the user is
     /// using the computer) nothing is sent. Events "hold" and "hold_end"; the time counts like waiting for the user.
     /// A command that was about to be sent when the hold began is not sent afterwards: the reply ends there and the
-    /// window is read again.
+    /// window is read again. Such a turn does not count against the turn limit.
     pub hold: Option<&'a dyn Fn() -> bool>,
-    /// Asked before every turn: a text it returns is an instruction given during the task. The model gets it as one
-    /// feedback line, `the user says: <text>`; event "said".
+    /// Asked before every turn: a text it returns is an instruction given during the task. The model gets it as a
+    /// feedback line, `the user says: <text>`, that stays at the head of the feedback from then on (the last
+    /// [`SAID_KEPT`] of them); event "said".
     pub inbox: Option<&'a mut dyn FnMut() -> Option<String>>,
-    /// A pause after every action that was sent, in ms. It is on the task's clock, but not in the time to the first
-    /// action.
+    /// A pause after every action that was sent, in ms. Like a hold it is off the task's clock: it counts neither
+    /// against the time limit nor in the time to the first action ("paced_ms").
     pub pace_ms: u64,
 }
 
@@ -448,14 +453,21 @@ struct Task {
     waited: Option<f64>,
     /// ms spent on hold so far (`None`: never held)
     held: Option<f64>,
+    /// ms spent in the pauses of `pace_ms` so far (`None`: no pause yet)
+    paced: Option<f64>,
+    /// turns that were cut by a hold: they do not count against the turn limit
+    free: usize,
+    /// what the user said during the task, as feedback lines
+    said: Vec<String>,
     /// the user answered a need with [`Answer::Stop`]
     quit: bool,
 }
 
 impl Task {
-    /// The task's clock: it stands still while the user is asked and while the user is using the computer.
+    /// The task's clock: it stands still while the user is asked, while the user is using the computer, and during
+    /// the pauses the user's pace asks for.
     fn ep(&self) -> f64 {
-        round1(self.started.elapsed().as_secs_f64() * 1000.0 - self.waited.unwrap_or(0.0) - self.held.unwrap_or(0.0))
+        round1(self.started.elapsed().as_secs_f64() * 1000.0 - self.waited.unwrap_or(0.0) - self.held.unwrap_or(0.0) - self.paced.unwrap_or(0.0))
     }
 }
 
@@ -722,6 +734,8 @@ impl Turn<'_> {
             while t.elapsed() < pace && !(self.should_stop)() {
                 sleep(HOLD_POLL.min(pace));
             }
+            // the pause is the user's choice, not the task's time: off the clock like a wait for the user
+            self.task.paced = Some(round1(self.task.paced.unwrap_or(0.0) + t.elapsed().as_secs_f64() * 1000.0));
         }
         Ok(())
     }
@@ -737,6 +751,7 @@ impl Turn<'_> {
                 self.note(also, "not_sent", Some("held"), h.got); // the text that came with the click in one command
             }
             self.task.fb.push(format!("not sent: {} ({HELD})", head(&h.shown, 40)));
+            self.task.free += 1; // this turn was the user's, not the model's: it is not counted
             return Ok(());
         }
         let Some(p) = self.pending.take() else { return Ok(()) };
@@ -749,13 +764,20 @@ impl Turn<'_> {
         };
         let waited = round1(t.elapsed().as_secs_f64() * 1000.0);
         self.task.waited = Some(round1(self.task.waited.unwrap_or(0.0) + waited));
-        let mut stale = false;
+        let (mut stale, mut gone) = (false, false);
         if answer == Answer::Proceed && !(self.should_stop)() {
             if self.holding() {
                 self.wait_out(); // the user is still using the computer: wait until they are done
             }
-            // a yes is for what the user was shown, nothing else
-            stale = !(self.should_stop)() && !self.still(&p, seen.as_ref())?;
+            if !(self.should_stop)() && !self.still(&p, seen.as_ref())? {
+                if p.command.is_none() {
+                    // they typed the password and pressed Return: the field left with the page
+                    gone = true;
+                    self.task.cursor = Cursor::Unknown;
+                } else {
+                    stale = true; // a yes is for what the user was shown, nothing else
+                }
+            }
         }
         if (self.should_stop)() {
             (answer, stale) = (Answer::Stop, false);
@@ -772,10 +794,10 @@ impl Turn<'_> {
             }
             (_, None) => {
                 row.set("kind", Json::from("need"));
-                let entered = answer == Answer::Proceed && !stale;
-                let fb = match (stale, entered) {
-                    (true, _) => "the password field is no longer there",
-                    (_, true) => "the user entered the password themselves",
+                let entered = answer == Answer::Proceed;
+                let fb = match (entered, gone) {
+                    (true, true) => "the user entered the password themselves; the field is no longer shown",
+                    (true, false) => "the user entered the password themselves",
                     _ => "the user did not enter the password",
                 };
                 self.task.fb.push(fb.to_string());
@@ -933,7 +955,9 @@ impl Turn<'_> {
 /// take as long as the user takes, and that time counts neither against the time limit nor in the time to the first
 /// action. Without `on_need` every need is declined. A yes is bound to what the user was shown: the window is read
 /// again before anything is sent, and if the control, its place, the window's title or (for a key) the listed
-/// controls are no longer the same, nothing is sent and "need_end" says "stale".
+/// controls are no longer the same, nothing is sent and "need_end" says "stale". A password is different: there the
+/// yes means "I have entered it", and a field that is gone by then went with the page when they pressed Return. The
+/// answer stays a yes, and the model is told that the field is no longer shown.
 ///
 /// `Err` means the conversation with the Driver broke outside a turn (the prototype raises there).
 #[allow(clippy::too_many_arguments)]
@@ -980,11 +1004,17 @@ pub fn run_task_with(
         has_secure: false,
         waited: None,
         held: None,
+        paced: None,
+        free: 0,
+        said: Vec::new(),
         quit: false,
     };
     let mut turns: Vec<Json> = Vec::new();
     let mut stop = "turns".to_string();
-    for n in 1..=TURNS {
+    let mut n = 0;
+    // a task that is held again and again ends by the stop flag or the time limit only
+    while n - task.free < TURNS {
+        n += 1;
         if task.ep() > SECONDS * 1000.0 {
             stop = "time".into();
             break;
@@ -1021,8 +1051,9 @@ pub fn run_task_with(
         }
         task.fields = Some(fields);
         task.has_secure = win.els.iter().any(|e| is_secure(Some(e)));
-        // FOCUS SIGNAL: the one place where the Driver's own word on the cursor would be taken in (`Win::focused`
-        // returns `None` for now)
+        // FOCUS SIGNAL: the Driver's own word on the cursor, when the answer to `since` has one (it has none after a
+        // change). A password field or another text field is where the cursor is; anything else says nothing about
+        // where text would go, and what the client knew stays.
         if let Some(seen) = win.focused(since.as_ref()).filter(|e| is_secure(Some(e)) || takes_text(e)) {
             task.cursor = if is_secure(Some(seen)) { Cursor::Password(place(win, seen, "password", None)) } else { Cursor::Ordinary { area: seen.str_at("role") == Some(AREA) } };
         }
@@ -1031,13 +1062,14 @@ pub fn run_task_with(
         let told = hide(&told.split(is_space).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" "), &win.hidden);
         let told = head(&told, SAID_MAX).to_string();
         if !told.is_empty() {
-            task.fb.push(format!("the user says: {told}"));
+            task.said.push(format!("the user says: {told}"));
             on_event("said", &Json::obj([("turn", Json::from(n)), ("text", Json::from(told.as_str()))]));
         }
         let rows = win.rows();
         let n_rows = if rows.is_empty() { 0 } else { rows.matches('\n').count() + 1 };
         // the last check on what the model reads: the machine's serial number and UUID are replaced wherever they turn up
-        let text = hide(&grammar::user_text(instruction, &w.py_str(), &h.py_str(), &task.hist, &task.fb, n, TURNS, &rows), &win.hidden);
+        let pinned = &task.said[task.said.len().saturating_sub(SAID_KEPT)..];
+        let text = hide(&grammar::user_text(instruction, &w.py_str(), &h.py_str(), &task.hist, &task.fb, n, TURNS + task.free, &rows, pinned), &win.hidden);
         let body = eng.body(&system, &text, jpeg.as_deref());
         on_event("turn", &Json::obj([("turn", Json::from(n)), ("read_ms", Json::from(read_ms)), ("elements", Json::from(n_rows))]));
         let mut turn = Turn {
@@ -1138,6 +1170,9 @@ pub fn run_task_with(
     if let Some(held) = task.held {
         end.set("held_ms", Json::from(held)); // only when there was a hold: wall_ms does not include it either
     }
+    if let Some(paced) = task.paced {
+        end.set("paced_ms", Json::from(paced)); // only when there was a pause: wall_ms does not include it either
+    }
     on_event("end", &end);
     Ok(TaskResult {
         stop,
@@ -1150,6 +1185,7 @@ pub fn run_task_with(
         done_said: task.done,
         waited_ms: task.waited,
         held_ms: task.held,
+        paced_ms: task.paced,
     })
 }
 
@@ -1174,6 +1210,9 @@ mod tests {
             has_secure: false,
             waited: None,
             held: None,
+            paced: None,
+            free: 0,
+            said: Vec::new(),
             quit: false,
         };
         assert!(task.ep() > SECONDS * 1000.0, "100 s of work are over the limit");

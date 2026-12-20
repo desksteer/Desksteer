@@ -173,14 +173,17 @@ pub fn system_prompt(per_turn: usize) -> String {
 
 /// The user message of one turn. `w` and `h` are written as the Driver reported them.
 #[allow(clippy::too_many_arguments)]
-pub fn user_text(task: &str, w: &str, h: &str, hist: &[String], fb: &[String], turn: usize, turns: usize, elements: &str) -> String {
+/// `pinned`: feedback lines that stay (what the user said during the task), ahead of the last 8 of the others.
+#[allow(clippy::too_many_arguments)]
+pub fn user_text(task: &str, w: &str, h: &str, hist: &[String], fb: &[String], turn: usize, turns: usize, elements: &str, pinned: &[String]) -> String {
     let tail = |v: &[String], n: usize| v[v.len().saturating_sub(n)..].join("\n");
+    let lines: Vec<String> = pinned.iter().chain(&fb[fb.len().saturating_sub(8)..]).cloned().collect();
     let mut parts = vec![format!("Task: {task}"), format!("Screenshot: {w}x{h} pixels.")];
     if !elements.is_empty() {
         parts.push(format!("Elements (id, kind, label, centre X Y):\n{elements}"));
     }
     parts.push(format!("Confirmed commands:\n{}", if hist.is_empty() { "none".to_string() } else { tail(hist, 12) }));
-    parts.push(format!("Feedback:\n{}", if fb.is_empty() { "none".to_string() } else { tail(fb, 8) }));
+    parts.push(format!("Feedback:\n{}", if lines.is_empty() { "none".to_string() } else { lines.join("\n") }));
     parts.push(format!("Turn {turn} of {turns}. Reply with command lines only."));
     parts.join("\n")
 }
