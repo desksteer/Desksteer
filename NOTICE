@@ -1,0 +1,6 @@
+Desksteer
+Copyright 2026 The Desksteer Authors
+
+This product talks to Cua Driver (https://github.com/trycua/cua, libs/cua-driver), which is licensed under the MIT License,
+Copyright (c) 2025 Cua AI, Inc. Cua Driver is installed separately by the user. No Cua Driver code or binary is included
+in this repository.
