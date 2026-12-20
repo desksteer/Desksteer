@@ -164,6 +164,10 @@ set-up page.
 
 Use Calculator for the first task: nothing can be lost in it.
 
+A task starts only when the window in front belongs to one of the four apps the client has rules for: Calculator,
+TextEdit, Finder and System Settings (read only). In any other app the window says so and nothing starts. This
+limits checks 20 and 21: a test page in a browser cannot be used for them yet.
+
 **16. A task runs.**
 Do: bring Calculator to the front, click the small window's field, type `compute 47 + 58` and press Return.
 Expect: the window says "Working", shows each step in one line, and ends with "Done" and 105 in Calculator. During
@@ -205,7 +209,9 @@ If the label is somewhere else, or on the wrong display with two displays: note 
 the label appeared. If the label cannot be clicked through (it blocks a click on what is under it): report it.
 
 **21. A step that is yours: a password.**
-Do: ask for a task that leads to a password field (a test page of your own; never a real account).
+Do: ask for a task that leads to a password field (a test page of your own; never a real account). None of the
+four apps offers a password field that is safe to test with, so this check waits until a test app or a browser is
+on the client's list.
 Expect: "Your turn", a label "Enter your password here." next to the field, and the buttons "Skip" and "Continue".
 Type a made-up password yourself and press "Continue": the task goes on. The password appears in no line of the
 window.
