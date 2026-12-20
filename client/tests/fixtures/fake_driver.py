@@ -3,7 +3,7 @@
 
 It speaks the same JSON-RPC over stdio and answers from a canned, invented calculator window:
 
-    python3 fake_driver.py [--log FILE] [--changes HOW]
+    python3 fake_driver.py [--log FILE] [--changes HOW] [--focus INDEX] [--desk] [--front WINDOW_ID] [--no-order]
 
 Every tool call is appended to FILE as one JSON line {"tool": ..., "args": {...}}, so a test can check what was sent.
 The window keeps one piece of state, the number of actions it has received; the display shows that number.
@@ -17,7 +17,13 @@ field holds another value, as if the user had entered one; the changes reported 
 A third window (620:9, a sign-up form) has a text field, a text field of several lines, a password field, a label and a
 Send button. It takes typed text. Once it has been scrolled it lists one more text field. With --changes it is another
 window from the first read without a picture on (the read a client makes to check the window before it acts on a yes):
-see CHANGES.
+see CHANGES. With --focus its answer to a `since` read that has no change is the one of a Driver that knows where the
+cursor is: `since_status` "no_change" and the row of the element with that index as `focused_element`.
+
+The window list says how the windows are stacked (`z_index`, larger = nearer the front; `is_on_screen`): the calculator
+is in front. --front names another window that is; with --no-order the stacking is unknown (`z_index` null), as the
+Driver reports it when it cannot tell. With --desk the list also has a window of the client itself (DESK[0], in front of
+everything) and a large window that is not on the screen.
 
 `Fake` can also be used in-process (see expected.py), which is how the expected records of the loop tests are made.
 """
@@ -36,11 +42,16 @@ PASSWORD, SHORT_PASSWORD, NEW_PASSWORD = "Tr0ub4dor-invented-9", "~7~", "c0rrect
 PASSWORDS = (PASSWORD, SHORT_PASSWORD, NEW_PASSWORD)
 JPEG = b"\xff\xd8 not a real picture \xff\xd9"
 WINDOWS = [
-    {"pid": 4242, "window_id": 77, "app_name": "Calculator", "title": "Calculator", "layer": 0, "bounds": {"x": 200, "y": 120, "width": 240, "height": 400}},
-    {"pid": 4242, "window_id": 78, "app_name": "Calculator", "title": "", "layer": 0, "bounds": {"x": 0, "y": 0, "width": 60, "height": 20}},
-    {"pid": 510, "window_id": 3, "app_name": "Notes", "title": "Shopping list", "layer": 0, "bounds": {"x": 500, "y": 80, "width": 600, "height": 500}},
-    {"pid": 99, "window_id": 1, "app_name": "Menu Extras", "title": "", "layer": 25, "bounds": {"x": 0, "y": 0, "width": 1440, "height": 24}},
-    {"pid": 620, "window_id": 9, "app_name": "Forms", "title": "Sign-up", "layer": 0, "bounds": {"x": 100, "y": 100, "width": 600, "height": 500}},
+    {"pid": 4242, "window_id": 77, "app_name": "Calculator", "title": "Calculator", "layer": 0, "z_index": 6, "is_on_screen": True, "bounds": {"x": 200, "y": 120, "width": 240, "height": 400}},
+    {"pid": 4242, "window_id": 78, "app_name": "Calculator", "title": "", "layer": 0, "z_index": 7, "is_on_screen": True, "bounds": {"x": 0, "y": 0, "width": 60, "height": 20}},
+    {"pid": 510, "window_id": 3, "app_name": "Notes", "title": "Shopping list", "layer": 0, "z_index": 4, "is_on_screen": True, "bounds": {"x": 500, "y": 80, "width": 600, "height": 500}},
+    {"pid": 99, "window_id": 1, "app_name": "Menu Extras", "title": "", "layer": 25, "z_index": 20, "is_on_screen": True, "bounds": {"x": 0, "y": 0, "width": 1440, "height": 24}},
+    {"pid": 620, "window_id": 9, "app_name": "Forms", "title": "Sign-up", "layer": 0, "z_index": 3, "is_on_screen": True, "bounds": {"x": 100, "y": 100, "width": 600, "height": 500}},
+]
+FRONT = 8   # the `z_index` of the window --front names
+DESK = [
+    {"pid": 7001, "window_id": 500, "app_name": "Desksteer", "title": "", "layer": 0, "z_index": 12, "is_on_screen": True, "bounds": {"x": 500, "y": 30, "width": 420, "height": 120}},
+    {"pid": 7002, "window_id": 501, "app_name": "Elsewhere", "title": "On another desktop", "layer": 0, "z_index": 11, "is_on_screen": False, "bounds": {"x": 0, "y": 0, "width": 900, "height": 700}},
 ]
 ELEMENTS = [
     {"element_index": 0, "role": "AXWindow", "title": "Calculator", "frame": {"x": 200, "y": 120, "w": 240, "h": 400}, "depth": 0},
@@ -184,7 +195,9 @@ class RpcError(Exception):
 
 
 class Fake:
-    def __init__(self, log_path=None, changes=None):
+    def __init__(self, log_path=None, changes=None, focus=None, front=None, order=True, desk=False):
+        self.focus = focus                                   # the index of the element the third window reports as focused
+        self.front, self.order, self.desk = front, order, desk   # the window list: see the module's text
         self.log_path, self.log, self.actions, self.reads, self.seen, self.scrolled = log_path, [], 0, 0, 0, False
         self.changes, self.checked = changes, False          # how the third window changes, and whether it has by now
         self.at = {}                                         # the number of actions at each read: `since` names the read to compare with
@@ -195,7 +208,11 @@ class Fake:
             with open(self.log_path, "a") as fh:
                 fh.write(json.dumps(self.log[-1]) + "\n")
         if name == "list_windows":
-            return {"windows": WINDOWS}, None
+            stack = lambda w: None if not self.order else FRONT if w["window_id"] == self.front else w["z_index"]   # noqa: E731
+            return {"windows": [dict(w, z_index=stack(w)) for w in WINDOWS + (DESK if self.desk else [])]}, None
+        if name == "check_permissions":
+            # an invented shape: what a running Driver answers has not been seen
+            return {"permissions": {"accessibility": True, "screen_recording": {"granted": False}}}, None
         if name == "launch_app":
             if a.get("bundle_id") == "org.example.notes":
                 return {"name": "Notes", "launch_state": {"pid": 510}}, None
@@ -220,6 +237,10 @@ class Fake:
         if name == "get_window_state" and a.get("window_id") == 9:
             if "since" in a:
                 diff = "1 change\n  ~ AXStaticText = \"%d steps\"\n" % self.actions if self.actions != self.at.get(a["since"], self.seen) else ""
+                e = next((e for e in FORM_ELEMENTS if e["element_index"] == self.focus), None)
+                if e is not None and not diff:
+                    row = "[%d] %s \"%s\"" % (e["element_index"], e["role"], e.get("title", ""))
+                    return {"since_status": "no_change", "tree_diff": "no change since %s; focused element is %s" % (a["since"], row), "focused_element": row}, None
                 return {"since_status": "diff", "tree_diff": diff}, None
             self.checked = self.checked or (self.changes is not None and a.get("include_screenshot") is False)
             if self.checked and self.changes == "closed":
@@ -290,7 +311,7 @@ def main():
     arg = lambda flag: sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else None   # noqa: E731
     if arg("--changes") not in (None,) + CHANGES:
         sys.exit("fake_driver: --changes takes one of " + ", ".join(CHANGES))
-    fake = Fake(arg("--log"), arg("--changes"))
+    fake = Fake(arg("--log"), arg("--changes"), int(arg("--focus")) if arg("--focus") else None, int(arg("--front")) if arg("--front") else None, "--no-order" not in sys.argv, "--desk" in sys.argv)
     for line in sys.stdin:
         if not line.strip():
             continue

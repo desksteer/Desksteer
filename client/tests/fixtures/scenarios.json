@@ -552,7 +552,7 @@
   },
   {
     "name": "stale_password_gone",
-    "about": "the user says the password is entered, and the password field is no longer in the window",
+    "about": "the user says the password is entered, and the password field is no longer in the window: they typed it and pressed Return",
     "task": "sign up",
     "bundle": "org.example.forms",
     "window": "620:9",
@@ -748,6 +748,96 @@
     "pace_ms": 30,
     "replies": [
       "click #af\nclick #ag\nwait 1\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "focus_password",
+    "about": "the Driver says the cursor is in the password field (the app put it there by itself): text without a target raises the need, and is never sent",
+    "task": "sign up",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "focus": 3,
+    "answers": [
+      "proceed"
+    ],
+    "replies": [
+      "wait 1\n",
+      "type \"{password}\"\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "focus_ordinary",
+    "about": "the Driver says the cursor is in an ordinary text field: text without a target is sent, in a window with a password field",
+    "task": "fill in the form",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "focus": 1,
+    "replies": [
+      "wait 1\n",
+      "type \"sam\"\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "focus_other",
+    "about": "the Driver says a button has the focus: that says nothing about typed text, and what the client knew stays",
+    "task": "fill in the form",
+    "bundle": "org.example.forms",
+    "window": "620:9",
+    "focus": 4,
+    "replies": [
+      "click #ab\n",
+      "wait 1\n",
+      "type \"sam\"\n",
+      "wait 1\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "hold_again",
+    "about": "a task that is held in every reply: the turns that were cut do not count, and the model is told how many turns there are now",
+    "task": "press 4",
+    "bundle": "com.apple.calculator",
+    "hold": [
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false
+    ],
+    "replies": [
+      "click #af\n",
+      "click #af\n",
+      "click #af\n",
+      "done\n"
+    ]
+  },
+  {
+    "name": "said_kept",
+    "about": "what the user said stays at the head of the feedback while newer lines push older ones out; of six instructions the last five stay",
+    "task": "press 4",
+    "bundle": "com.apple.calculator",
+    "inbox": [
+      "one",
+      "two",
+      "three",
+      "four",
+      "five",
+      "six"
+    ],
+    "replies": [
+      "click #af\nclick #ag\nclick #ah\nclick #af\nclick #ag\nclick #ah\n",
+      "click #af\nclick #ag\nclick #ah\nclick #af\nclick #ag\nclick #ah\n",
+      "click #af\nclick #ag\nclick #ah\nclick #af\nclick #ag\nclick #ah\n",
+      "click #af\nclick #ag\nclick #ah\nclick #af\nclick #ag\nclick #ah\n",
+      "click #af\nclick #ag\nclick #ah\nclick #af\nclick #ag\nclick #ah\n",
+      "click #af\nclick #ag\nclick #ah\nclick #af\nclick #ag\nclick #ah\n",
       "done\n"
     ]
   }

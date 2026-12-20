@@ -42,12 +42,14 @@ def system_prompt(per_turn: int) -> str:
         "When a window takes keyboard input without a text field (a calculator), typing is safer than clicking many buttons: type \"24*17=\" sends those keys.")
 
 
-def user_text(task: str, w: int, h: int, hist: list[str], fb: list[str], turn: int, turns: int, elements: str) -> str:
+def user_text(task: str, w: int, h: int, hist: list[str], fb: list[str], turn: int, turns: int, elements: str, pinned: list[str] | None = None) -> str:
+    """`pinned`: feedback lines that stay (what the user said during the task), ahead of the last 8 of the others"""
     parts = [f"Task: {task}", f"Screenshot: {w}x{h} pixels."]
     if elements:
         parts.append("Elements (id, kind, label, centre X Y):\n" + elements)
     parts.append("Confirmed commands:\n" + ("\n".join(hist[-12:]) if hist else "none"))
-    parts.append("Feedback:\n" + ("\n".join(fb[-8:]) if fb else "none"))
+    lines = list(pinned or []) + fb[-8:]
+    parts.append("Feedback:\n" + ("\n".join(lines) if lines else "none"))
     parts.append(f"Turn {turn} of {turns}. Reply with command lines only.")
     return "\n".join(parts)
 

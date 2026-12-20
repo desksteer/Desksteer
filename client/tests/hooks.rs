@@ -88,15 +88,16 @@ fn a_yes_is_for_what_the_user_was_shown() {
     assert!(prompt(&ran, 2).contains("after turn 1, changes in the window: ~ AXStaticText = \"1 steps\""));
 }
 
-/// The user says the password is entered, and the field is not in the window any more: the model is told just that.
+/// The user says the password is entered, and the field is not in the window any more: they typed it and pressed
+/// Return. That is a yes like any other, and the model is told that the field has gone.
 #[test]
 fn a_password_field_that_is_gone() {
     let ran = run_scenario("stale_password_gone");
-    assert_eq!(ran.outline()[1..4], ["command click #ad [click]", "need password \"Passcode\"", "need_end stale"]);
-    assert_eq!(rows(&ran, 1)[1], r#"{"line": "type \"[hidden]\"", "kind": "need", "need": "password", "answer": "stale", "waited_ms": "ms"}"#);
-    assert!(prompt(&ran, 2).contains("\nFeedback:\nclick #ad -> field \"Passcode\"\nthe password field is no longer there\n"));
+    assert_eq!(ran.outline()[1..4], ["command click #ad [click]", "need password \"Passcode\"", "need_end proceed"]);
+    assert_eq!(rows(&ran, 1)[1], r#"{"line": "type \"[hidden]\"", "kind": "need", "need": "password", "answer": "proceed", "waited_ms": "ms"}"#);
+    assert!(prompt(&ran, 2).contains("\nFeedback:\nclick #ad -> field \"Passcode\"\nthe user entered the password themselves; the field is no longer shown\n"));
     assert!(!prompt(&ran, 2).contains("Passcode\" ="), "the next read has no such field");
-    assert_eq!((ran.result.actions, ran.result.refused, ran.result.stop.as_str()), (1, 1, "done"));
+    assert_eq!((ran.result.actions, ran.result.refused, ran.result.stop.as_str()), (1, 0, "done"));
     // the field is still there in the usual case: the answer stays a yes
     let ran = run_scenario("password_by_id");
     assert_eq!((ran.outline()[3].as_str(), checks(&ran), ran.result.refused), ("need_end proceed", 1, 0));
@@ -167,9 +168,9 @@ fn the_stop_flag_ends_a_hold() {
     assert_eq!(acted(&ran).len(), 1);
 }
 
-/// One run on the calculator window with hooks; the events as they came, with their clock readings. `commands`
-/// counts the "command" events as they come, for a stop flag that depends on them.
-fn run_with(test: &str, replies: &[&str], should_stop: &dyn Fn() -> bool, hooks: Hooks, commands: &Cell<usize>) -> (Vec<Json>, TaskResult, Vec<String>) {
+/// One run on the calculator window with hooks; the events as they came, with their clock readings. `count` counts
+/// the events of one kind as they come, for a stop flag that depends on them.
+fn run_with(test: &str, replies: &[&str], should_stop: &dyn Fn() -> bool, hooks: Hooks, count: (&str, &Cell<usize>)) -> (Vec<Json>, TaskResult, Vec<String>) {
     let log = common::log_file(test);
     let endpoint = common::Endpoint::serve(replies.iter().map(|r| sse_reply(r, 5)).collect());
     let mut drv = common::fake_driver(&log);
@@ -183,8 +184,8 @@ fn run_with(test: &str, replies: &[&str], should_stop: &dyn Fn() -> bool, hooks:
             pairs.iter().for_each(|(k, v)| event.set(k, v.clone()));
         }
         events.push(event);
-        if kind == "command" {
-            commands.set(commands.get() + 1);
+        if kind == count.0 {
+            count.1.set(count.1.get() + 1);
         }
     };
     let out = run_task_with(&mut eng, &mut drv, &mut win, &policy, "press 4 and 5", None, &mut on_event, should_stop, None, hooks).unwrap();
@@ -206,7 +207,7 @@ fn a_hold_is_off_the_clock() {
         asked.set(Some(first));
         first.elapsed() < Duration::from_millis(600)
     };
-    let (events, out, calls) = run_with("hold-clock", &["click #af\n", "done\n"], &|| false, Hooks { hold: Some(&hold), ..Hooks::default() }, &Cell::new(0));
+    let (events, out, calls) = run_with("hold-clock", &["click #af\n", "done\n"], &|| false, Hooks { hold: Some(&hold), ..Hooks::default() }, ("command", &Cell::new(0)));
     let total = started.elapsed().as_secs_f64() * 1000.0;
     let held = out.held_ms.expect("the hold is reported");
     // the loop looks every 50 ms
@@ -233,7 +234,7 @@ fn a_hold_without_end_can_be_stopped() {
         true
     };
     // the stop comes once the loop has looked four times
-    let (events, out, calls) = run_with("hold-forever", &["click #af\n"], &|| looks.get() >= 4, Hooks { hold: Some(&hold), ..Hooks::default() }, &Cell::new(0));
+    let (events, out, calls) = run_with("hold-forever", &["click #af\n"], &|| looks.get() >= 4, Hooks { hold: Some(&hold), ..Hooks::default() }, ("command", &Cell::new(0)));
     assert!(started.elapsed() < Duration::from_secs(5) && looks.get() == 4, "the loop came back after {} looks", looks.get());
     let kinds: Vec<&str> = events.iter().filter_map(|e| e.str_at("event")).collect();
     assert_eq!(kinds, ["hold", "hold_end", "end"]);
@@ -248,11 +249,14 @@ fn an_instruction_during_the_task() {
     let ran = run_scenario("said");
     assert_eq!(ran.outline()[3..6], ["said \"now press 5 instead, then stop\"", "turn 2", "command click #ag [click]"]);
     assert_eq!(ran.events[3].dumps(false), r#"{"event": "said", "turn": 2, "text": "now press 5 instead, then stop"}"#);
-    // nothing in turn 1, one line in turn 2 (the line break and the spaces around it are one space), kept in turn 3
+    // nothing in turn 1; from turn 2 on the feedback starts with it (the line break and the spaces around it are one
+    // space)
     assert!(!prompt(&ran, 1).contains("the user says"));
-    let fb = prompt(&ran, 2).split("Feedback:\n").nth(1).unwrap();
-    assert!(fb.contains("\nthe user says: now press 5 instead, then stop\nTurn 2 of 10."), "{fb}");
-    assert_eq!(prompt(&ran, 3).matches("the user says: ").count(), 1);
+    for turn in [2, 3] {
+        let fb = prompt(&ran, turn).split("Feedback:\n").nth(1).unwrap();
+        assert!(fb.starts_with("the user says: now press 5 instead, then stop\nclick #af -> button \"7\"\n"), "turn {turn}: {fb}");
+        assert_eq!(fb.matches("the user says: ").count(), 1);
+    }
     // an instruction of spaces only is nothing
     assert_eq!(ran.events.iter().filter(|e| e.str_at("event") == Some("said")).count(), 1);
     assert_eq!((ran.result.turns[1].str_at("said"), ran.result.turns[0].has("said"), ran.result.turns[2].has("said")), (Some("now press 5 instead, then stop"), false, false));
@@ -277,24 +281,34 @@ fn an_instruction_during_the_task() {
     assert!(!ran.bodies.join("").contains(&common::password()));
 }
 
-/// The pace is a pause after every action that was sent: on the task's clock, not in the time to the first action.
-/// The record is the one of a run without a pace.
+/// The pace is a pause after every action that was sent. It is the person's choice, not the task's time: it counts
+/// neither against the time limit nor in the time to the first action, and it is reported on its own. Apart from that
+/// the record is the one of a run without a pace.
 #[test]
 fn the_pace_is_a_pause_after_every_action() {
     let pace = 300.0;
-    let (events, out, calls) = run_with("pace", &["click #af\nclick #ag\nwait 1\n", "done\n"], &|| false, Hooks { pace_ms: 300, ..Hooks::default() }, &Cell::new(0));
-    let (plain_events, plain, plain_calls) = run_with("pace-none", &["click #af\nclick #ag\nwait 1\n", "done\n"], &|| false, Hooks::default(), &Cell::new(0));
+    let started = Instant::now();
+    let (events, out, calls) = run_with("pace", &["click #af\nclick #ag\nwait 1\n", "done\n"], &|| false, Hooks { pace_ms: 300, ..Hooks::default() }, ("command", &Cell::new(0)));
+    let (plain_events, plain, plain_calls) = run_with("pace-none", &["click #af\nclick #ag\nwait 1\n", "done\n"], &|| false, Hooks::default(), ("command", &Cell::new(0)));
+    let total = started.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(calls, plain_calls);
-    assert_eq!(events.iter().map(common::norm).collect::<Vec<_>>(), plain_events.iter().map(common::norm).collect::<Vec<_>>());
+    let without = |e: &Json| match common::norm(e) {
+        Json::Obj(pairs) => Json::Obj(pairs.into_iter().filter(|(k, _)| k != "paced_ms").collect()),
+        other => other,
+    };
+    assert_eq!(events.iter().map(without).collect::<Vec<_>>(), plain_events.iter().map(common::norm).collect::<Vec<_>>());
     let first = out.first_action_ms.expect("a click was sent");
-    // two actions, two pauses, both after the first action and both on the task's clock
-    assert!(out.wall_ms - first >= 2.0 * pace, "the first action at {first} ms, the end at {} ms", out.wall_ms);
-    assert_eq!((out.held_ms, out.waited_ms, out.actions, plain.actions), (None, None, 2, 2));
+    let paced = out.paced_ms.expect("the pauses are reported");
+    // two actions, two pauses (a wait is no action), none of it on the task's clock
+    assert!((2.0 * pace..3.0 * pace).contains(&paced), "paused for {paced} ms");
+    assert!(first < pace && out.wall_ms + paced <= total + 1.0, "first action at {first} ms, wall {} + paced {paced} of {total}", out.wall_ms);
+    assert_eq!(events.last().unwrap().num_at("paced_ms"), Some(paced));
+    assert_eq!((out.held_ms, out.waited_ms, out.actions, plain.actions, plain.paced_ms), (None, None, 2, 2, None));
 
     // the stop flag ends a pause
     let started = Instant::now();
     let commands = Cell::new(0);
-    let (_, out, calls) = run_with("pace-stop", &["click #af\nclick #ag\n"], &|| commands.get() >= 1, Hooks { pace_ms: 20_000, ..Hooks::default() }, &commands);
+    let (_, out, calls) = run_with("pace-stop", &["click #af\nclick #ag\n"], &|| commands.get() >= 1, Hooks { pace_ms: 20_000, ..Hooks::default() }, ("command", &commands));
     assert_eq!((out.actions, out.stop.as_str()), (1, "stopped"), "{calls:?}");
     assert!(started.elapsed() < Duration::from_secs(10), "the pause of 20 s was not sat out");
 }
@@ -309,4 +323,68 @@ fn frames_compare_as_in_the_prototype() {
         let (a, b, want) = (&fact.items()[0], &fact.items()[1], fact.items()[2].truthy());
         assert_eq!(same_frame(a, b), want, "{} and {}", a.dumps(false), b.dumps(false));
     }
+}
+
+/// A turn that a hold cut short was the person's, not the model's: it does not count against the turn limit, and the
+/// model is told how many turns there are now. What ends a task that is held in every reply: the stop flag and the
+/// time limit, nothing else.
+#[test]
+fn a_turn_cut_by_a_hold_does_not_count() {
+    let ran = run_scenario("hold_again");
+    assert_eq!((ran.result.n_turns, ran.result.stop.as_str(), ran.result.actions), (4, "done", 0));
+    let last_line = |n: usize| prompt(&ran, n).lines().last().unwrap().to_string();
+    assert_eq!([last_line(1), last_line(2), last_line(3), last_line(4)], ["Turn 1 of 10. Reply with command lines only.", "Turn 2 of 11. Reply with command lines only.", "Turn 3 of 12. Reply with command lines only.", "Turn 4 of 13. Reply with command lines only."]);
+
+    // held in every reply, for more replies than there are turns: the task goes on until it is stopped
+    let turns = Cell::new(0);
+    let looks = Cell::new(0);
+    // each turn asks three times: before the turn (no), before its command (yes), and once while it waits (no)
+    let hold = || {
+        looks.set(looks.get() + 1);
+        looks.get() % 3 == 2
+    };
+    let replies = vec!["click #af\n"; 14];
+    let (events, out, calls) = run_with("hold-again", &replies, &|| turns.get() >= 13, Hooks { hold: Some(&hold), ..Hooks::default() }, ("reply", &turns));
+    assert_eq!((out.stop.as_str(), out.n_turns, out.actions), ("stopped", 13, 0), "13 turns, all of them held: more than the limit of 10");
+    assert!(!calls.iter().any(|c| c.starts_with("click")));
+    assert_eq!(events.iter().filter(|e| e.str_at("event") == Some("hold")).count(), 13);
+}
+
+/// What the person said stays at the head of the feedback while newer lines push older ones out; the last five stay.
+#[test]
+fn what_the_person_said_stays_in_the_feedback() {
+    let ran = run_scenario("said_kept");
+    let said = |n: usize| prompt(&ran, n).split("Feedback:\n").nth(1).unwrap().lines().take_while(|l| l.starts_with("the user says: ")).map(|l| l.rsplit(' ').next().unwrap()).collect::<Vec<_>>().join(" ");
+    assert_eq!([said(1), said(2), said(5), said(6), said(7)], ["one", "one two", "one two three four five", "two three four five six", "two three four five six"]);
+    // the rolling lines are still the last eight, after the lines that stay
+    let fb: Vec<&str> = prompt(&ran, 7).split("Feedback:\n").nth(1).unwrap().lines().collect();
+    assert_eq!((fb.len(), fb.iter().filter(|l| l.starts_with("the user says: ")).count()), (5 + 8 + 1, 5));
+    assert!(fb[5].starts_with("after turn 5, changes in the window: ") && fb[12].starts_with("after turn 6, ") && fb[13].starts_with("Turn 7 of 10."), "{fb:?}");
+}
+
+/// The Driver's word on where the cursor is. The app puts it into the password field by itself: text without a
+/// target raises the need and is never sent. In an ordinary field: the text is sent. On a button: no word on text.
+#[test]
+fn the_drivers_word_on_the_cursor() {
+    let ran = run_scenario("focus_password");
+    assert_eq!(ran.outline()[3..7], ["turn 2", "need password \"Passcode\"", "need_end proceed", "reply 2"]);
+    assert_eq!(rows(&ran, 2), [r#"{"line": "type \"[hidden]\"", "kind": "need", "need": "password", "answer": "proceed", "waited_ms": "ms"}"#]);
+    assert_eq!(ran.result.turns[1].str_at("raw"), Some("[hidden]"));
+    assert!(acted(&ran).is_empty(), "nothing was typed: {:?}", acted(&ran));
+    let everything = format!("{}{}{}", Json::arr(ran.events.iter().cloned()).dumps(false), Json::arr(ran.result.turns.iter().cloned()).dumps(false), ran.bodies.join(""));
+    assert!(!everything.contains(&common::password()));
+    // the unchanged read is told to the model as such, and the Driver's row about the focus is not a change
+    assert!(prompt(&ran, 2).contains("\nFeedback:\nafter turn 1, changes in the window: no change\n"));
+    assert!(!ran.prompts.join("").contains("focused element"));
+
+    // without the Driver's word this text would be refused (the cursor's place is not known in a window with a
+    // password field): see `untargeted_unknown`
+    let ran = run_scenario("focus_ordinary");
+    assert_eq!(acted(&ran), [r#"type_text {"pid": 620, "window_id": 9, "text": "sam", "post_action_wait": "none"}"#]);
+    assert_eq!(ran.result.refused, 0);
+
+    // a button has the focus: the place the client knew from its own click stays
+    let ran = run_scenario("focus_other");
+    assert_eq!(acted(&ran).len(), 2);
+    assert_eq!((ran.outline()[7].as_str(), ran.result.refused), ("command type \"sam\" [type]", 0));
 }

@@ -28,6 +28,7 @@ import dataclasses
 import json
 import os
 import sys
+import time
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -228,7 +229,7 @@ class StubEngine:
 # what no request to the model may contain: the invented identifiers, the start of each (a text cut to length must not keep
 # a piece of one), and the value of the row that is hidden by its name
 SECRET = MACHINE + (MACHINE[0][:4], MACHINE[1][:8], "QX-0000-TEST") + PASSWORDS + (PASSWORD[:6], NEW_PASSWORD[:6])
-MS = ("read_ms", "first_token_ms", "end_ms", "wall_ms", "first_action_ms", "waited_ms", "held_ms")
+MS = ("read_ms", "first_token_ms", "end_ms", "wall_ms", "first_action_ms", "waited_ms", "held_ms", "paced_ms")
 
 
 def norm(d):
@@ -255,7 +256,7 @@ def rules_of(bundle, allow=None, confirm=False):
 
 
 def run_scenario(sc):
-    fake = Fake(changes=sc.get("changes"))
+    fake = Fake(changes=sc.get("changes"), focus=sc.get("focus"))
     drv = StubDriver(fake)
     win = window_of(drv, sc)
     eng = StubEngine([fill(r) for r in sc["replies"]], 5)
@@ -394,6 +395,39 @@ def window_facts(hidden=MACHINE):
     }
 
 
+# answers to a `since` read of the sign-up window: which element they say has the focus, and the line of changes
+SINCE = [
+    {"since_status": "no_change", "focused_element": '[3] AXTextField "Passcode"', "tree_diff": 'no change since s1; focused element is [3] AXTextField "Passcode"'},
+    {"since_status": "no_change", "focused_element": '[1] AXTextField "Name"'},
+    {"focused_element": '[2] AXTextArea "Message"'},
+    {"focused_element": '  [4] AXButton "Send"'},
+    {"focused_element": '[4] AXTextField "Send"'},
+    {"focused_element": '[99] AXTextField "x"'},
+    {"focused_element": "[3]AXTextField"},
+    {"focused_element": "AXTextField [3]"},
+    {"focused_element": "[] AXTextField"},
+    {"focused_element": "[3] "},
+    {"since_status": "diff", "focused_element": 3},
+    {"since_status": "no_change", "tree_diff": 'no change since s1; focused element is [3] AXTextField "Passcode"'},
+    {"since_status": "no_change", "tree_diff": 'nothing\nfocused element is [1] AXTextField "Name"\n'},
+    {"since_status": "no_change", "tree_diff": 'header\n  no change since s1\n  focused element is [1] AXTextField "Name"\n  ~ [1] AXTextField "Name" = "x"'},
+    {"since_status": "diff", "tree_diff": '1 change\n  ~ [1] AXTextField "Name" = "x"\nfocused element is [3] AXTextField "Passcode"'},
+    {"since_status": "no_change", "tree_diff": 'focused element is [x] no; focused element is [2] AXTextArea "Message"'},
+    {"since_status": "no_change", "focused_element": None, "tree_diff": None},
+    {"since_status": "no_change"},
+    {"since_status": "full"},
+    {},
+    None,
+]
+
+
+def focus_facts():
+    drv = StubDriver(Fake())
+    win = driver.Win(drv, next(w for w in drv.windows() if w["window_id"] == 9))
+    win.observe()
+    return [[sc, (win.focused(sc) or {}).get("element_index"), win.changes(sc)] for sc in SINCE]
+
+
 def watch_facts():
     """what the watch after a turn says about the fake Driver's windows"""
     fake = Fake()
@@ -453,9 +487,11 @@ def clock_checks(scenarios):
     out = timed("hold_before_turn")                          # two looks, 50 ms apart, before the first read
     if not (out["held_ms"] >= 2 * loop.HOLD_POLL * 1000 - 5 and out["first_action_ms"] < out["held_ms"] / 2):
         raise SystemExit("a hold is on the task's clock: %r" % {k: out[k] for k in ("held_ms", "first_action_ms", "wall_ms")})
-    out, pace = timed("paced"), by_name["paced"]["pace_ms"]  # two actions, a pause after each
-    if not (out["first_action_ms"] < pace and out["wall_ms"] >= 2 * pace and "held_ms" not in out):
-        raise SystemExit("the pause is not where it belongs: %r" % {k: out[k] for k in ("first_action_ms", "wall_ms")})
+    t = time.perf_counter()
+    out, pace = timed("paced"), by_name["paced"]["pace_ms"]  # two actions, a pause after each: off the clock like a hold
+    total = (time.perf_counter() - t) * 1000
+    if not (out["first_action_ms"] < pace and out["paced_ms"] >= 2 * pace - 1 and out["wall_ms"] + out["paced_ms"] <= total + 1 and "held_ms" not in out):
+        raise SystemExit("the pause is not where it belongs: %r of %r" % ({k: out[k] for k in ("first_action_ms", "wall_ms", "paced_ms")}, total))
 
 
 def main():
@@ -498,6 +534,7 @@ def main():
             {"need": "confirm", "line": "press cmd+Backspace", "name": "cmd+delete", "frame": None, "window": {"pid": 1, "window_id": 2, "app": None}, "controls": []},
             {"need": "confirm", "line": "type \"hi\\n\"", "name": "return", "frame": None, "window": {"pid": 1, "window_id": 2, "app": "Forms"}, "controls": ["Send"]})],
         "same_frame": [[a, b, loop.same_frame(a, b)] for a, b in FRAMES],
+        "focus": focus_facts(),
         "scenarios": {sc["name"]: run_scenario(sc) for sc in scenarios},
     }
     clock_checks(scenarios)

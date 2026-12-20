@@ -718,3 +718,47 @@ fn the_words_are_in_one_place() {
     assert_eq!(words::key("return", &[], false), "Allow the Return key?");
     assert_eq!((HOLD_MS, ESC_MS, REST_MS, OWN_ACTION_MS), (700, 1000, 4000, 150));
 }
+
+/// What the shell finds out by itself: something is to be set before a task can run, or the task that was asked for
+/// could not be started. Neither loses the text the person entered.
+#[test]
+fn set_up_and_not_started() {
+    let mut panel = Panel::new();
+    assert!(panel.step(0, Input::Setup(Some("set this".into()))).is_empty());
+    let view = panel.view();
+    assert_eq!((view.kind, view.title.as_str(), view.note.as_str(), view.busy, view.buttons.len()), (Kind::Setup, words::SETUP, "set this", false, 0));
+    assert_eq!(panel.deadline(), None, "it stays until it is set");
+    // told again with other words; told that nothing is to be set any more
+    panel.step(10, Input::Setup(Some("set that".into())));
+    assert_eq!(panel.view().note, "set that");
+    panel.step(20, Input::Setup(None));
+    assert_eq!(panel.view().kind, Kind::Idle);
+    assert!(panel.step(30, Input::Setup(None)).is_empty() && panel.view().kind == Kind::Idle);
+
+    // a task is asked for and cannot be started: the text comes back, with what was added while it was starting
+    assert_eq!(panel.step(100, Input::Submit("add 7 and 8".into())), [Effect::StartTask("add 7 and 8".into())]);
+    assert_eq!(panel.step(110, Input::Submit("then clear".into())), [Effect::Say("then clear".into())]);
+    let refused = Input::NotStarted { text: "Desksteer cannot work in Notes yet.".into(), instruction: "add 7 and 8".into(), setup: false };
+    assert_eq!(panel.step(200, refused.clone()), [Effect::Draft("add 7 and 8 then clear".into())]);
+    let view = panel.view();
+    assert_eq!((view.kind, view.title.as_str(), view.note.as_str(), view.busy, view.waiting), (Kind::Failed, words::NOT_STARTED, "Desksteer cannot work in Notes yet.", false, 0));
+    // it comes once: a second report without a task that is starting is nothing
+    assert!(panel.step(210, refused).is_empty());
+    // while a task runs, being told what to set changes nothing; it is told again when the next task is refused
+    panel.step(300, Input::Submit("again".into()));
+    assert!(panel.step(310, Input::Setup(Some("set this".into()))).is_empty());
+    assert_eq!(panel.view().kind, Kind::Working);
+    let effects = panel.step(400, Input::NotStarted { text: "set this".into(), instruction: "again".into(), setup: true });
+    assert_eq!(effects, [Effect::Draft("again".into())]);
+    assert_eq!((panel.view().kind, panel.view().title), (Kind::Setup, words::SETUP.to_string()));
+    // a hold that was on when the start failed is let go with it
+    let mut panel = Panel::new();
+    panel.own_action_ms = 0;
+    panel.step(0, Input::Submit("go".into()));
+    assert_eq!(panel.step(10, Input::Activity), [Effect::Hold(true)]);
+    let effects = panel.step(20, Input::NotStarted { text: "no".into(), instruction: "go".into(), setup: false });
+    assert_eq!(effects, [Effect::Draft("go".into()), Effect::Hold(false)]);
+    // every word of the set-up page and of a refusal is in one place
+    assert_eq!(words::cannot_work_in("Notes"), "Desksteer cannot work in Notes yet.");
+    assert_eq!(words::cannot_work_in(""), "Desksteer cannot work in this app yet.");
+}

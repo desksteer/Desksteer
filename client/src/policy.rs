@@ -316,7 +316,12 @@ impl Policy {
 
 /// The policy of an app. Apps without an entry get the default: editing combinations only, no menu bar.
 pub fn policy_for(bundle_id: &str) -> Policy {
-    match bundle_id {
+    entry(bundle_id).unwrap_or_default()
+}
+
+/// The policy written for an app (`None`: there is none, and [`policy_for`] gives the default).
+pub fn entry(bundle_id: &str) -> Option<Policy> {
+    Some(match bundle_id {
         "com.apple.calculator" => Policy { combos: set(&["cmd+c"]), keys_as_text: true, ..Policy::default() },
         "com.apple.TextEdit" => {
             let mut combos = edit_combos();
@@ -337,6 +342,6 @@ pub fn policy_for(bundle_id: &str) -> Policy {
             ],
             ..Policy::default()
         },
-        _ => Policy::default(),
-    }
+        _ => return None,
+    })
 }

@@ -235,7 +235,7 @@ pub fn list_windows(drv: &mut Driver) -> Result<Vec<Json>, String> {
 }
 
 /// Make the window the key window: keys reach the app only then.
-fn front(drv: &mut Driver, win: Win) -> Result<Win, String> {
+pub(crate) fn front(drv: &mut Driver, win: Win) -> Result<Win, String> {
     drv.call("bring_to_front", win.target([]))?;
     sleep(Duration::from_millis(400));
     Ok(win)

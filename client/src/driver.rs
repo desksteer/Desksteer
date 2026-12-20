@@ -33,6 +33,8 @@ pub const HIDDEN: &str = "[hidden]";
 pub const SECURE: &str = "AXSecureTextField";
 /// A password field's value shorter than this is hidden where it stands, but not searched for in other text.
 pub const SECRET_MIN: usize = 4;
+/// Rows of an answer to `since` that are not changes.
+const FOCUS_ROWS: [&str; 2] = ["focused element is", "no change since"];
 /// The hardware serial number and the hardware UUID, as `ioreg` names them.
 const MACHINE_IDS: [&str; 2] = ["IOPlatformSerialNumber", "IOPlatformUUID"];
 const IOREG: &str = "/usr/sbin/ioreg";
@@ -519,21 +521,44 @@ impl Win {
     pub fn changes(&self, sc: Option<&Json>) -> String {
         let Some(sc) = sc else { return String::new() };
         let d = first_truthy(&[sc.get("tree_diff")]).map(Json::py_str).unwrap_or_default();
-        let rows: Vec<String> = d.split('\n').skip(1).filter(|x| !strip(x).is_empty() && !x.contains("AXMenuBar")).map(|x| clean(&hide(&self.no_secret(x), &self.hidden))).collect();
+        let change = |x: &&str| !strip(x).is_empty() && !x.contains("AXMenuBar") && !FOCUS_ROWS.iter().any(|f| strip(x).starts_with(f));
+        let rows: Vec<String> = d.split('\n').skip(1).filter(change).map(|x| clean(&hide(&self.no_secret(x), &self.hidden))).collect();
         if rows.is_empty() {
-            if sc.str_at("since_status") == Some("diff") { "no change" } else { "" }.to_string()
+            if matches!(sc.str_at("since_status"), Some("diff" | "no_change")) { "no change" } else { "" }.to_string()
         } else {
             head(&rows.iter().filter(|r| !r.is_empty()).map(String::as_str).collect::<Vec<_>>().join("; "), 400).to_string()
         }
     }
 
-    /// FOCUS SIGNAL, NOT READ YET. An unchanged read may say where the cursor is ("no change since <id>; focused
-    /// element is <row>", macOS only). That wording was found in the Driver's program text; it has not been seen from
-    /// a running Driver. Until it has, this returns `None` and the loop knows the cursor's place from its own clicks
-    /// and keys only. To use the signal: find the element of that row in the answer to `since` here and return it;
-    /// the loop takes it in at the place marked FOCUS SIGNAL.
-    pub fn focused(&self, _since: Option<&Json>) -> Option<&Json> {
-        None
+    /// FOCUS SIGNAL: where the cursor is, in the Driver's own words. An answer to `since` that reports no change names
+    /// the focused element: `focused_element`, a row like `[9] AXTextField "Password"` (the same row follows
+    /// "focused element is" in `tree_diff`). -> that element of the last read, or `None`: the answer does not say (it
+    /// never does when something changed), or the row does not fit the last read any more.
+    pub fn focused(&self, since: Option<&Json>) -> Option<&Json> {
+        let sc = since?;
+        let diff;
+        let row = match sc.get("focused_element") {
+            Some(Json::Str(row)) => row.as_str(),
+            _ if sc.str_at("since_status") == Some("no_change") => {
+                // re.search(r"focused element is (\[\d+\][^\n]*)", tree_diff)
+                const SAYS: &str = "focused element is ";
+                diff = first_truthy(&[sc.get("tree_diff")]).map(Json::py_str).unwrap_or_default();
+                let numbered = |rest: &str| rest.strip_prefix('[').is_some_and(|r| r.find(']').is_some_and(|n| n > 0 && r[..n].bytes().all(|b| b.is_ascii_digit())));
+                let at = diff.match_indices(SAYS).map(|(i, _)| i + SAYS.len()).find(|&i| numbered(&diff[i..]))?;
+                diff[at..].split('\n').next().unwrap_or("")
+            }
+            _ => return None,
+        };
+        // re.match(r"\s*\[(\d+)\]\s+(\w+)", row)
+        let rest = lstrip(row).strip_prefix('[')?;
+        let (index, rest) = rest.split_once(']')?;
+        if index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) || rest.len() == lstrip(rest).len() {
+            return None;
+        }
+        let rest = lstrip(rest);
+        let role = &rest[..rest.char_indices().find(|(_, c)| !is_word(*c)).map_or(rest.len(), |(i, _)| i)];
+        let e = self.el(index.parse().ok()?)?;
+        (!role.is_empty() && e.str_at("role") == Some(role)).then_some(e)
     }
 
     /// A row of a window change without its value when the row is a password field: one of the last read, or by its role.

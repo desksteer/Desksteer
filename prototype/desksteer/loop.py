@@ -41,6 +41,7 @@ FRAME_SLACK = 2                      # points a control's frame may differ betwe
 HOLD_POLL = 0.05                     # s between two looks at whether the user is still using the computer
 HELD = "the user was using the computer: look again"
 SAID_MAX = 300                       # characters of an instruction given during a task
+SAID_KEPT = 5                        # instructions given during a task that stay in the feedback
 
 
 def target(win: Win, c, w: int, h: int, token: int | None = None) -> dict | None:
@@ -174,13 +175,17 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
     takes, and that time counts neither against the time limit nor in the time to the first action. Without on_need every
     need is declined. A yes is bound to what the user was shown: the window is read again before anything is sent, and if
     the control, its place, the window's title or (for a key) the listed controls are no longer the same, nothing is sent
-    and "need_end" says "stale".
+    and "need_end" says "stale". A password is different: there the yes means "I have entered it", and a field that is
+    gone by then went with the page when they pressed Return. The answer stays a yes, and the model is told that the
+    field is no longer shown.
 
     hold() is asked before every turn and before every command that would be sent: while it returns True (the user is using
     the computer) nothing is sent. Events "hold" and "hold_end"; the time counts like waiting for the user. A command that
-    was about to be sent when the hold began is not sent afterwards: the turn ends and the window is read again.
-    inbox() is asked before every turn: a text it returns is an instruction given during the task. The model gets it as one
-    feedback line; event "said". pace_ms is a pause after every action that was sent.
+    was about to be sent when the hold began is not sent afterwards: the turn ends and the window is read again. Such a
+    turn does not count against the turn limit.
+    inbox() is asked before every turn: a text it returns is an instruction given during the task. The model gets it as a
+    feedback line that stays at the head of the feedback from then on (the last SAID_KEPT of them); event "said".
+    pace_ms is a pause after every action that was sent; like the other two it is off the task's clock ("paced_ms").
     """
     say = on_event or (lambda *_: None)
     halt = should_stop or (lambda: False)
@@ -197,10 +202,14 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
           "pending": None,           # the command of this turn that waits for the user
           "waited": None,            # ms spent waiting for the user so far (None: never asked)
           "held": None,              # ms spent on hold so far (None: never held)
+          "paced": None,             # ms spent in the pauses of pace_ms so far (None: no pause yet)
+          "free": 0,                 # turns that were cut by a hold: they do not count against the turn limit
           "quit": False}             # the user answered a need with STOP
     t_ep = time.perf_counter()
     # the task's clock stands still while the user is asked and while the user is using the computer
-    ep = lambda: round((time.perf_counter() - t_ep) * 1000 - (st["waited"] or 0) - (st["held"] or 0), 1)  # noqa: E731
+    # and during the pauses the user's pace asks for
+    ep = lambda: round((time.perf_counter() - t_ep) * 1000 - (st["waited"] or 0) - (st["held"] or 0) - (st["paced"] or 0), 1)  # noqa: E731
+    said = []                        # what the user said during the task, as feedback lines
 
     def wait_out(turn: int) -> float:
         """the user is using the computer: send nothing until they stop (or stop the task). Where the cursor is afterwards is
@@ -217,7 +226,9 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
         say("hold_end", {"turn": turn, "held_ms": held})
         return held
 
-    for n in range(1, TURNS + 1):
+    n = 0
+    while n - st["free"] < TURNS:        # a task that is held again and again ends by the stop flag or the time limit only
+        n += 1
         if ep() > SECONDS * 1000:
             st["stop"] = "time"
             break
@@ -244,18 +255,20 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
         if st["fields"] is not None and fields != st["fields"]:
             st["cursor"] = (UNKNOWN, None)                   # a new page or sheet: the cursor may be anywhere
         st["fields"], st["has_secure"] = fields, any(is_secure(e) for e in win.els)
-        # FOCUS SIGNAL: the one place where the Driver's own word on the cursor would be taken in (Win.focused returns None for now)
+        # FOCUS SIGNAL: the Driver's own word on the cursor, when the answer to `since` has one (it has none after a change).
+        # A password field or another text field is where the cursor is; anything else says nothing about typed text.
         seen = win.focused(since)
         if seen is not None and (is_secure(seen) or takes_text(seen)):
             st["cursor"] = (PASSWORD, place(win, seen)) if is_secure(seen) else (ORDINARY, seen.get("role"))
         told = inbox() if inbox else None
         told = hide(" ".join(str(told).split()), win.hidden)[:SAID_MAX] if told else ""
-        if told:                                             # an instruction given during the task: one feedback line
-            fb.append(f"the user says: {told}")
+        if told:                                             # an instruction given during the task: one feedback line that stays
+            said.append(f"the user says: {told}")
             say("said", {"turn": n, "text": told})
         rows = win.rows()
         # the last check on what the model reads: the machine's serial number and UUID are replaced wherever they turn up
-        body = eng.body(system, hide(grammar.user_text(instruction, w, h, hist, fb, n, TURNS, rows), win.hidden), jpeg)
+        text = grammar.user_text(instruction, w, h, hist, fb, n, TURNS + st["free"], rows, said[-SAID_KEPT:])
+        body = eng.body(system, hide(text, win.hidden), jpeg)
         say("turn", {"turn": n, "read_ms": read_ms, "elements": rows.count("\n") + 1 if rows else 0})
         cmds = []
         st["acted"], st["tc"], st["last"], st["sent"], st["pending"], st["hide_raw"] = False, None, None, None, None, False
@@ -301,6 +314,8 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
                 t = time.perf_counter()
                 while (time.perf_counter() - t) * 1000 < pace_ms and not halt():
                     time.sleep(min(HOLD_POLL, pace_ms / 1000))
+                # the pause is the user's choice, not the task's time: off the clock like a wait for the user
+                st["paced"] = round((st["paced"] or 0) + (time.perf_counter() - t) * 1000, 1)
 
         def run(c, ln: str, ms, token=None) -> bool:
             """send one command; st["sent"] says afterwards whether it reached the desktop (None: the user stopped the task)"""
@@ -392,6 +407,7 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
                 if p.get("also"):                            # the text that came with the click in one command
                     cmds.append({"line": p["also"], "kind": "not_sent", "why": "held", "got_ms": p["got"]})
                 fb.append(f"not sent: {p['shown'][:40]} ({HELD})")
+                st["free"] += 1                              # this turn was the user's, not the model's: it is not counted
                 return
             if p["need"] == "confirm":
                 p["seen"] = reviewed(p["c"], p["token"])
@@ -403,11 +419,16 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
             st["waited"] = round((st["waited"] or 0) + waited, 1)
             if ans not in (PROCEED, DECLINE, STOP):
                 ans = DECLINE
+            gone = False
             if ans == PROCEED and not halt():
                 if holding():                                # the user is still using the computer: wait until they are done
                     wait_out(n)
-                if not halt() and not still(p):              # a yes is for what the user was shown, nothing else
-                    ans = STALE
+                if not halt() and not still(p):
+                    if p["need"] == "password":              # they typed it and pressed Return: the field left with the page
+                        gone = True
+                        st["cursor"] = (UNKNOWN, None)
+                    else:                                    # a yes is for what the user was shown, nothing else
+                        ans = STALE
             if halt():
                 ans = STOP
             extra = {"need": p["need"], "answer": ans, "waited_ms": waited}
@@ -417,7 +438,8 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
                 cmds.append({"line": p["line"], "kind": "not_sent", "why": "stopped", "got_ms": p["got"], **extra})
             elif p["need"] == "password":
                 cmds.append({"line": p["line"], "kind": "need", "got_ms": p["got"], **extra})
-                fb.append({PROCEED: "the user entered the password themselves", STALE: "the password field is no longer there"}.get(ans, "the user did not enter the password"))
+                entered = "the user entered the password themselves" + ("; the field is no longer shown" if gone else "")
+                fb.append(entered if ans == PROCEED else "the user did not enter the password")
                 st["refused"] += ans != PROCEED
             elif ans == STALE:
                 row = {"line": p["line"], "kind": "reject", "args": p["c"][1], "why": CHANGED, "got_ms": p["got"], **extra}
@@ -538,6 +560,8 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
     waited = {} if st["waited"] is None else {"waited_ms": st["waited"]}    # only when the user was asked: wall_ms does not include it
     if st["held"] is not None:
         waited["held_ms"] = st["held"]                       # only when there was a hold: wall_ms does not include it either
+    if st["paced"] is not None:
+        waited["paced_ms"] = st["paced"]                     # only when there was a pause: wall_ms does not include it either
     say("end", {"stop": st["stop"], "done_said": st["done"], "actions": st["actions"], "refused": st["refused"], "first_action_ms": st["first"], "wall_ms": ep(), **waited})
     return {"stop": st["stop"], "turns": turns, "n_turns": len(turns), "actions": st["actions"], "refused": st["refused"], "first_action_ms": st["first"],
             "wall_ms": ep(), "done_said": st["done"], **waited}

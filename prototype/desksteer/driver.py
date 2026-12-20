@@ -30,6 +30,7 @@ WINDOW_BUTTONS = {"AXCloseButton", "AXMinimizeButton", "AXFullScreenButton", "AX
 HIDDEN = "[hidden]"
 SECURE = "AXSecureTextField"         # a password field: on macOS a text field with this subrole
 SECRET_MIN = 4                       # a password field's value shorter than this is hidden where it stands, but not searched for in other text
+FOCUS_ROWS = ("focused element is", "no change since")  # rows of an answer to `since` that are not changes
 MACHINE_IDS = ("IOPlatformSerialNumber", "IOPlatformUUID")   # the hardware serial number and the hardware UUID
 code_of = lambda i: chr(97 + i // 26) + chr(97 + i % 26)  # noqa: E731   element ids are two letters: numeric ids collide with digit labels
 index_of = lambda c: (ord(c[0]) - 97) * 26 + ord(c[1]) - 97  # noqa: E731
@@ -194,17 +195,24 @@ class Win:
         if sc is None:
             return ""
         d = sc.get("tree_diff") or ""
-        rows = [clean(hide(self._no_secret(x), self.hidden)) for x in d.split("\n")[1:] if x.strip() and "AXMenuBar" not in x]
-        return "; ".join(r for r in rows if r)[:400] if rows else ("no change" if sc.get("since_status") == "diff" else "")
+        rows = [clean(hide(self._no_secret(x), self.hidden)) for x in d.split("\n")[1:]
+                if x.strip() and "AXMenuBar" not in x and not x.strip().startswith(FOCUS_ROWS)]
+        return "; ".join(r for r in rows if r)[:400] if rows else ("no change" if sc.get("since_status") in ("diff", "no_change") else "")
 
-    @staticmethod
-    def focused(sc: dict | None) -> dict | None:
-        """FOCUS SIGNAL, NOT READ YET. An unchanged read may say where the cursor is ("no change since <id>; focused element is
-        <row>", macOS only). That wording was found in the Driver's program text; it has not been seen from a running Driver.
-        Until it has, this returns None and the loop knows the cursor's place from its own clicks and keys only. To use the
-        signal: find the element of that row in the answer to `since` here and return it; the loop takes it in at the place
-        marked FOCUS SIGNAL."""
-        return None
+    def focused(self, sc: dict | None) -> dict | None:
+        """FOCUS SIGNAL: where the cursor is, in the Driver's own words. An answer to `since` that reports no change names the
+        focused element: `focused_element`, a row like `[9] AXTextField "Password"` (the same row follows "focused element
+        is" in `tree_diff`). -> that element of the last read, or None: the answer does not say (it never does when
+        something changed), or the row does not fit the last read any more."""
+        if sc is None:
+            return None
+        row = sc.get("focused_element")
+        if not isinstance(row, str) and sc.get("since_status") == "no_change":
+            m = re.search(r"focused element is (\[\d+\][^\n]*)", str(sc.get("tree_diff") or ""))
+            row = m[1] if m else None
+        m = re.match(r"\s*\[(\d+)\]\s+(\w+)", row) if isinstance(row, str) else None
+        e = self.el(int(m[1])) if m else None
+        return e if e is not None and e.get("role") == m[2] else None
 
     def _no_secret(self, row: str) -> str:
         """a row of a window change without its value when the row is a password field: one of the last read, or by its role"""

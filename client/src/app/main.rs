@@ -1,0 +1,756 @@
+//! The floating window: a thin shell of AppKit around [`desksteer::session`].
+//!
+//! Everything that can be decided without a window is decided in the library: what the window shows
+//! ([`desksteer::panel`]), what a press or a text does ([`desksteer::session`]), where things go on the screen
+//! ([`desksteer::screen`]). This file draws the view it is given, turns what the person does into inputs, and keeps
+//! one timer for the session's deadline. All of it runs on the main thread; the task runs on the session's worker.
+//!
+//! The window is a small panel that floats above other windows on every desktop and does not make its app the active
+//! one: the app the task works in stays in front. It takes the keys only when its text field is clicked.
+
+mod hotkey;
+mod tap;
+
+use std::cell::RefCell;
+
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventModifierFlags,
+    NSEventType, NSFloatingWindowLevel, NSFont, NSFontWeightRegular, NSImage, NSLineBreakMode, NSPanel, NSPopUpButton, NSResponder, NSScreen, NSStatusWindowLevel,
+    NSTextField, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowCollectionBehavior,
+    NSWindowDelegate, NSWindowStyleMask, NSWorkspace,
+};
+use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSURL};
+
+use desksteer::panel::{words, Corner, Input, Mode, Ms, Press, Speed};
+use desksteer::screen::{display_of, drop_place, from_driver, is_the_persons, panel_place, point_from_top, pointer_place, Happened, Rect, Side};
+use desksteer::session::{Env, Session, SetupRow, View};
+use desksteer::settings::Shortcut;
+
+/// The window's size, and the space around what is in it.
+const SIZE: (f64, f64) = (480.0, 150.0);
+const PAD: f64 = 14.0;
+/// The window put away: a pill.
+const PILL: (f64, f64) = (132.0, 28.0);
+const BUTTON_W: f64 = 88.0;
+/// The set-up page.
+const SETUP_W: f64 = 700.0;
+const ROW_H: f64 = 58.0;
+/// Signs of the person's activity are passed on at most this often.
+const ACTIVITY_EVERY: Ms = 40;
+/// After the window was moved, how soon it is looked at again to see whether it was let go.
+const DROP_CHECK: Ms = 120;
+/// The speeds, in the order of the menu; a menu item's tag is its place here plus one.
+const SPEEDS: [Speed; 3] = [Speed::Deliberate, Speed::Balanced, Speed::Fast];
+const TAG_HIDE: isize = 9;
+const TAG_SETUP: isize = 10;
+const TAG_QUIT: isize = 11;
+
+thread_local! {
+    /// The app's state. Only the main thread has one.
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+/// Do something with the app's state. Nothing is done when there is none (the app is quitting) or when it is in use
+/// further up the stack (the system called back while the app was calling the system).
+fn with_app(f: impl FnOnce(&mut App)) {
+    APP.with(|cell| {
+        if let Ok(mut app) = cell.try_borrow_mut() {
+            if let Some(app) = app.as_mut() {
+                f(app);
+            }
+        }
+    });
+}
+
+fn ns(text: &str) -> Retained<NSString> {
+    NSString::from_str(text)
+}
+
+fn frame(x: f64, y: f64, w: f64, h: f64) -> NSRect {
+    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+}
+
+fn rect(r: NSRect) -> Rect {
+    Rect { x: r.origin.x, y: r.origin.y, w: r.size.width, h: r.size.height }
+}
+
+/// The tag of the control or menu item that sent an action.
+fn tag_of(sender: &AnyObject) -> isize {
+    // SAFETY: every sender of the actions below is a control or a menu item, and both answer `tag` with an integer
+    unsafe { msg_send![sender, tag] }
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements, and the class has no state of its own and no `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "DesksteerController"]
+    struct Controller;
+
+    impl Controller {
+        #[unsafe(method(tick:))]
+        fn tick(&self, _timer: &NSTimer) {
+            with_app(App::tick);
+        }
+
+        #[unsafe(method(submit:))]
+        fn submit(&self, _sender: &AnyObject) {
+            with_app(App::submit);
+        }
+
+        #[unsafe(method(press:))]
+        fn press(&self, sender: &AnyObject) {
+            let tag = tag_of(sender);
+            with_app(|app| app.press(tag));
+        }
+
+        #[unsafe(method(choose:))]
+        fn choose(&self, sender: &AnyObject) {
+            match tag_of(sender) {
+                TAG_QUIT => quit(),
+                TAG_HIDE => with_app(|app| app.intent(Input::Close)),
+                TAG_SETUP => with_app(App::show_setup),
+                tag => with_app(|app| {
+                    if let Some(speed) = usize::try_from(tag - 1).ok().and_then(|i| SPEEDS.get(i)) {
+                        app.intent(Input::Speed(*speed));
+                    }
+                }),
+            }
+        }
+
+        #[unsafe(method(voice:))]
+        fn voice(&self, _sender: &AnyObject) {
+            with_app(|app| app.intent(Input::ToggleVoiceTyping));
+        }
+
+        #[unsafe(method(expand:))]
+        fn expand(&self, _sender: &AnyObject) {
+            with_app(|app| app.intent(Input::ToggleWindow));
+        }
+
+        #[unsafe(method(openPane:))]
+        fn open_pane(&self, sender: &AnyObject) {
+            let tag = tag_of(sender);
+            with_app(|app| app.open_pane(tag));
+        }
+
+        #[unsafe(method(checkAgain:))]
+        fn check_again(&self, _sender: &AnyObject) {
+            with_app(App::check_again);
+        }
+    }
+
+    unsafe impl NSObjectProtocol for Controller {}
+
+    unsafe impl NSWindowDelegate for Controller {
+        #[unsafe(method(windowDidMove:))]
+        fn window_did_move(&self, _notification: &NSNotification) {
+            with_app(App::moved);
+        }
+    }
+);
+
+impl Controller {
+    fn new(mtm: MainThreadMarker) -> Retained<Controller> {
+        let this = Controller::alloc(mtm).set_ivars(());
+        // SAFETY: NSObject's `init` takes no arguments and returns the object
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+define_class!(
+    // SAFETY: NSPanel may be subclassed; the two methods below are meant to be overridden, and `sendEvent:` passes on
+    // to the superclass everything it does not take. The class has no state of its own and no `Drop`.
+    #[unsafe(super(NSPanel, NSWindow, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "DesksteerPanel"]
+    struct PanelWindow;
+
+    impl PanelWindow {
+        /// A window without a title bar takes the keys only if it says so.
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key_window(&self) -> bool {
+            true
+        }
+
+        /// Esc and Command-D are the window's own, while it has the keys.
+        #[unsafe(method(sendEvent:))]
+        fn send_event(&self, event: &NSEvent) {
+            if event.r#type() == NSEventType::KeyDown {
+                let command = event.modifierFlags().contains(NSEventModifierFlags::Command);
+                match (event.keyCode(), command) {
+                    (53, false) => return with_app(App::esc),
+                    (2, true) => return with_app(|app| app.intent(Input::ToggleVoiceTyping)),
+                    _ => {}
+                }
+            }
+            // SAFETY: the superclass's own method, with the event it was meant for
+            let _: () = unsafe { msg_send![super(self), sendEvent: event] };
+        }
+    }
+
+    unsafe impl NSObjectProtocol for PanelWindow {}
+);
+
+impl PanelWindow {
+    fn new(mtm: MainThreadMarker, size: (f64, f64)) -> Retained<PanelWindow> {
+        let this = PanelWindow::alloc(mtm).set_ivars(());
+        // SAFETY: NSPanel's designated initialiser, with its own types of arguments
+        unsafe { msg_send![super(this), initWithContentRect: frame(0.0, 0.0, size.0, size.1), styleMask: FLOATING, backing: NSBackingStoreType::Buffered, defer: false] }
+    }
+}
+
+/// A small panel without a title bar that does not make the app active.
+const FLOATING: NSWindowStyleMask = NSWindowStyleMask(NSWindowStyleMask::Borderless.0 | NSWindowStyleMask::NonactivatingPanel.0);
+
+/// What both panels are: floating above other windows, on every desktop, taking the keys only when asked to.
+fn dress(panel: &NSPanel) {
+    panel.setFloatingPanel(true);
+    panel.setLevel(NSFloatingWindowLevel);
+    panel.setCollectionBehavior(NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary | NSWindowCollectionBehavior::IgnoresCycle);
+    panel.setHidesOnDeactivate(false);
+    panel.setBecomesKeyOnlyIfNeeded(true);
+    panel.setOpaque(false);
+    panel.setBackgroundColor(Some(&NSColor::clearColor()));
+    panel.setHasShadow(true);
+}
+
+/// A view of the system's own window material with round corners, as a window's content.
+fn material(mtm: MainThreadMarker, size: (f64, f64), radius: f64) -> Retained<NSVisualEffectView> {
+    let view = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), frame(0.0, 0.0, size.0, size.1));
+    view.setMaterial(NSVisualEffectMaterial::Popover);
+    view.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+    view.setState(NSVisualEffectState::Active);
+    view.setWantsLayer(true);
+    // SAFETY: a view that wants a layer has one; a layer takes a corner radius (a float of the system's size) and a
+    // flag that clips what is in it
+    unsafe {
+        let layer: Option<Retained<AnyObject>> = msg_send![&*view, layer];
+        if let Some(layer) = layer {
+            let _: () = msg_send![&*layer, setCornerRadius: radius];
+            let _: () = msg_send![&*layer, setMasksToBounds: true];
+        }
+    }
+    view
+}
+
+/// A line of text that is not edited.
+fn label(mtm: MainThreadMarker, at: NSRect, font: &NSFont, secondary: bool, lines: isize) -> Retained<NSTextField> {
+    let label = if lines == 1 { NSTextField::labelWithString(&ns(""), mtm) } else { NSTextField::wrappingLabelWithString(&ns(""), mtm) };
+    label.setFrame(at);
+    label.setFont(Some(font));
+    label.setSelectable(false);
+    label.setMaximumNumberOfLines(lines);
+    label.setLineBreakMode(if lines == 1 { NSLineBreakMode::ByTruncatingTail } else { NSLineBreakMode::ByWordWrapping });
+    if secondary {
+        label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    }
+    label
+}
+
+fn button(mtm: MainThreadMarker, title: &str, target: &Controller, action: objc2::runtime::Sel, tag: isize, at: NSRect) -> Retained<NSButton> {
+    let target: &AnyObject = target;
+    // SAFETY: the target is the controller, which lives as long as the app and has a method for every action used
+    let button = unsafe { NSButton::buttonWithTitle_target_action(&ns(title), Some(target), Some(action), mtm) };
+    button.setFrame(at);
+    button.setTag(tag);
+    button
+}
+
+/// The displays, the main one (the one places are counted from) first.
+fn displays(mtm: MainThreadMarker) -> Vec<Rect> {
+    let screens = NSScreen::screens(mtm);
+    (0..screens.count()).map(|i| rect(screens.objectAtIndex(i).frame())).collect()
+}
+
+struct SetupPage {
+    window: Retained<NSWindow>,
+    rows: Vec<SetupRow>,
+}
+
+struct App {
+    mtm: MainThreadMarker,
+    session: Session,
+    controller: Retained<Controller>,
+    panel: Retained<PanelWindow>,
+    title: Retained<NSTextField>,
+    note: Retained<NSTextField>,
+    detail: Retained<NSTextField>,
+    field: Retained<NSTextField>,
+    mic: Retained<NSButton>,
+    menu: Retained<NSPopUpButton>,
+    buttons: [Retained<NSButton>; 2],
+    pill: Retained<NSPanel>,
+    pill_button: Retained<NSButton>,
+    pointer: Retained<NSWindow>,
+    pointer_label: Retained<NSTextField>,
+    setup: Option<SetupPage>,
+    timer: Option<Retained<NSTimer>>,
+    /// what is drawn
+    shown: Option<desksteer::panel::View>,
+    /// where the window was last put: its place of three, and whether as the window (or as the pill)
+    placed: Option<(Corner, bool)>,
+    /// the corner the app put the window at
+    put_at: Option<(f64, f64)>,
+    /// the window was moved and may still be held
+    moving: bool,
+    tap: Option<tap::Tap>,
+    shortcut: Shortcut,
+    shortcut_taken: bool,
+    last_activity: Ms,
+}
+
+impl App {
+    fn build(mtm: MainThreadMarker, session: Session) -> App {
+        let controller = Controller::new(mtm);
+        let (w, h) = SIZE;
+        let panel = PanelWindow::new(mtm, SIZE);
+        dress(&panel);
+        panel.setMovableByWindowBackground(true);
+        panel.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
+        let content = material(mtm, SIZE, 12.0);
+        let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
+        let title = label(mtm, frame(PAD, h - PAD - 18.0, w - 2.0 * PAD - 110.0, 18.0), &NSFont::boldSystemFontOfSize(NSFont::systemFontSize()), false, 1);
+        let note = label(mtm, frame(PAD, 62.0, w - 2.0 * PAD, 52.0), &NSFont::systemFontOfSize(NSFont::systemFontSize()), false, 3);
+        // SAFETY: the weight is a constant of the system
+        let mono = NSFont::monospacedSystemFontOfSize_weight(NSFont::smallSystemFontSize(), unsafe { NSFontWeightRegular });
+        let detail = label(mtm, frame(PAD, 44.0, w - 2.0 * PAD, 16.0), &mono, true, 1);
+        let field = NSTextField::textFieldWithString(&ns(""), mtm);
+        field.setFont(Some(&NSFont::systemFontOfSize(NSFont::systemFontSize())));
+        let target: &AnyObject = &controller;
+        // SAFETY: the controller lives as long as the app and has a `submit:` method
+        unsafe {
+            field.setTarget(Some(target));
+            field.setAction(Some(sel!(submit:)));
+        }
+        if let Some(cell) = field.cell() {
+            cell.setSendsActionOnEndEditing(false); // Return sends the text; leaving the field does not
+            cell.setScrollable(true);
+            cell.setWraps(false);
+        }
+        // the microphone: there, and switched off until voice is
+        let mic = button(mtm, words::VOICE, &controller, sel!(voice:), 0, frame(0.0, 0.0, 32.0, 24.0));
+        if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns("mic"), Some(&ns(words::VOICE))) {
+            mic.setImage(Some(&image));
+            mic.setTitle(&ns(""));
+        }
+        mic.setEnabled(false);
+        mic.setToolTip(Some(&ns(words::VOICE_LATER)));
+        let buttons = [0, 1].map(|i| button(mtm, "", &controller, sel!(press:), i, frame(0.0, 0.0, BUTTON_W, 28.0)));
+        // the menu: the speed, putting the window away, the set-up page, quit. Its first item is what the closed
+        // menu shows.
+        let menu = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), frame(w - PAD - 110.0, h - PAD - 22.0, 110.0, 24.0), true);
+        menu.setFont(Some(&small));
+        let mut entries = vec![(words::SPEED, 0)];
+        entries.extend(SPEEDS.iter().enumerate().map(|(i, speed)| (speed.label(), i as isize + 1)));
+        entries.extend([(words::HIDE, TAG_HIDE), (words::SHOW_SETUP, TAG_SETUP), (words::QUIT, TAG_QUIT)]);
+        for (i, (text, tag)) in entries.iter().enumerate() {
+            menu.addItemWithTitle(&ns(text));
+            if let Some(item) = menu.itemAtIndex(i as isize) {
+                item.setTag(*tag);
+                // SAFETY: as for the buttons
+                unsafe {
+                    item.setTarget(Some(target));
+                    item.setAction(Some(sel!(choose:)));
+                }
+            }
+        }
+        for view in [&**title as &NSView, &note, &detail, &field, &mic, &menu, &buttons[0], &buttons[1]] {
+            content.addSubview(view);
+        }
+        panel.setContentView(Some(&content));
+
+        let pill = NSPanel::initWithContentRect_styleMask_backing_defer(NSPanel::alloc(mtm), frame(0.0, 0.0, PILL.0, PILL.1), FLOATING, NSBackingStoreType::Buffered, false);
+        dress(&pill);
+        let pill_content = material(mtm, PILL, PILL.1 / 2.0);
+        let pill_button = button(mtm, "", &controller, sel!(expand:), 0, frame(0.0, 0.0, PILL.0, PILL.1));
+        pill_button.setBordered(false);
+        pill_button.setFont(Some(&small));
+        pill_content.addSubview(&pill_button);
+        pill.setContentView(Some(&pill_content));
+
+        // the pointer: above everything normal, see-through, and nothing can be clicked on it
+        let style = NSWindowStyleMask::Borderless;
+        // SAFETY: NSWindow's designated initialiser on a window that was just allocated
+        let pointer = unsafe { NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), frame(0.0, 0.0, 240.0, 30.0), style, NSBackingStoreType::Buffered, false) };
+        // SAFETY: the window is kept by the app, not by its own closing
+        unsafe { pointer.setReleasedWhenClosed(false) };
+        pointer.setLevel(NSStatusWindowLevel);
+        pointer.setCollectionBehavior(NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::Stationary | NSWindowCollectionBehavior::IgnoresCycle);
+        pointer.setIgnoresMouseEvents(true);
+        pointer.setOpaque(false);
+        pointer.setBackgroundColor(Some(&NSColor::clearColor()));
+        pointer.setHasShadow(true);
+        let pointer_content = material(mtm, (240.0, 30.0), 8.0);
+        pointer_content.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable);
+        let pointer_label = label(mtm, frame(10.0, 6.0, 220.0, 18.0), &NSFont::boldSystemFontOfSize(NSFont::systemFontSize()), false, 1);
+        pointer_content.addSubview(&pointer_label);
+        pointer.setContentView(Some(&pointer_content));
+
+        let shortcut = session.settings().as_ref().map(|s| s.shortcut.clone()).unwrap_or_default();
+        App {
+            mtm,
+            session,
+            controller,
+            panel,
+            title,
+            note,
+            detail,
+            field,
+            mic,
+            menu,
+            buttons,
+            pill,
+            pill_button,
+            pointer,
+            pointer_label,
+            setup: None,
+            timer: None,
+            shown: None,
+            placed: None,
+            put_at: None,
+            moving: false,
+            tap: None,
+            shortcut,
+            shortcut_taken: false,
+            last_activity: 0,
+        }
+    }
+
+    /// The first things after the windows exist: the shortcut, the watch on the mouse and the keys, the first
+    /// drawing, and the set-up page if something is to be set.
+    fn launch(&mut self) {
+        self.shortcut_taken = hotkey::register(self.shortcut.key_code(), self.shortcut.hot_key_modifiers(), || with_app(|app| app.intent(Input::ToggleWindow)));
+        self.watch();
+        self.look();
+        if self.session.settings().is_err() || self.tap.is_none() || !self.shortcut_taken {
+            self.show_setup();
+        }
+    }
+
+    /// Watch the mouse and the keys if the person allows it.
+    fn watch(&mut self) {
+        if self.tap.is_none() {
+            self.tap = tap::start(|key, x, y, source_pid| with_app(|app| app.input_seen(key, x, y, source_pid)));
+            self.session.tells_input_apart(self.tap.is_some());
+        }
+    }
+
+    fn intent(&mut self, input: Input) {
+        let view = self.session.intent(self.session.now(), input);
+        self.render(view);
+        self.schedule();
+    }
+
+    /// Take in what the task reported, and let time pass.
+    fn look(&mut self) {
+        let view = self.session.poll(self.session.now());
+        self.render(view);
+        if self.setup.as_ref().is_some_and(|page| page.window.isVisible() && page.rows != self.session.setup(Some(self.tap.is_some()))) {
+            self.fill_setup();
+        }
+        self.schedule();
+    }
+
+    fn tick(&mut self) {
+        self.timer = None;
+        if self.moving && NSEvent::pressedMouseButtons() == 0 {
+            self.moving = false;
+            self.dropped();
+        }
+        self.look();
+    }
+
+    /// One timer, for whatever is due first.
+    fn schedule(&mut self) {
+        if let Some(timer) = self.timer.take() {
+            timer.invalidate();
+        }
+        let now = self.session.now();
+        let Some(due) = [self.session.deadline(), self.moving.then_some(now + DROP_CHECK)].into_iter().flatten().min() else { return };
+        let wait = due.saturating_sub(now).max(1) as f64 / 1000.0;
+        let target: &AnyObject = &self.controller;
+        // SAFETY: the controller lives as long as the app and has a `tick:` method that takes the timer; the mode is
+        // a constant of the system. The timer also runs while a menu is open or the window is dragged.
+        unsafe {
+            let timer = NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(wait, target, sel!(tick:), None, false);
+            NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+            self.timer = Some(timer);
+        }
+    }
+
+    /// Return in the text field.
+    fn submit(&mut self) {
+        let text = self.field.stringValue().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        self.field.setStringValue(&ns(""));
+        // the keys go back to the app the task works in: the window lets go of them and stays in sight
+        self.panel.makeFirstResponder(None);
+        self.panel.orderOut(None);
+        self.panel.orderFrontRegardless();
+        self.intent(Input::Submit(text));
+    }
+
+    fn esc(&mut self) {
+        let field_has_text = !self.field.stringValue().to_string().is_empty();
+        self.intent(Input::Esc { field_has_text });
+    }
+
+    /// One of the two buttons at the bottom.
+    fn press(&mut self, tag: isize) {
+        let press = self.shown.as_ref().and_then(|view| view.buttons.get(usize::try_from(tag).ok()?)).filter(|b| b.enabled).map(|b| b.press);
+        let input = match press {
+            Some(Press::Stop) => Input::Stop,
+            Some(Press::Approve) => Input::Approve,
+            Some(Press::Dismiss) => Input::Dismiss,
+            Some(Press::Continue) => Input::Continue,
+            Some(Press::Skip) => Input::Skip,
+            None => return,
+        };
+        self.intent(input);
+    }
+
+    /// The window was moved: by the person (it may still be held) or by the app itself.
+    fn moved(&mut self) {
+        self.moving = true;
+        self.schedule();
+    }
+
+    /// The window was let go: it snaps to the nearest of its three places on the display it is on.
+    fn dropped(&mut self) {
+        let window = rect(self.panel.frame());
+        if self.put_at.is_some_and(|(x, y)| (x - window.x).abs() < 1.0 && (y - window.y).abs() < 1.0) {
+            return; // it is where the app put it: the app moved it, not the person
+        }
+        let Some(display) = display_of(window, &displays(self.mtm)) else { return };
+        let (x, screen_w) = drop_place(window, display);
+        self.placed = None;
+        self.shown = None;
+        self.intent(Input::Drag { x, screen_w });
+    }
+
+    /// An input event somewhere on the desktop.
+    fn input_seen(&mut self, key: bool, x: f64, y: f64, source_pid: i64) {
+        if !self.shown.as_ref().is_some_and(|view| view.busy) {
+            return; // nothing runs that could be paused
+        }
+        let now = self.session.now();
+        if now < self.last_activity + ACTIVITY_EVERY {
+            return;
+        }
+        let main_h = displays(self.mtm).first().map_or(0.0, |d| d.h);
+        let what = if key {
+            Happened::Key
+        } else {
+            let (x, y) = point_from_top(x, y, main_h);
+            Happened::Mouse { x, y }
+        };
+        let mut own = Vec::new();
+        let mut own_has_keys = self.panel.isKeyWindow();
+        for window in [Some(&**self.panel as &NSWindow), Some(&**self.pill), self.setup.as_ref().map(|page| &*page.window)].into_iter().flatten() {
+            if window.isVisible() {
+                own.push(rect(window.frame()));
+            }
+            own_has_keys |= window.isKeyWindow();
+        }
+        if is_the_persons(what, source_pid, &own, own_has_keys) {
+            self.last_activity = now;
+            self.intent(Input::Activity);
+        }
+    }
+
+    /// Draw the view. Nothing is touched when it is what is drawn already.
+    fn render(&mut self, view: View) {
+        if let Some(text) = &view.draft {
+            self.field.setStringValue(&ns(text));
+        }
+        let view = view.panel;
+        if self.shown.as_ref() == Some(&view) {
+            return;
+        }
+        // the display the window is on (as the window or as the pill), without its menu bar and Dock; else the main one
+        let home: &NSWindow = if self.pill.isVisible() { &self.pill } else { &self.panel };
+        let visible = home.screen().or_else(|| NSScreen::screens(self.mtm).firstObject()).map(|s| rect(s.visibleFrame()));
+        if view.visible {
+            self.pill.orderOut(None);
+            self.title.setStringValue(&ns(&view.title));
+            self.note.setStringValue(&ns(&view.note));
+            self.detail.setStringValue(&ns(view.detail.as_deref().unwrap_or("")));
+            let voice = view.mode == Mode::Voice;
+            // nothing listens yet: the field does not say that it does
+            self.field.setPlaceholderString(Some(&ns(if voice { words::VOICE_LATER } else { view.placeholder })));
+            self.mic.setState(if voice { NSControlStateValueOn } else { NSControlStateValueOff });
+            if let Some(first) = self.menu.itemAtIndex(0) {
+                first.setTitle(&ns(view.speed.label()));
+            }
+            for (i, speed) in SPEEDS.iter().enumerate() {
+                if let Some(item) = self.menu.itemAtIndex(i as isize + 1) {
+                    item.setState(if *speed == view.speed { NSControlStateValueOn } else { NSControlStateValueOff });
+                }
+            }
+            // the bottom row: the text field, the microphone, then the buttons of this moment at the right
+            let shown = view.buttons.len().min(2);
+            let mut right = SIZE.0 - PAD;
+            for (i, button) in self.buttons.iter().enumerate() {
+                // the last button of the view is the one at the right edge
+                match view.buttons.get(i) {
+                    Some(b) if i < shown => {
+                        let x = SIZE.0 - PAD - (shown - i) as f64 * BUTTON_W - (shown - 1 - i) as f64 * 8.0;
+                        button.setFrame(frame(x, 10.0, BUTTON_W, 28.0));
+                        button.setTitle(&ns(b.label));
+                        button.setEnabled(b.enabled);
+                        button.setHidden(false);
+                        right = right.min(x - 8.0);
+                    }
+                    _ => button.setHidden(true),
+                }
+            }
+            self.mic.setFrame(frame(right - 32.0, 12.0, 32.0, 24.0));
+            self.field.setFrame(frame(PAD, 12.0, right - 32.0 - 8.0 - PAD, 24.0));
+            if self.placed != Some((view.corner, true)) {
+                if let Some(visible) = visible {
+                    let (x, y) = panel_place(view.corner, SIZE, visible);
+                    self.put_at = Some((x, y));
+                    self.panel.setFrameOrigin(NSPoint::new(x, y));
+                    self.placed = Some((view.corner, true));
+                }
+            }
+            if !self.panel.isVisible() {
+                self.panel.orderFrontRegardless();
+            }
+        } else {
+            // put away: a pill where the window was, with the state in one word
+            self.panel.orderOut(None);
+            self.pill_button.setTitle(&ns(&view.title));
+            if self.placed != Some((view.corner, false)) {
+                if let Some(visible) = visible {
+                    let (x, y) = panel_place(view.corner, PILL, visible);
+                    self.pill.setFrameOrigin(NSPoint::new(x, y));
+                    self.placed = Some((view.corner, false));
+                }
+            }
+            self.pill.orderFrontRegardless();
+        }
+        match &view.pointer {
+            Some(pointer) => {
+                let all = displays(self.mtm);
+                let target = from_driver(pointer.frame, all.first().map_or(0.0, |d| d.h));
+                // measured with an arrow in it, placed, then worded for the side it is on
+                self.pointer_label.setStringValue(&ns(&format!("\u{2190} {}", pointer.note)));
+                self.pointer_label.sizeToFit();
+                let text = self.pointer_label.frame().size;
+                let size = (text.width + 20.0, text.height + 12.0);
+                let ((x, y), side) = pointer_place(target, size, &all);
+                let words = match side {
+                    Side::Right => format!("\u{2190} {}", pointer.note),
+                    Side::Left => format!("{} \u{2192}", pointer.note),
+                    Side::Below => format!("\u{2191} {}", pointer.note),
+                    Side::Above => format!("\u{2193} {}", pointer.note),
+                };
+                self.pointer_label.setStringValue(&ns(&words));
+                self.pointer_label.setFrame(frame(10.0, 6.0, text.width, text.height));
+                self.pointer.setFrame_display(frame(x, y, size.0, size.1), true);
+                self.pointer.orderFrontRegardless();
+            }
+            None => self.pointer.orderOut(None),
+        }
+        self.shown = Some(view);
+    }
+
+    /// The set-up page: made when it is first asked for, filled every time.
+    fn show_setup(&mut self) {
+        if self.setup.is_none() {
+            let style = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable;
+            // SAFETY: as for the pointer's window
+            let window = unsafe { NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(self.mtm), frame(0.0, 0.0, SETUP_W, 300.0), style, NSBackingStoreType::Buffered, false) };
+            unsafe { window.setReleasedWhenClosed(false) };
+            window.setTitle(&ns(words::SETUP_TITLE));
+            self.setup = Some(SetupPage { window, rows: Vec::new() });
+        }
+        self.fill_setup();
+        if let Some(page) = &self.setup {
+            page.window.center();
+            // an ordinary window of an app without a Dock icon comes to the front only if the app is made active
+            #[allow(deprecated)]
+            NSApplication::sharedApplication(self.mtm).activateIgnoringOtherApps(true);
+            page.window.makeKeyAndOrderFront(None);
+        }
+    }
+
+    fn fill_setup(&mut self) {
+        let rows = self.session.setup(Some(self.tap.is_some()));
+        let Some(page) = self.setup.as_mut() else { return };
+        let (mtm, w) = (self.mtm, SETUP_W);
+        let h = 70.0 + rows.len() as f64 * ROW_H + 80.0;
+        let content = NSView::initWithFrame(NSView::alloc(mtm), frame(0.0, 0.0, w, h));
+        let plain = NSFont::systemFontOfSize(NSFont::systemFontSize());
+        let bold = NSFont::boldSystemFontOfSize(NSFont::systemFontSize());
+        let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
+        let text = |at: NSRect, font: &NSFont, secondary: bool, lines: isize, words: &str| {
+            let label = label(mtm, at, font, secondary, lines);
+            label.setStringValue(&ns(words));
+            content.addSubview(&label);
+        };
+        text(frame(20.0, h - 56.0, w - 40.0, 36.0), &plain, false, 2, words::SETUP_INTRO);
+        for (i, row) in rows.iter().enumerate() {
+            let y = h - 70.0 - (i as f64 + 1.0) * ROW_H;
+            text(frame(20.0, y + 30.0, 150.0, 18.0), &bold, false, 1, row.name);
+            text(frame(20.0, y, 420.0, 30.0), &small, true, 2, &row.note);
+            text(frame(450.0, y + 30.0, 90.0, 18.0), &plain, !row.open, 1, &row.state);
+            if row.pane.is_some() {
+                content.addSubview(&button(mtm, words::OPEN_SETTINGS, &self.controller, sel!(openPane:), i as isize, frame(w - 20.0 - 170.0, y + 22.0, 170.0, 28.0)));
+            }
+        }
+        let keys = self.shortcut.label();
+        let line = if self.shortcut_taken { words::shortcut(&keys) } else { words::shortcut_taken(&keys) };
+        text(frame(20.0, 16.0, w - 40.0 - 140.0, 36.0), &small, true, 2, &line);
+        content.addSubview(&button(mtm, words::CHECK_AGAIN, &self.controller, sel!(checkAgain:), 0, frame(w - 20.0 - 130.0, 20.0, 130.0, 28.0)));
+        page.window.setContentSize(NSSize::new(w, h));
+        page.window.setContentView(Some(&content));
+        page.rows = rows;
+    }
+
+    /// The button of a line of the set-up page: the page of System Settings where the person can change it.
+    fn open_pane(&mut self, tag: isize) {
+        let pane = self.setup.as_ref().and_then(|page| page.rows.get(usize::try_from(tag).ok()?)).and_then(|row| row.pane);
+        if let Some(url) = pane.and_then(|pane| NSURL::URLWithString(&ns(pane.url()))) {
+            NSWorkspace::sharedWorkspace().openURL(&url);
+        }
+    }
+
+    /// Look at everything again: the settings file, the watch on the mouse and the keys, and (through the Driver,
+    /// which this starts) what the Driver may do.
+    fn check_again(&mut self) {
+        let view = self.session.reload(self.session.now());
+        self.render(view);
+        self.watch();
+        self.session.check_permissions();
+        self.fill_setup();
+        self.schedule();
+    }
+}
+
+/// Stop the task, close the Driver, and leave.
+fn quit() {
+    let app = APP.with(|cell| cell.try_borrow_mut().ok().and_then(|mut app| app.take()));
+    let Some(app) = app else { return };
+    let mtm = app.mtm;
+    drop(app); // the session stops its task and waits for its worker
+    NSApplication::sharedApplication(mtm).terminate(None);
+}
+
+fn main() {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(mtm);
+    // no Dock icon, no menu bar of its own: the window is all there is
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    let state = App::build(mtm, Session::new(Env::of_this_machine()));
+    APP.with(|cell| *cell.borrow_mut() = Some(state));
+    with_app(App::launch);
+    app.run();
+}
