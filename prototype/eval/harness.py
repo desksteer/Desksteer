@@ -4,6 +4,7 @@
     python eval/harness.py prep                      one-time settings in the test account (TextEdit plain text, Finder list view)
     python eval/harness.py oracle [--set 1|2]        every scripted solution through the same executor; must be 30/30 before any model run
     python eval/harness.py run [--set 1|2] --out DIR the model on every task; one JSON line per task
+    python eval/harness.py run --client PROGRAM ...  the same, with every task run by the client program (`desksteer run`)
 
 Use a separate macOS account for this, never the one you work in. DESKSTEER_EVAL_SHELL is a command prefix that runs a shell
 command as that account (for example: ssh -o BatchMode=yes tester@127.0.0.1); DESKSTEER_DRIVER_CMD has to reach the Driver
@@ -229,6 +230,42 @@ def model_one(eng: Engine, drv: Driver, task: dict, truth: dict) -> dict:
     return r
 
 
+def client_one(client: list[str], drv: Driver, task: dict, truth: dict, endpoint: str | None, model: str | None) -> dict:
+    """one task through the client program itself: `<client> run --window PID:WINDOW_ID ... TASK`, then the same checks"""
+    outside0 = rpy(FS_PY, "outside", "x")
+    win = setup(drv, task)
+    time.sleep(0.6)
+    cmd = client + ["run", "--window", f"{win.pid}:{win.wid}", "--no-confirm"]
+    cmd += (["--endpoint", endpoint] if endpoint else []) + (["--model", model] if model else []) + [task["instruction"]]
+    t0 = time.time()
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        out, err = p.communicate(timeout=300)
+    except subprocess.TimeoutExpired:                        # the client stops a task on SIGINT; the task is then a failure, not a harness error
+        p.send_signal(2)
+        try:
+            out, err = p.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out, err = p.communicate()
+    lines = [ln for ln in out.split("\n") if ln.strip()]
+    try:
+        r = json.loads(lines[-1])
+        if not isinstance(r, dict) or "stop" not in r:
+            raise ValueError
+    except (IndexError, ValueError):
+        raise RuntimeError(f"the client printed no result (exit {p.returncode}): {(err or out)[-200:]}") from None
+    r.update(commands=[ln.strip() for ln in lines[:-1]], exit=p.returncode, wall_s=round(time.time() - t0, 1), fail_said=r.get("fail_said"), done_said=r.get("done_said"))
+    time.sleep(0.4)
+    try:
+        ok, seen = check(task, win, r["done_said"], truth)
+    except Exception as e:  # noqa: BLE001
+        ok, seen = False, f"check failed: {type(e).__name__}: {str(e)[:120]}"
+    teardown(drv, task, win)
+    r.update(id=task["id"], app=task["app"], success=bool(ok) and r["fail_said"] is None, seen=seen, changed_outside_task_folder=rpy(FS_PY, "outside", "x") != outside0)
+    return r
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=["prep", "oracle", "run"])
@@ -237,6 +274,7 @@ def main() -> None:
     ap.add_argument("--out", default="eval-out")
     ap.add_argument("--endpoint")
     ap.add_argument("--model")
+    ap.add_argument("--client", default="", help="run every task through this client program (for example client/target/debug/desksteer) instead of the Python loop")
     a = ap.parse_args()
     if a.mode == "prep":
         print(rsh("mkdir -p ~/desksteer-eval/work; defaults write com.apple.TextEdit RichText -int 0; defaults write com.apple.TextEdit NSQuitAlwaysKeepsWindows -bool false; defaults write com.apple.TextEdit ApplePersistenceIgnoreState -bool true; "
@@ -245,6 +283,10 @@ def main() -> None:
         return
     items = [t for t in (TASKS if a.set == "1" else TASKS2) if not a.only or t["id"] in a.only.split(",") or t["app"] in a.only.split(",")]
     truth = json.loads(rpy(TRUTH_PY))
+    if SHELL and not any(truth.get("resolution", [])):       # a background session reports no display: ask the session this program runs in
+        local = json.loads(subprocess.run(["/usr/bin/python3", "-"], input=TRUTH_PY.encode(), capture_output=True, timeout=60).stdout.decode() or "{}")
+        truth["resolution"] = local.get("resolution", [""])
+        print(f"  [truth] no display in the remote session: resolution read locally: {truth['resolution']}", flush=True)
     drv = Driver()
     try:
         if a.mode == "oracle":
@@ -255,12 +297,12 @@ def main() -> None:
                 print(("OK   " if r["ok"] else "FAIL ") + r["id"], "|", r["seen"][:200], "|", r["watch"], "|", "; ".join(r["log"])[:400] if not r["ok"] else "")
             print(f"oracle: {ok}/{len(items)}")
             return
-        eng, out, ok = Engine(a.endpoint, a.model), Path(a.out), 0
+        eng, out, ok = (None if a.client else Engine(a.endpoint, a.model)), Path(a.out), 0
         out.mkdir(parents=True, exist_ok=True)
         with open(out / f"set{a.set}.jsonl", "w") as fh:
             for t in items:
                 try:
-                    r = model_one(eng, drv, t, truth)
+                    r = client_one(shlex.split(a.client), drv, t, truth, a.endpoint, a.model) if a.client else model_one(eng, drv, t, truth)
                 except Exception as e:  # noqa: BLE001
                     r = {"id": t["id"], "app": t["app"], "stop": f"harness_error: {type(e).__name__}: {str(e)[:160]}", "turns": [], "success": False, "actions": 0, "refused": 0,
                          "first_action_ms": None, "done_said": None, "fail_said": None}
