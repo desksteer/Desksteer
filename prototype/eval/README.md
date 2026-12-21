@@ -38,6 +38,7 @@ python3 eval/harness.py run --set 1 --out out/ --client ../client/target/debug/d
 The client program was run on both sets through `--client`, with an untrained Qwen4-35B-A3B served by vLLM on one GPU, in a test account switched out to the background. One run per task.
 
 - Set 1: 29 of 30. Set 2: 28 of 30.
+- Per-task records: [`results/2026-12-first-run/`](results/2026-12-first-run) (one line per task: `id`, `success` from the task's check, `stop` = how the run ended (`done`: the model wrote `done`; `turns`: it ran out of turns), `turns`).
 - Missed: `text-6` and `htext-6` (add a last line and save: the file already ended with a line break and the model added another, which leaves an empty line), and `hfind-1` (make a new folder: the folder was made, then a second one; see the first issue below).
 
 Known issues from that run:
