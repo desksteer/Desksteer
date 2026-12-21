@@ -5,7 +5,8 @@
 //!
 //! This crate is a port of the Python prototype in `prototype/desksteer/`, module by module:
 //! [`engine`] (the model endpoint), [`grammar`] (the command language and the prompts), [`driver`] (the desktop),
-//! [`policy`] (what is refused), [`agent_loop`] (the turn loop) and [`cli`] (the command line).
+//! [`policy`] (what is refused), [`compare`] (what is different since the start of the task), [`agent_loop`] (the
+//! turn loop) and [`cli`] (the command line).
 //! [`json`] and [`text`] hold what the prototype gets from Python itself.
 //!
 //! The rest has no counterpart in the prototype. [`panel`] is the logic of the floating window, as a state machine
@@ -16,6 +17,7 @@
 
 pub mod agent_loop;
 pub mod cli;
+pub mod compare;
 pub mod driver;
 pub mod engine;
 pub mod grammar;

@@ -6,8 +6,9 @@
 Writes, next to this file and one level up:
 
     ../grammar.rs        the table of lines and what the prototype's parser makes of them
-    expected.json        prompts, a request body, element rows, policy answers, and the records of the scenarios in
-                         scenarios.json as the prototype's loop produces them
+    expected.json        prompts, a request body, element rows, policy answers, the comparisons with the start of a
+                         task (COMPARE), and the records of the scenarios in scenarios.json as the prototype's loop
+                         produces them
 
 In scenarios.json, {serial} and {uuid} in a task or a reply stand for the invented identifiers of fake_driver.MACHINE,
 and {password} for the invented value of the fake window's password field. The script stops when a request to the model
@@ -36,7 +37,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "..", "..", "prototype")))
 sys.path.insert(0, HERE)
 
-from desksteer import driver, engine, grammar, loop, policy  # noqa: E402
+from desksteer import compare, driver, engine, grammar, loop, policy  # noqa: E402
 from desksteer import __main__ as cli  # noqa: E402
 from fake_driver import MACHINE, NEW_PASSWORD, PASSWORD, PASSWORDS, Fake  # noqa: E402
 
@@ -70,6 +71,10 @@ LINES = [
     # done
     "done", 'done "all set"', "done all set", "finish", 'finish "ok"', "FINISH", "done()", 'done("ok")', "DONE", "Done.", "done.", 'done "unclosed',
     "done ''", "done “ok”", 'done "a\\nb"', "done 15", "done:", "done ",
+    # fail
+    "fail", 'fail "the file is gone"', "fail the file is gone", 'fail("no such button")', "fail()", "FAIL", "Fail.", "fail.", 'fail "unclosed', "fail ''",
+    "fail “no”", 'fail "a\\nb"', "fail:", "fail ", "failed to click", "failing", '`fail "x"`', '- fail "x"', 'fail "' + "é" * 230 + '"', "fail " + "long " * 60,
+    'fail "say \\"no\\""', "fail \"mixed'", 'fail ""x""', "<function=fail>", "<function=FAIL>x", "<function=failure>", "thought</think> fail",
     # list markers, thinking, tool-call openers
     "1. click 10 20", '2) type "x"', "- press enter", "* wait 10", "• done", "12.click 1 2", "-click 1 2", "1.  click 1 2", "1.\tclick 1 2",
     "- - click 1 2", "١. click 1 2", "10) done", "<think>hmm</think>click 1 2", "thought</think> done", "a</think>b</think>wait 5",
@@ -114,6 +119,10 @@ TOOLCALLS = [
     ["done", ""],
     ["finish", "<parameter=summary>all good</parameter>"],
     ["Done", "<parameter=summary>", "two", "lines", "</parameter>"],
+    ["fail", ""],
+    ["fail", "<parameter=reason>", "not possible", "</parameter>"],
+    ["FAIL", "<parameter=reason>the list has no such file</parameter><parameter=other>x</parameter>"],
+    ["fail", "<parameter=reason>" + "ü" * 230 + "</parameter>"],
     ["open", "<parameter=app>Notes</parameter>"],
     ["", ""],
 ]
@@ -308,7 +317,7 @@ def run_scenario(sc):
         "prompts": [json.loads(b)["messages"][1]["content"][-1]["text"] for b in eng.bodies],
         "calls": fake.log,
         "turns": [{**norm(t), "cmds": [norm(c) for c in t.get("cmds", [])]} for t in out["turns"]],
-        "result": {k: out[k] for k in ("stop", "n_turns", "actions", "refused", "done_said")},
+        "result": {k: out[k] for k in ("stop", "n_turns", "actions", "refused", "done_said", "fail_said")},
         **({"clock": sorted(k for k in ("waited_ms", "held_ms") if k in out)} if "hold" in sc else {}),
         "drops": eng.drops,
         **({"asked": asked} if "window" in sc else {}),      # the older scenarios keep their record as it was
@@ -464,6 +473,164 @@ def machine_facts():
     return [[t, list(driver.parse_machine_ids(t))] for t in texts]
 
 
+def shown(tree, elements=()):
+    """one read of a window: its tree and its listed elements, written by hand (no Driver, nothing is read)"""
+    return [tree, list(elements)]
+
+
+def file_list(names, title="Reports"):
+    """a file list as a tree: a side bar, one row per file (a cell with the name in a text field, a cell with the kind), the menu bar"""
+    rows, els, i = [], [], 6
+    for n in names:
+        rows += ["      - [%d] AXRow" % i, "        - [%d] AXCell" % (i + 1), '          - [%d] AXTextField = "%s"' % (i + 2, n), "        - [%d] AXCell" % (i + 3),
+                 '          - AXStaticText = "Plain Text Document"']
+        els.append({"element_index": i + 2, "role": "AXTextField", "value": n})
+        i += 4
+    head = ('- [0] AXWindow "%s"\n  - [1] AXSplitGroup\n    - [2] AXOutline "sidebar"\n      - [3] AXRow\n        - [4] AXCell\n          - AXStaticText = "Desktop"\n'
+            '    - [5] AXOutline "list view"\n' % title)
+    return shown(head + "".join(r + "\n" for r in rows) + '  - [90] AXMenuBar\n    - [91] AXMenuBarItem "File"\n', els)
+
+
+def document(value, title="note.txt"):
+    """a document window: one text area. The tree breaks a value at its line breaks; the listed element has all of it"""
+    return shown('- [0] AXWindow "%s"\n  - [1] AXScrollArea\n    - [2] AXTextArea = "%s"\n' % (title, value), [{"element_index": 2, "role": "AXTextArea", "value": value}])
+
+
+def form(password, pin):
+    return shown('- [0] AXWindow "Sign in"\n  - [1] AXTextField "Password" = "%s"\n  - AXSecureTextField "PIN" = "%s"\n' % (password, pin),
+                 [{"element_index": 1, "role": "AXTextField", "subrole": "AXSecureTextField", "title": "Password", "value": password}])
+
+
+THREE = ["part1.tmp", "part2.tmp", "whole.txt"]
+CALC = [{"element_index": 1, "role": "AXButton", "label": "7"}]
+# Reads of one window in one task, in order, and the line the model gets with each ("" at the first read of a view).
+# (name, strings that are hidden everywhere, [(read, line) or (read, line, the hidden strings from this read on)]).
+# Every value here is invented.
+COMPARE = [
+    ("files", (), [
+        (file_list(THREE), ""),
+        (file_list(THREE), "Since the start of the task: no change in the window's elements"),
+        (file_list(["whole.txt"]), 'Since the start of the task: no longer shown: row "part1.tmp", row "part2.tmp"'),
+        (file_list([]), 'Since the start of the task: no longer shown: row "part1.tmp", row "part2.tmp", row "whole.txt"'),
+        (file_list(THREE + ["\u672a\u547d\u540d\u6587\u4ef6\u5939"]), 'Since the start of the task: newly shown: row "\u672a\u547d\u540d\u6587\u4ef6\u5939"'),
+        (file_list(THREE + ["whole.txt"]), 'Since the start of the task: newly shown: row "whole.txt"'),
+        (file_list(["part1.tmp", "whole.txt", "copy.txt"]), 'Since the start of the task: no longer shown: row "part2.tmp"; newly shown: row "copy.txt"'),
+    ]),
+    ("more than eight", (), [
+        (file_list(["f%d.txt" % i for i in range(12)]), ""),
+        (file_list([]), "Since the start of the task: no longer shown: " + ", ".join('row "f%d.txt"' % i for i in range(8)) + ", and 4 more"),
+        (file_list(["f%d.txt" % i for i in range(3, 12)]), 'Since the start of the task: no longer shown: row "f0.txt", row "f1.txt", row "f2.txt"'),
+    ]),
+    ("a folder inside the folder", (), [
+        (file_list(["rules.txt"]), ""),
+        (file_list(["spam.txt"], "inbox"), ""),
+        (file_list(["spam.txt"], "inbox"), 'Since "inbox" was first shown in this task: no change in the window\'s elements'),
+        (file_list([], "inbox"), 'Since "inbox" was first shown in this task: no longer shown: row "spam.txt"'),
+        (file_list(["rules.txt", "new.txt"]), 'Since the start of the task: newly shown: row "new.txt"'),
+        (file_list([], "a very long window title that goes on and on and on"), ""),
+        (file_list(["x"], "a very long window title that goes on and on and on"),
+         'Since "a very long window title that goes on an" was first shown in this task: newly shown: row "x"'),
+    ]),
+    ("a text area", (), [
+        (document("Hello Mia,\nThe printer is fixed.\n"), ""),
+        (document("Hello Mia,\nThe printer is fixed.\n\nThanks, Omar"),
+         'Since the start of the task: changed: textarea: "Hello Mia,\\nThe printer is fixed.\\n" -> "Hello Mia,\\nThe printer is fixed.\\n\\nThanks, Omar"'),
+        (document('say "hi" in C:\\tmp'), 'Since the start of the task: changed: textarea: "Hello Mia,\\nThe printer is fixed.\\n" -> "say \'hi\' in C:\\\\tmp"'),
+        (document(""), 'Since the start of the task: no longer shown: textarea "Hello Mia,\\nThe printer is fixed.\\n"'),
+    ]),
+    ("a long value", (), [
+        (document("x" * 300), ""),
+        (document("x" * 300 + "\nlast line"), 'Since the start of the task: changed: textarea: "%s ... %s" -> "%s ... %s\\nlast line"' % ("x" * 80, "x" * 70, "x" * 80, "x" * 59)),
+        (document("\u00e9" * 160), 'Since the start of the task: changed: textarea: "%s ... %s" -> "%s"' % ("x" * 80, "x" * 70, "\u00e9" * 160)),
+        (document("\u00e9" * 161), 'Since the start of the task: changed: textarea: "%s ... %s" -> "%s ... %s"' % ("x" * 80, "x" * 70, "\u00e9" * 80, "\u00e9" * 70)),
+    ]),
+    ("a calculator", (), [
+        (shown('- [0] AXWindow "Calculator"\n  - AXStaticText = "0"\n  - [1] AXButton "7"\n', CALC), ""),
+        (shown('- [0] AXWindow "Calculator"\n  - AXStaticText = "84+3"\n  - AXStaticText = "87"\n  - [1] AXButton "7"\n', CALC),
+         'Since the start of the task: no longer shown: text "0"; newly shown: text "84+3", text "87"'),
+    ]),
+    ("controls", (), [
+        (shown('- [0] AXWindow "w"\n  - [1] AXCheckBox "Notify me" = "0"\n  - AXCheckBox "On" = "0"\n  - AXCheckBox "On" = "0"\n  - [2] AXSlider (Volume) = "3"\n  - [3] AXPopUpButton = "Small"\n',
+               [{"element_index": 1, "role": "AXCheckBox", "label": "Notify me", "value": "0"}, {"element_index": 2, "role": "AXSlider", "description": "Volume", "value": 3},
+                {"element_index": 3, "role": "AXPopUpButton", "value": "Small"}]), ""),
+        # a named control with another value is a change; a value that is a number reads the same; two controls of one name are not paired
+        (shown('- [0] AXWindow "w"\n  - [1] AXCheckBox "Notify me" = "1"\n  - AXCheckBox "On" = "1"\n  - AXCheckBox "On" = "1"\n  - [2] AXSlider (Volume) = "7"\n  - [3] AXPopUpButton = "Large"\n',
+               [{"element_index": 1, "role": "AXCheckBox", "label": "Notify me", "value": 1}, {"element_index": 2, "role": "AXSlider", "description": "Volume", "value": 7.5},
+                {"element_index": 3, "role": "AXPopUpButton", "value": "Large"}]),
+         'Since the start of the task: no longer shown: checkbox "On" = "0", checkbox "On" = "0"; newly shown: checkbox "On" = "1", checkbox "On" = "1"; '
+         'changed: checkbox "Notify me": "0" -> "1", slider "Volume": "3" -> "7.5", popup: "Small" -> "Large"'),
+    ]),
+    ("names", (), [
+        # a name with a left-to-right mark and spaces around it, a name that is its value, a quote in a name, a group with a description, a row named by a cell's text
+        (shown('- [0] AXWindow "Mail \\"draft\\""\n  - [1] AXButton "Send"\n  - [2] AXStaticText "Total" = "Total"\n  - [3] AXGroup (toolbar)\n    - [4] AXButton "Bold"\n'
+               '  - [5] AXRow\n    - [6] AXCell\n      - AXImage\n      - AXStaticText = "Inbox"\n    - AXStaticText = "12"\n',
+               [{"element_index": 1, "role": "AXButton", "title": " \u200eSend\u200e ", "value": None}, {"element_index": 2, "role": "AXStaticText", "title": "Total", "value": "Total"},
+                {"element_index": 4, "role": "AXButton", "title": "Bold"}]), ""),
+        (shown('- [0] AXWindow "Mail \\"draft\\""\n  - [1] AXButton "Send"\n  - [3] AXGroup (toolbar)\n  - [5] AXRow\n    - [6] AXCell\n      - AXImage\n      - AXStaticText = "Inbox"\n    - AXStaticText = "13"\n'
+               '  - [7] AXButton "Say \\"hi\\""\n',
+               [{"element_index": 1, "role": "AXButton", "title": "Send"}, {"element_index": 7, "role": "AXButton", "title": 'Say "hi"'}]),
+         'Since the start of the task: no longer shown: text "Total", button "Bold", text "12"; newly shown: text "13", button "Say \'hi\'"'),
+    ]),
+    ("serial numbers and passwords", ("INVENTED0003",), [
+        (shown('- [0] AXWindow "About"\n  - [1] AXStaticText "Serial number" = "INVENTED0001"\n  - [2] AXStaticText "\u5e8f\u5217\u53f7" = "INVENTED0002"\n  - AXStaticText "SERIAL" = "INVENTED0004"\n',
+               [{"element_index": 1, "role": "AXStaticText", "label": "Serial number", "value": "INVENTED0001"},
+                {"element_index": 2, "role": "AXStaticText", "label": "\u5e8f\u5217\u53f7", "value": "INVENTED0002"}]), ""),
+        (shown('- [0] AXWindow "About"\n  - [1] AXStaticText "Serial number" = "INVENTED0009"\n  - AXStaticText "Unit" = "INVENTED0003"\n',
+               [{"element_index": 1, "role": "AXStaticText", "label": "Serial number", "value": "INVENTED0009"}]),
+         'Since the start of the task: no longer shown: text "\u5e8f\u5217\u53f7" = "[hidden]", text "SERIAL" = "[hidden]"; newly shown: text "Unit" = "[hidden]"'),
+        (form("", ""), ""),
+        (form("invented-one", "4321"), 'Since "Sign in" was first shown in this task: changed: field "Password": "" -> "[hidden]", securetextfield "PIN": "" -> "[hidden]"'),
+        (form("invented-two", "8765"), 'Since "Sign in" was first shown in this task: changed: field "Password": "" -> "[hidden]", securetextfield "PIN": "" -> "[hidden]"'),
+        # a hidden string is replaced before the value is cut to length: a cut through it would leave a piece of it
+        (document("", "cut"), ""),
+        (document("y" * 75 + "INVENTED0003" + "z" * 100, "cut"), 'Since "cut" was first shown in this task: newly shown: textarea "%s[hidd ... %s"' % ("y" * 75, "z" * 70)),
+    ]),
+    # a text the window showed before the client knew it was to be hidden (a password field held it later): the first read
+    # still has it, and the line brings nothing of it back, whole or cut
+    ("hidden after the first read", (), [
+        (document("w" * 75 + "INVENTED0005" + "v" * 100), ""),
+        (document("w" * 75 + "INVENTED0005" + "v" * 100 + "!"),
+         'Since the start of the task: changed: textarea: "%s[hidd ... %s" -> "%s[hidd ... %s!"' % ("w" * 75, "v" * 70, "w" * 75, "v" * 69), ("INVENTED0005",)),
+        (document("INVENTED0005"), 'Since the start of the task: changed: textarea: "%s[hidd ... %s" -> "[hidden]"' % ("w" * 75, "v" * 70)),
+    ]),
+]
+# what no line and no entry of COMPARE may contain, whatever is hidden: the values of the rows named as serial numbers and
+# of the password fields
+COMPARE_SECRET = ("INVENTED0001", "INVENTED0002", "INVENTED0004", "INVENTED0009", "invented-", "4321", "8765")
+
+
+def compare_facts():
+    """COMPARE as the prototype answers it: for each read the window's title, its entries, and the line. The script stops
+    when a line is not the one written above, or when something hidden shows."""
+    out = []
+    for name, hidden, reads in COMPARE:
+        views, rows = compare.Views(), []
+        for (tree, elements), want, *more in reads:
+            hidden = tuple(more[0]) if more else tuple(hidden)
+            win = driver.Win(types.SimpleNamespace(hidden=hidden), {"pid": 1, "window_id": 2, "bounds": {"x": 0, "y": 0, "width": 800, "height": 600}})
+            win.md, win.els = tree, elements
+            title, nodes = win.nodes()
+            line = views.line(title, nodes, win.hidden)
+            if line != want:
+                raise SystemExit("compare %s: the line is\n  %s\nnot\n  %s" % (name, line, want))
+            # a hidden string, or the start of one (a text cut to length must not keep a piece of it)
+            if any(x in json.dumps([title, nodes, line], ensure_ascii=False) for x in COMPARE_SECRET + tuple(h[:5] for h in hidden)):
+                raise SystemExit("compare %s: something hidden shows" % name)
+            rows.append({"tree": tree, "elements": elements, "hidden": list(hidden), "title": title, "nodes": nodes, "line": line})
+        out.append({"name": name, "reads": rows})
+    return out
+
+
+def node_facts():
+    """the fake Driver's three windows as the comparison takes them: [the window's title, its entries]"""
+    out = {}
+    for want in ("4242:77", "510:3", "620:9"):
+        win = window_of(StubDriver(Fake()), {"window": want})
+        win.observe()
+        out[want] = list(win.nodes())
+    return out
+
+
 # two frames of one control in two reads: the same place or not
 FRAMES = [({"x": 120, "y": 330, "w": 80, "h": 30}, {"x": 120, "y": 330, "w": 80, "h": 30}), ({"x": 120, "y": 330, "w": 80, "h": 30}, {"x": 122, "y": 328, "w": 80.5, "h": 30}),
           ({"x": 120, "y": 330, "w": 80, "h": 30}, {"x": 122.5, "y": 330, "w": 80, "h": 30}), ({"x": 120, "y": 330, "w": 80, "h": 30}, {"x": 120, "y": 330, "w": 83, "h": 30}),
@@ -506,6 +673,7 @@ def main():
         "system_prompt_6": system,
         "user_text": text,
         "user_text_first_turn": grammar.user_text("t", 1, 2, [], [], 1, 10, ""),
+        "user_text_since": grammar.user_text("t", 1, 2, [], ["fb"], 2, 10, "", ["the user says: x"], 'Since the start of the task: newly shown: row "a.txt"'),
         "body_with_image": engine.Engine.body(stub, system, text + " 日本", b"\xff\xd8 not a real picture \xff\xd9").decode(),
         "body_without_image": engine.Engine.body(types.SimpleNamespace(model="m", extra={}), "s", "t", None).decode(),
         "machine": list(MACHINE),
@@ -535,6 +703,8 @@ def main():
             {"need": "confirm", "line": "type \"hi\\n\"", "name": "return", "frame": None, "window": {"pid": 1, "window_id": 2, "app": "Forms"}, "controls": ["Send"]})],
         "same_frame": [[a, b, loop.same_frame(a, b)] for a, b in FRAMES],
         "focus": focus_facts(),
+        "compare": compare_facts(),
+        "nodes": node_facts(),
         "scenarios": {sc["name"]: run_scenario(sc) for sc in scenarios},
     }
     clock_checks(scenarios)
@@ -543,7 +713,8 @@ def main():
         fh.write("\n")
     with open(os.path.join(HERE, "..", "grammar.rs"), "w") as fh:
         fh.write(grammar_rs())
-    print("lines: %d, tool calls: %d, unquote: %d, keys: %d x %d, scenarios: %d" % (len(LINES), len(TOOLCALLS), len(UNQUOTE), len(KEYS), len(BUNDLES), len(scenarios)))
+    print("lines: %d, tool calls: %d, unquote: %d, keys: %d x %d, comparisons: %d, scenarios: %d"
+          % (len(LINES), len(TOOLCALLS), len(UNQUOTE), len(KEYS), len(BUNDLES), len(COMPARE), len(scenarios)))
 
 
 if __name__ == "__main__":

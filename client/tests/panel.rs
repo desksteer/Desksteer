@@ -61,7 +61,12 @@ fn clicked() -> Input {
 }
 
 fn end(stop: &str, said: Option<&str>) -> Input {
-    Input::End { stop: stop.to_string(), done_said: said.map(str::to_string) }
+    Input::End { stop: stop.to_string(), done_said: said.map(str::to_string), fail_said: None }
+}
+
+/// The end of a task the model gave up on, with the reason it wrote.
+fn gave_up(reason: Option<&str>) -> Input {
+    Input::End { stop: "fail".to_string(), done_said: None, fail_said: reason.map(str::to_string) }
 }
 
 fn need_end(answer: &str) -> Input {
@@ -143,6 +148,42 @@ fn the_view_while_working() {
     play("a long done", &mut panel, vec![(200, end("done", Some(&said)), "no-pointer, hold(off)", Kind::Done, "*")]);
     let note = panel.view().note;
     assert!(note.starts_with("all done all done") && note.chars().count() == 80 && !note.contains('\n'), "{note:?}");
+}
+
+/// The model wrote fail: the window says that the task was not finished, and shows the reason the model gave.
+#[test]
+fn a_task_the_model_gave_up_on() {
+    let mut panel = working("fail");
+    play(
+        "fail",
+        &mut panel,
+        vec![
+            (200, clicked(), "", Kind::Working, CLICKED),
+            // the command itself is not a step that was sent: the end says what the model wrote
+            (900, did("fail \"the list has no file named report.txt\"", "fail", None), "", Kind::Working, CLICKED),
+            (910, Input::Reply, "", Kind::Working, CLICKED),
+            (920, gave_up(Some("the list has no file named report.txt")), "no-pointer, hold(off)", Kind::Failed, "the list has no file named report.txt"),
+            // it stays until the person asks for something else
+            (920 + REST_MS + 1, Input::Tick, "", Kind::Failed, "the list has no file named report.txt"),
+        ],
+    );
+    assert_eq!((panel.view().title.as_str(), panel.view().busy, panel.view().buttons.len()), ("Could not finish", false, 0));
+    play("the next", &mut panel, vec![(9000, submit("press 5"), "start(press 5)", Kind::Working, "Starting.")]);
+    // no reason, or an empty one
+    for reason in [None, Some(""), Some(" \n ")] {
+        let mut panel = working("no reason");
+        play("no reason", &mut panel, vec![(200, gave_up(reason), "no-pointer, hold(off)", Kind::Failed, "The task was not completed. The model gave no reason.")]);
+        assert_eq!(panel.view().title, "Could not finish");
+    }
+    // a long reason is shown on one line, cut to the line's length
+    let mut panel = working("a long reason");
+    let reason = "the file\n  is gone ".repeat(30);
+    play("a long reason", &mut panel, vec![(200, gave_up(Some(&reason)), "no-pointer, hold(off)", Kind::Failed, "*")]);
+    let note = panel.view().note;
+    assert!(note.starts_with("the file is gone the file") && note.chars().count() == 80 && !note.contains('\n'), "{note:?}");
+    // an instruction the task never took goes back into the text field, as at any other end
+    let mut panel = working("left over");
+    play("left over", &mut panel, vec![(500, submit("also press 5"), "say(also press 5)", Kind::Working, "*"), (600, gave_up(Some("stuck")), "no-pointer, hold(off), draft(also press 5)", Kind::Failed, "stuck")]);
 }
 
 #[test]
@@ -655,6 +696,8 @@ fn a_need_as_the_window_asks_it() {
     assert_eq!(event("said", r#"{"turn": 2, "text": "press 5"}"#), Some(Input::Said { text: "press 5".to_string() }));
     assert_eq!(event("end", r#"{"stop": "done", "done_said": "ok", "actions": 1}"#), Some(end("done", Some("ok"))));
     assert_eq!(event("end", r#"{"stop": "turns", "done_said": null}"#), Some(end("turns", None)));
+    assert_eq!(event("end", r#"{"stop": "fail", "done_said": null, "fail_said": "the file is gone", "actions": 2}"#), Some(gave_up(Some("the file is gone"))));
+    assert_eq!(event("end", r#"{"stop": "done", "done_said": "ok", "fail_said": null}"#), Some(end("done", Some("ok"))));
     assert_eq!((event("hold", "{}"), event("hold_end", "{}"), event("reply", "{}"), event("something else", "{}")), (Some(Input::Hold), Some(Input::HoldEnd), Some(Input::Reply), None));
 }
 

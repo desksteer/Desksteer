@@ -342,6 +342,7 @@ impl Ran {
                     ("actions", Json::Int(r.actions)),
                     ("refused", Json::Int(r.refused)),
                     ("done_said", Json::from(r.done_said.clone())),
+                    ("fail_said", Json::from(r.fail_said.clone())),
                 ]),
             ),
             ("drops", Json::Int(self.drops as i64)),

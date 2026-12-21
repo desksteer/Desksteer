@@ -147,7 +147,7 @@ def main() -> None:
         emit("start", {"app": win.app_name, "bundle": bundle, "pid": win.pid, "window_id": win.wid, "model": eng.model, "endpoint": f"{eng.host}:{eng.port}", "read_only": policy.read_only})
         out = run_task(eng, drv, win, policy, a.task, on_event=emit, should_stop=lambda: stop["now"], on_need=ask_user)
         if not a.events:
-            print(json.dumps({k: out[k] for k in ("stop", "n_turns", "actions", "refused", "first_action_ms", "done_said")}, ensure_ascii=False))
+            print(json.dumps({k: out[k] for k in ("stop", "n_turns", "actions", "refused", "first_action_ms", "done_said", "fail_said")}, ensure_ascii=False))
     finally:
         drv.close()
 

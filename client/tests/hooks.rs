@@ -96,7 +96,10 @@ fn a_password_field_that_is_gone() {
     assert_eq!(ran.outline()[1..4], ["command click #ad [click]", "need password \"Passcode\"", "need_end proceed"]);
     assert_eq!(rows(&ran, 1)[1], r#"{"line": "type \"[hidden]\"", "kind": "need", "need": "password", "answer": "proceed", "waited_ms": "ms"}"#);
     assert!(prompt(&ran, 2).contains("\nFeedback:\nclick #ad -> field \"Passcode\"\nthe user entered the password themselves; the field is no longer shown\n"));
-    assert!(!prompt(&ran, 2).contains("Passcode\" ="), "the next read has no such field");
+    let listed = prompt(&ran, 2).split("\nConfirmed commands:").next().unwrap();
+    assert!(!listed.contains("Passcode\" ="), "the next read has no such field");
+    // the line that compares with the start of the task says so too, without what the field held
+    assert!(prompt(&ran, 2).contains("\nSince the start of the task: no longer shown: text \"0 steps\", field \"Passcode\" = \"[hidden]\"; newly shown: text \"1 steps\"\nTurn 2 of 10."));
     assert_eq!((ran.result.actions, ran.result.refused, ran.result.stop.as_str()), (1, 0, "done"));
     // the field is still there in the usual case: the answer stays a yes
     let ran = run_scenario("password_by_id");
@@ -130,7 +133,7 @@ fn nothing_is_sent_while_the_user_is_using_the_computer() {
     // a yes while the user is still using the computer: the loop waits, then looks at the window, then sends
     let ran = run_scenario("hold_after_yes");
     assert_eq!(ran.outline()[1..6], ["need confirm \"Send\"", "hold", "hold_end", "need_end proceed", "command click #ae [click]"]);
-    assert_eq!(common::norm(ran.events.last().unwrap()).dumps(false), r#"{"event": "end", "stop": "done", "done_said": "sent", "actions": 1, "refused": 0, "first_action_ms": "ms", "wall_ms": "ms", "waited_ms": "ms", "held_ms": "ms"}"#);
+    assert_eq!(common::norm(ran.events.last().unwrap()).dumps(false), r#"{"event": "end", "stop": "done", "done_said": "sent", "fail_said": null, "actions": 1, "refused": 0, "first_action_ms": "ms", "wall_ms": "ms", "waited_ms": "ms", "held_ms": "ms"}"#);
 
     // after a hold the client does not know where the cursor is
     let ran = run_scenario("hold_cursor");
@@ -358,8 +361,10 @@ fn what_the_person_said_stays_in_the_feedback() {
     assert_eq!([said(1), said(2), said(5), said(6), said(7)], ["one", "one two", "one two three four five", "two three four five six", "two three four five six"]);
     // the rolling lines are still the last eight, after the lines that stay
     let fb: Vec<&str> = prompt(&ran, 7).split("Feedback:\n").nth(1).unwrap().lines().collect();
-    assert_eq!((fb.len(), fb.iter().filter(|l| l.starts_with("the user says: ")).count()), (5 + 8 + 1, 5));
-    assert!(fb[5].starts_with("after turn 5, changes in the window: ") && fb[12].starts_with("after turn 6, ") && fb[13].starts_with("Turn 7 of 10."), "{fb:?}");
+    // (after the feedback: the line that compares with the start of the task, then the turn line)
+    assert_eq!((fb.len(), fb.iter().filter(|l| l.starts_with("the user says: ")).count()), (5 + 8 + 2, 5));
+    assert!(fb[5].starts_with("after turn 5, changes in the window: ") && fb[12].starts_with("after turn 6, "), "{fb:?}");
+    assert!(fb[13].starts_with("Since the start of the task: ") && fb[14].starts_with("Turn 7 of 10."), "{fb:?}");
 }
 
 /// The Driver's word on where the cursor is. The app puts it into the password field by itself: text without a

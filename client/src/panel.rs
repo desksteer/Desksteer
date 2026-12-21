@@ -42,8 +42,8 @@ pub const OWN_ACTION_MS: Ms = 150;
 /// Characters of a command or an instruction in a line of the window.
 pub const LINE_MAX: usize = 80;
 
-/// Every text a person reads, in one place. Model text is shown in two places only: the command line next to a
-/// question (as the command line shows it too) and what the model wrote with `done`.
+/// Every text a person reads, in one place. Model text is shown in three places only: the command line next to a
+/// question (as the command line shows it too), what the model wrote with `done`, and the reason it gave with `fail`.
 pub mod words {
     pub const READY: &str = "Ready";
     pub const WORKING: &str = "Working";
@@ -72,6 +72,7 @@ pub mod words {
     pub const ESC_AGAIN: &str = "Press Esc again to stop.";
     pub const STOPPED_NOTE: &str = "Nothing more was sent.";
     pub const FINISHED: &str = "The task is finished.";
+    pub const GAVE_UP: &str = "The task was not completed. The model gave no reason.";
 
     pub const STOP: &str = "Stop";
     pub const APPROVE: &str = "Approve";
@@ -362,7 +363,7 @@ impl Ask {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Did {
     pub line: String,
-    /// "click", "double", "type", "press", "scroll", "wait", "done", or "reject" for one that was not sent
+    /// "click", "double", "type", "press", "scroll", "wait", "done", "fail", or "reject" for one that was not sent
     pub kind: String,
     /// the element a click landed on, in the client's words
     pub hit: Option<String>,
@@ -387,8 +388,9 @@ pub enum Input {
     Hold,
     HoldEnd,
     Said { text: String },
-    /// `stop`: the loop's word for why it ended; `done_said`: what the model wrote with `done`
-    End { stop: String, done_said: Option<String> },
+    /// `stop`: the loop's word for why it ended; `done_said`: what the model wrote with `done`; `fail_said`: the
+    /// reason it gave with `fail`, when it ended the task as not completed
+    End { stop: String, done_said: Option<String>, fail_said: Option<String> },
     // what the person does
     Submit(String),
     Stop,
@@ -429,7 +431,7 @@ impl Input {
             "hold" => Input::Hold,
             "hold_end" => Input::HoldEnd,
             "said" => Input::Said { text: text("text").unwrap_or_default() },
-            "end" => Input::End { stop: text("stop").unwrap_or_default(), done_said: text("done_said") },
+            "end" => Input::End { stop: text("stop").unwrap_or_default(), done_said: text("done_said"), fail_said: text("fail_said") },
             _ => return None,
         })
     }
@@ -697,7 +699,8 @@ impl Panel {
                         self.active = None;
                     }
                 }
-                if !matches!(self.phase, Phase::YourTurn(_)) && did.kind != "done" {
+                // done and fail end the task: the end says what the model wrote
+                if !matches!(self.phase, Phase::YourTurn(_)) && did.kind != "done" && did.kind != "fail" {
                     let line = one_line(&did.line);
                     self.work(if did.kind == "reject" { words::not_sent(&line) } else { words::sent(&did.kind, did.hit.as_deref().map(one_line).as_deref(), &line) });
                 }
@@ -735,7 +738,7 @@ impl Panel {
                     self.work(words::heard(&one_line(&text)));
                 }
             }
-            Input::End { stop, done_said } => {
+            Input::End { stop, done_said, fail_said } => {
                 // whatever was shown or held for the task is over with it
                 self.pointer = None;
                 self.hold_on = false;
@@ -747,6 +750,8 @@ impl Panel {
                 self.phase = match stop.as_str() {
                     "done" => Phase::Done { text: done_said.map(|t| one_line(&t)).filter(|t| !t.is_empty()).unwrap_or_else(|| words::FINISHED.to_string()), at },
                     "stopped" => Phase::Stopped { at },
+                    // the model gave up: the task is not completed, and this is the reason it gave
+                    "fail" => Phase::Failed { title: words::FAILED, text: fail_said.map(|t| one_line(&t)).filter(|t| !t.is_empty()).unwrap_or_else(|| words::GAVE_UP.to_string()) },
                     other => Phase::Failed { title: words::FAILED, text: words::failed(other) },
                 };
                 if !left.is_empty() {

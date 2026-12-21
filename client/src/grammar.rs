@@ -1,7 +1,7 @@
 //! The command language the model writes, one command per line, and the prompts that teach it.
 //!
 //! ```text
-//! click X Y | click #id | double X Y | type "text" | press KEY | scroll X Y DX DY | wait MS | done "summary"
+//! click X Y | click #id | double X Y | type "text" | press KEY | scroll X Y DX DY | wait MS | done "summary" | fail "reason"
 //! ```
 //!
 //! Coordinates are on a 0-1000 grid over the window screenshot. Models also spell commands as tool calls
@@ -22,7 +22,12 @@ pub enum Kind {
     Scroll,
     Wait,
     Done,
+    /// the model says that the task is not complete and that it cannot complete it
+    Fail,
 }
+
+/// Characters of what the model writes with `fail`.
+pub const REASON_MAX: usize = 200;
 
 impl Kind {
     pub fn name(self) -> &'static str {
@@ -34,11 +39,12 @@ impl Kind {
             Kind::Scroll => "scroll",
             Kind::Wait => "wait",
             Kind::Done => "done",
+            Kind::Fail => "fail",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Kind> {
-        [Kind::Click, Kind::Double, Kind::Type, Kind::Press, Kind::Scroll, Kind::Wait, Kind::Done].into_iter().find(|k| k.name() == name)
+        [Kind::Click, Kind::Double, Kind::Type, Kind::Press, Kind::Scroll, Kind::Wait, Kind::Done, Kind::Fail].into_iter().find(|k| k.name() == name)
     }
 
     /// what counts as an action
@@ -155,7 +161,8 @@ pub fn system_prompt(per_turn: usize) -> String {
         "press KEY            press a key or a combination, for example: press enter, press tab, press backspace, press cmd+a\n",
         "scroll X Y DX DY     scroll with the pointer at X Y; DY is in pixels, positive DY scrolls down\n",
         "wait MS              wait, at most 2000 ms\n",
-        "done \"summary\"       the task is complete\n\n",
+        "done \"summary\"       the task is complete\n",
+        "fail \"reason\"        the task is not complete and you cannot complete it\n\n",
         "Coordinates are on a 0-1000 grid over the screenshot: X runs from 0 (left edge) to 1000 (right edge), Y from 0 (top) to 1000 (bottom).\n",
         &format!("Write at most {per_turn} commands per turn, then stop. You get a fresh screenshot before the next turn. End the turn early after a command that changes the window a lot.\n"),
         "Click a field before typing into it. When the task is complete, write done.\n",
@@ -166,16 +173,23 @@ pub fn system_prompt(per_turn: usize) -> String {
         "(for example that the change was saved). If something is missing or wrong, fix it instead of writing done.\n",
         "This is macOS: press cmd+up and press cmd+down move to the start and the end of a document (Home and End do not), ",
         "press cmd+backspace moves the selected file to the Trash.\n",
-        "When a window takes keyboard input without a text field (a calculator), typing is safer than clicking many buttons: type \"24*17=\" sends those keys.",
+        "When a window takes keyboard input without a text field (a calculator), typing is safer than clicking many buttons: type \"24*17=\" sends those keys.\n",
+        "From the second turn on, the line \"Since the start of the task\" lists what is different in the window's elements compared with the first screenshot ",
+        "(it cannot show everything, for example not whether a file was saved).\n",
+        "Before writing done, compare that line and the fresh screenshot with the task: what the task asked for has to be there, and nothing else may have changed. ",
+        "If the result is wrong and you can correct it, correct it.\n",
+        "If the result is wrong and cannot be put right (for example something the task did not mention is gone), or the task cannot be done in this window, ",
+        "write fail \"reason\" alone in a turn of its own. Never write done for a result that differs from what the task asked for.",
     ]
     .concat()
 }
 
 /// The user message of one turn. `w` and `h` are written as the Driver reported them.
-#[allow(clippy::too_many_arguments)]
 /// `pinned`: feedback lines that stay (what the user said during the task), ahead of the last 8 of the others.
+/// `since`: the line that says what is different in the window compared with the start of the task (empty when there
+/// is none yet). It stands directly before the turn line.
 #[allow(clippy::too_many_arguments)]
-pub fn user_text(task: &str, w: &str, h: &str, hist: &[String], fb: &[String], turn: usize, turns: usize, elements: &str, pinned: &[String]) -> String {
+pub fn user_text(task: &str, w: &str, h: &str, hist: &[String], fb: &[String], turn: usize, turns: usize, elements: &str, pinned: &[String], since: &str) -> String {
     let tail = |v: &[String], n: usize| v[v.len().saturating_sub(n)..].join("\n");
     let lines: Vec<String> = pinned.iter().chain(&fb[fb.len().saturating_sub(8)..]).cloned().collect();
     let mut parts = vec![format!("Task: {task}"), format!("Screenshot: {w}x{h} pixels.")];
@@ -184,6 +198,9 @@ pub fn user_text(task: &str, w: &str, h: &str, hist: &[String], fb: &[String], t
     }
     parts.push(format!("Confirmed commands:\n{}", if hist.is_empty() { "none".to_string() } else { tail(hist, 12) }));
     parts.push(format!("Feedback:\n{}", if lines.is_empty() { "none".to_string() } else { lines.join("\n") }));
+    if !since.is_empty() {
+        parts.push(since.to_string());
+    }
     parts.push(format!("Turn {turn} of {turns}. Reply with command lines only."));
     parts.join("\n")
 }
@@ -276,7 +293,11 @@ pub fn parse(line: &str) -> Option<Parsed> {
         let name: String = rest.chars().take_while(|c| is_word(*c)).collect();
         if !name.is_empty() && rest[name.len()..].starts_with('>') {
             let name = name.to_lowercase();
-            return if name == "done" || name == "finish" { Some(Command::text(Kind::Done, "")) } else { None };
+            return match name.as_str() {
+                "done" | "finish" => Some(Command::text(Kind::Done, "")),
+                "fail" => Some(Command::text(Kind::Fail, "")),
+                _ => None,
+            };
         }
     }
     let s = strip_list_marker(s);
@@ -356,6 +377,11 @@ pub fn parse(line: &str) -> Option<Parsed> {
             Some(Command::text(kind, names.join("+")))
         }
         Kind::Done => Some(Command::text(kind, unquote(rest).unwrap_or_default())),
+        // the reason is kept with or without its quotes
+        Kind::Fail => {
+            let reason = unquote(rest).filter(|t| !t.is_empty()).unwrap_or_else(|| strip(rest).trim_matches('"').to_string());
+            Some(Command::text(kind, head(&reason, REASON_MAX)))
+        }
     }
 }
 
@@ -417,6 +443,7 @@ pub fn from_toolcall(buf: &[String]) -> Option<Parsed> {
         "type" if !text.is_empty() => Some(Command::text(Kind::Type, text)),
         "press" if !text.is_empty() => parse(&format!("press {text}")),
         "done" => Some(Command::text(Kind::Done, text)),
+        "fail" => Some(Command::text(Kind::Fail, head(text, REASON_MAX))),
         _ => None,
     }
 }
@@ -425,7 +452,7 @@ pub fn from_toolcall(buf: &[String]) -> Option<Parsed> {
 /// was parsed from.
 pub fn toolcall_line(buf: &[String], c: &Parsed) -> String {
     match c {
-        Parsed::Command(cmd) if matches!(cmd.kind, Kind::Type | Kind::Done) => format!("{} \"{}\"", cmd.kind.name(), cmd.args[0].text()),
+        Parsed::Command(cmd) if matches!(cmd.kind, Kind::Type | Kind::Done | Kind::Fail) => format!("{} \"{}\"", cmd.kind.name(), cmd.args[0].text()),
         Parsed::Command(cmd) => {
             let args: Vec<String> = cmd
                 .args
@@ -460,6 +487,35 @@ mod tests {
         assert_eq!(unquote(""), None);
         assert_eq!(unquote("\"open"), None);
         assert_eq!(unquote("\""), None);
+    }
+
+    #[test]
+    fn fail_is_parsed_like_done() {
+        let fail = |reason: &str| Some(Parsed::Command(Command { kind: Kind::Fail, args: vec![Arg::Text(reason.to_string())] }));
+        assert_eq!(parse("fail \"the file is gone\""), fail("the file is gone"));
+        assert_eq!(parse("fail the file is gone"), fail("the file is gone"), "a reason without quotes is kept");
+        assert_eq!(parse("fail \"unclosed"), fail("unclosed"));
+        assert_eq!(parse("`fail \"a\"`"), fail("a"));
+        assert_eq!(parse("fail(\"b\")"), fail("b"), "the call form");
+        assert_eq!(parse("fail"), fail(""));
+        assert_eq!(parse("<function=fail>"), fail(""));
+        assert_eq!(parse("fail: no"), None, "prose");
+        assert_eq!(parse("failing to find it"), None, "prose");
+        assert_eq!(parse("Fail \"x\""), None, "like Done: a capital letter starts a sentence");
+        let long = format!("fail \"{}\"", "é".repeat(REASON_MAX + 50));
+        assert_eq!(parse(&long), fail(&"é".repeat(REASON_MAX)), "a reason is cut to its length in characters");
+        let call: Vec<String> = ["fail", "", "<parameter=reason>", "not possible", "</parameter>"].iter().map(|s| s.to_string()).collect();
+        let parsed = from_toolcall(&call).unwrap();
+        assert_eq!(Some(parsed.clone()), fail("not possible"), "the tool-call spelling");
+        assert_eq!(toolcall_line(&call, &parsed), "fail \"not possible\"");
+        assert_eq!((Kind::from_name("fail"), Kind::Fail.name(), Kind::Fail.is_ui()), (Some(Kind::Fail), "fail", false));
+    }
+
+    #[test]
+    fn the_since_line_stands_before_the_turn_line() {
+        let text = |since: &str| user_text("t", "1", "2", &[], &[], 2, 10, "", &[], since);
+        assert_eq!(text(""), "Task: t\nScreenshot: 1x2 pixels.\nConfirmed commands:\nnone\nFeedback:\nnone\nTurn 2 of 10. Reply with command lines only.");
+        assert_eq!(text("Since the start of the task: x"), "Task: t\nScreenshot: 1x2 pixels.\nConfirmed commands:\nnone\nFeedback:\nnone\nSince the start of the task: x\nTurn 2 of 10. Reply with command lines only.");
     }
 
     #[test]

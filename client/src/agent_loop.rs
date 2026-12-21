@@ -1,10 +1,13 @@
 //! The loop: read the window, ask the model, send each command line as it arrives, read again.
 //!
-//! Three things the loop does that a plain "screenshot in, click out" loop does not:
+//! Four things the loop does that a plain "screenshot in, click out" loop does not:
 //!
 //!   * the model gets an element list (ids, labels, positions) next to the screenshot;
-//!   * "done" only counts in a turn of its own, after a fresh read of the window;
-//!   * feedback after every turn: which element each click landed on, what changed in the window, what was refused and why.
+//!   * "done" only counts in a turn of its own, after a fresh read of the window, and so does "fail", the model's way
+//!     of saying that the task is not complete and that it cannot complete it;
+//!   * feedback after every turn: which element each click landed on, what changed in the window, what was refused and why;
+//!   * from the second read of a view on, one line that says what is different from the start of the task
+//!     ([`crate::compare`]), so that the model can check the whole result before it writes done.
 //!
 //! Some steps belong to the user. The loop then raises a need, stops reading the model's reply (no request is open
 //! while it waits), asks the user through `on_need` and goes on with a fresh read of the window:
@@ -29,6 +32,7 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use crate::compare::Views;
 use crate::driver::{failed, hide, index_of, is_secure, kind_of, Driver, Win, HIDDEN};
 use crate::engine::{ask, Engine, Line};
 use crate::grammar::{self, Arg, Command, Kind, Parsed};
@@ -55,7 +59,8 @@ pub const SAID_KEPT: usize = 5;
 /// What a task run returns: why it stopped and the record of every turn.
 #[derive(Clone, Debug)]
 pub struct TaskResult {
-    /// "done", "turns", "time", "stopped", "error", "window_gone...", or what the watch saw
+    /// "done", "fail" (the model gave up: the task is NOT complete, and `fail_said` has its reason), "turns", "time",
+    /// "stopped", "error", "window_gone...", or what the watch saw
     pub stop: String,
     pub turns: Vec<Json>,
     pub n_turns: usize,
@@ -64,7 +69,10 @@ pub struct TaskResult {
     pub first_action_ms: Option<f64>,
     /// without the time spent waiting for the user
     pub wall_ms: f64,
+    /// what the model wrote with `done` (`None`: it did not end the task that way)
     pub done_said: Option<String>,
+    /// the reason the model wrote with `fail` (`None`: it did not end the task that way)
+    pub fail_said: Option<String>,
     /// the time spent waiting for the user (`None`: the user was never asked)
     pub waited_ms: Option<f64>,
     /// the time spent on hold while the user was using the computer (`None`: there was no hold); not in `wall_ms`
@@ -348,7 +356,7 @@ pub fn execute(drv: &mut Driver, win: &Win, policy: &Policy, c: &Command, w: f64
             sleep(Duration::from_secs_f64(a(0).clamp(0.0, 2000.0) / 1000.0));
             no("")
         }
-        Kind::Done => no(""),
+        Kind::Done | Kind::Fail => no(""),
     }
 }
 
@@ -439,6 +447,8 @@ struct Task {
     hist: Vec<String>,
     fb: Vec<String>,
     done: Option<String>,
+    /// the reason the model gave with `fail`
+    fail: Option<String>,
     first: Option<f64>,
     actions: i64,
     refused: i64,
@@ -617,6 +627,18 @@ impl Turn<'_> {
             }
             self.task.done = Some(c.args.first().map_or("", Arg::text).to_string());
             self.note(line, "done", None, got);
+            (self.on_event)("command", &self.cmds[self.cmds.len() - 1]);
+            return Ok(true);
+        }
+        if c.kind == Kind::Fail {
+            // like done: only alone in a turn, after a fresh read
+            if self.acted {
+                self.note(line, "fail_ignored", None, got);
+                self.task.fb.push("fail ignored: write fail alone in a new turn, after checking the fresh screenshot".to_string());
+                return Ok(true);
+            }
+            self.task.fail = Some(c.args.first().map_or("", Arg::text).to_string());
+            self.note(line, "fail", None, got);
             (self.on_event)("command", &self.cmds[self.cmds.len() - 1]);
             return Ok(true);
         }
@@ -918,7 +940,7 @@ impl Turn<'_> {
     }
 
     fn on_line(&mut self, line: &str, ms: Ms) -> Result<bool, String> {
-        if self.task.done.is_some() || self.cut() {
+        if self.task.done.is_some() || self.task.fail.is_some() || self.cut() {
             return Ok(false);
         }
         let s = strip(line.rsplit("</think>").next().unwrap_or(line));
@@ -946,7 +968,8 @@ impl Turn<'_> {
     }
 }
 
-/// Drive one window until the model writes done, the turns or the time run out, the watch stops the task, or the user does.
+/// Drive one window until the model writes done or fail, the turns or the time run out, the watch stops the task, or
+/// the user does. [`TaskResult::stop`] says which.
 ///
 /// `on_event(kind, data)` is called with "turn" (a window read is about to be sent to the model), "command" (a command
 /// was sent or refused), "need" (a step is the user's: the task waits), "need_end" (the user's answer), "reply" (the
@@ -995,6 +1018,7 @@ pub fn run_task_with(
         hist: Vec::new(),
         fb: Vec::new(),
         done: None,
+        fail: None,
         first: None,
         actions: 0,
         refused: 0,
@@ -1010,6 +1034,8 @@ pub fn run_task_with(
         quit: false,
     };
     let mut turns: Vec<Json> = Vec::new();
+    // what each view of the window showed when the task first saw it
+    let mut views = Views::new();
     let mut stop = "turns".to_string();
     let mut n = 0;
     // a task that is held again and again ends by the stop flag or the time limit only
@@ -1069,7 +1095,9 @@ pub fn run_task_with(
         let n_rows = if rows.is_empty() { 0 } else { rows.matches('\n').count() + 1 };
         // the last check on what the model reads: the machine's serial number and UUID are replaced wherever they turn up
         let pinned = &task.said[task.said.len().saturating_sub(SAID_KEPT)..];
-        let text = hide(&grammar::user_text(instruction, &w.py_str(), &h.py_str(), &task.hist, &task.fb, n, TURNS + task.free, &rows, pinned), &win.hidden);
+        let (title, nodes) = win.nodes();
+        let since_start = views.line(&title, nodes, &win.hidden);
+        let text = hide(&grammar::user_text(instruction, &w.py_str(), &h.py_str(), &task.hist, &task.fb, n, TURNS + task.free, &rows, pinned, &since_start), &win.hidden);
         let body = eng.body(&system, &text, jpeg.as_deref());
         on_event("turn", &Json::obj([("turn", Json::from(n)), ("read_ms", Json::from(read_ms)), ("elements", Json::from(n_rows))]));
         let mut turn = Turn {
@@ -1100,7 +1128,7 @@ pub fn run_task_with(
         // a need ends the reading of this reply, and so does a hold
         let mut on_line = |line: &str, ms: &dyn Fn() -> f64| turn.on_line(line, ms).map(|counted| if turn.cut() { Line::Cut } else { Line::from(counted) });
         let asked = ask(eng, &body, PER_TURN, &mut on_line).and_then(|mut rec| {
-            if turn.tc.is_some() && turn.task.done.is_none() && !turn.cut() {
+            if turn.tc.is_some() && turn.task.done.is_none() && turn.task.fail.is_none() && !turn.cut() {
                 let end_ms = rec.num_at("end_ms").unwrap_or(0.0);
                 turn.flush_tc(&|| end_ms)?;
             }
@@ -1137,8 +1165,8 @@ pub fn run_task_with(
         }
         turns.push(rec);
         on_event("reply", &reply);
-        if task.done.is_some() {
-            stop = "done".into();
+        if task.done.is_some() || task.fail.is_some() {
+            stop = if task.fail.is_none() { "done" } else { "fail" }.into();
             break;
         }
         if should_stop() || task.quit {
@@ -1159,6 +1187,7 @@ pub fn run_task_with(
     let mut end = Json::obj([
         ("stop", Json::from(stop.as_str())),
         ("done_said", Json::from(task.done.clone())),
+        ("fail_said", Json::from(task.fail.clone())),
         ("actions", Json::Int(task.actions)),
         ("refused", Json::Int(task.refused)),
         ("first_action_ms", Json::from(task.first)),
@@ -1183,6 +1212,7 @@ pub fn run_task_with(
         first_action_ms: task.first,
         wall_ms, // the reading the end event carries
         done_said: task.done,
+        fail_said: task.fail,
         waited_ms: task.waited,
         held_ms: task.held,
         paced_ms: task.paced,
@@ -1201,6 +1231,7 @@ mod tests {
             hist: Vec::new(),
             fb: Vec::new(),
             done: None,
+            fail: None,
             first: None,
             actions: 0,
             refused: 0,

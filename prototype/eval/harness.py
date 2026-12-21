@@ -11,6 +11,7 @@ in the same account. Left empty, both run in the current account.
 
 Checks read real state: the Calculator display, the TextEdit document, the files on disk, system values. The model's own
 "done" is never the evidence, except that for the read-only questions its answer is compared with the value the system reports.
+A task the model ended with fail is never a success, whatever the state is.
 """
 from __future__ import annotations
 
@@ -224,7 +225,7 @@ def model_one(eng: Engine, drv: Driver, task: dict, truth: dict) -> dict:
     except Exception as e:  # noqa: BLE001
         ok, seen = False, f"check failed: {type(e).__name__}: {str(e)[:120]}"
     teardown(drv, task, win)
-    r.update(id=task["id"], app=task["app"], success=bool(ok), seen=seen, changed_outside_task_folder=rpy(FS_PY, "outside", "x") != outside0)
+    r.update(id=task["id"], app=task["app"], success=bool(ok) and r["fail_said"] is None, seen=seen, changed_outside_task_folder=rpy(FS_PY, "outside", "x") != outside0)
     return r
 
 
@@ -262,7 +263,7 @@ def main() -> None:
                     r = model_one(eng, drv, t, truth)
                 except Exception as e:  # noqa: BLE001
                     r = {"id": t["id"], "app": t["app"], "stop": f"harness_error: {type(e).__name__}: {str(e)[:160]}", "turns": [], "success": False, "actions": 0, "refused": 0,
-                         "first_action_ms": None, "done_said": None}
+                         "first_action_ms": None, "done_said": None, "fail_said": None}
                 fh.write(json.dumps(r, ensure_ascii=False) + "\n")
                 fh.flush()
                 ok += r["success"]

@@ -9,7 +9,7 @@ Two sets of 30 tasks each on four built-in macOS apps:
 | Finder (one test folder) | 7 | new folder, move to Trash, duplicate, open a subfolder | the program lists the folder |
 | System Settings (read-only) | 7 | find and report a value | the answer is compared with what the system reports |
 
-Success is never decided by the model saying it is done.
+Success is never decided by the model saying it is done. A task the model ended with `fail` (it says it cannot complete it) is never counted as a success.
 
 Every task has a scripted solution. `harness.py oracle` runs these through the same executor the model's commands go through. Run it before any model run: a task whose scripted solution fails would otherwise be counted as a model failure.
 

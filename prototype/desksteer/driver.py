@@ -260,6 +260,52 @@ class Win:
     def has_text_input(self) -> bool:
         return any(e.get("role") in ("AXTextArea", "AXTextField", "AXComboBox", "AXSearchField") for e in self.els)
 
+    def nodes(self) -> tuple[str, list[dict]]:
+        """the last read as the comparison with the start of the task takes it (see compare.py): (the window's title, one
+        entry per row of the tree). An entry has its kind, name and value, `up` (the place in the list of the entry it
+        sits in, -1 at the top) and `anchor` (the name of the nearest named entry above it). The menu bar is left out.
+        Hidden strings are replaced before anything is cut to length, a serial number and what a password field holds
+        are never a value."""
+        out, stack, skip, title = [], [], None, ""
+        for ln in self.md.split("\n"):
+            m = ROW.match(ln)
+            if not m:
+                continue                                     # also the further lines of a value with line breaks
+            depth, idx, role = len(m[1]), m[2], m[3]
+            if skip is not None and depth > skip:
+                continue
+            skip = None
+            if role.startswith("AXMenuBar"):
+                skip = depth
+                continue
+            name, value = (m[4] or m[5] or ""), (m[6] or "")
+            e = self.el(int(idx)) if idx is not None else None
+            if e is not None:                                # a listed element: its own fields are complete (the tree cuts a value at its first line break)
+                name = str(e.get("label") or e.get("title") or e.get("description") or name)
+                value = str(e.get("value") if e.get("value") is not None else value)
+            name, value = hide(name, self.hidden).replace("\u200e", "").strip()[:60], hide(value, self.hidden).replace("\u200e", "")
+            if "序列号" in name or "serial" in name.lower():      # hardware serial numbers never go to the model
+                value = HIDDEN
+            if value and (role == SECURE or is_secure(e)):   # nor does what a password field holds
+                value = HIDDEN
+            if role == "AXWindow":
+                title = title or name
+            while stack and stack[-1][0] >= depth:
+                stack.pop()
+            up = stack[-1][1] if stack else -1
+            out.append({"kind": KIND.get(role, role[2:].lower()), "name": name, "value": "" if value == name else value, "up": up})
+            stack.append((depth, len(out) - 1))
+        for n in out:                                        # a row or cell without a name of its own is named by the first text in it
+            t, u = n["name"] or n["value"], n["up"]
+            while t and u >= 0 and out[u]["kind"] in ("row", "cell") and not out[u]["name"]:
+                out[u]["name"], u = t[:60], out[u]["up"]
+        for n in out:
+            u = n["up"]
+            while u >= 0 and not out[u]["name"]:
+                u = out[u]["up"]
+            n["anchor"] = out[u]["name"] if u >= 0 else ""
+        return title, out
+
     def rows(self) -> str:
         """element list for the model: ids for actionable rows, plain text rows for what can only be read; the menu bar and the window's title-bar buttons are left out"""
         w, h = self.size if self.size[0] else (self.bounds["width"], self.bounds["height"])

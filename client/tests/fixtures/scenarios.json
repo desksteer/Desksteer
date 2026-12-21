@@ -840,5 +840,43 @@
       "click #af\nclick #ag\nclick #ah\nclick #af\nclick #ag\nclick #ah\n",
       "done\n"
     ]
+  },
+  {
+    "name": "fail",
+    "about": "the model says it cannot complete the task: fail in a turn of its own ends the task as not completed, with its reason; what follows it in the reply is not read",
+    "bundle": "com.apple.calculator",
+    "task": "compute 20 percent of 50",
+    "replies": [
+      "click #af\n",
+      "fail \"the window has no percent key\"\nclick #ag\n"
+    ]
+  },
+  {
+    "name": "fail_after_action",
+    "about": "fail in a turn that already acted is ignored, like done: the model is told to look at the fresh screenshot first",
+    "bundle": "com.apple.calculator",
+    "task": "press 7",
+    "replies": [
+      "click #af\nfail \"stuck\"\nclick #ag\n",
+      "done \"7 is pressed\"\n"
+    ]
+  },
+  {
+    "name": "fail_toolcall",
+    "about": "fail spelled as a tool call, after a wait (which is not an action), in the first turn",
+    "bundle": "com.apple.calculator",
+    "task": "open the history",
+    "replies": [
+      "wait 1\n<tool_call>\n<function=fail>\n<parameter=reason>\nnot possible in this window\n</parameter>\n</function>\n</tool_call>\n"
+    ]
+  },
+  {
+    "name": "fail_unquoted",
+    "about": "a reason without quotes, and nothing else in the task: the first turn can end it",
+    "bundle": "com.apple.systempreferences",
+    "task": "delete the row About",
+    "replies": [
+      "fail this window is read-only\n"
+    ]
   }
 ]
