@@ -33,6 +33,18 @@ To test the client program instead of the Python loop, add `--client` with the b
 python3 eval/harness.py run --set 1 --out out/ --client ../client/target/debug/desksteer
 ```
 
+## First end-to-end run of the client (December 2026)
+
+The client program was run on both sets through `--client`, with an untrained Qwen4-35B-A3B served by vLLM on one GPU, in a test account switched out to the background. One run per task.
+
+- Set 1: 29 of 30. Set 2: 28 of 30.
+- Missed: `text-6` and `htext-6` (add a last line and save: the file already ended with a line break and the model added another, which leaves an empty line), and `hfind-1` (make a new folder: the folder was made, then a second one; see the first issue below).
+
+Known issues from that run:
+
+- In Finder, after a new folder is made the model often tries to confirm its name with Return. With the test account switched out the client refuses the key, and the model does not conclude: the folder exists, but the task ends as "Could not finish", sometimes with a second folder.
+- The untrained model sometimes writes `done` when the result is wrong. In our run: 2 of 120 tasks (the 60 tasks were run with two builds of the client), both "add a last line" where the file already ended with a line break and the model added another.
+
 ## Known limits
 
 - The scripted solutions name buttons by their Simplified Chinese labels: the set was built on a Chinese-language macOS. The task instructions are in English.
