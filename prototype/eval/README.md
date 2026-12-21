@@ -27,9 +27,16 @@ python3 eval/harness.py run --set 1 --out out/
 
 Test files live in `~/desksteer-eval/work` of the test account.
 
+To test the client program instead of the Python loop, add `--client` with the built program. Each task is then one `desksteer run --window PID:WINDOW_ID --no-confirm TASK`, and the same checks read the result:
+
+```bash
+python3 eval/harness.py run --set 1 --out out/ --client ../client/target/debug/desksteer
+```
+
 ## Known limits
 
 - The scripted solutions name buttons by their Simplified Chinese labels: the set was built on a Chinese-language macOS. The task instructions are in English.
 - With the test account switched out (fast user switching), Finder's name editor cannot be driven, so no task renames a file or names a new folder.
+- A test account that is switched out reports no display, so the harness reads the display resolution in the account it runs in.
 - One run per task tells you little: the same configuration can differ by a few tasks between runs. Compare configurations on paired tasks and report the counts.
 - Four built-in apps only. No browser, no third-party apps, no drag and drop.
