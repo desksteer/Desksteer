@@ -4,7 +4,7 @@ Desksteer drives a real desktop on behalf of a model. Reports about ways to make
 
 ## Reporting
 
-Please report privately through GitHub: on this repository open **Security**, then **Report a vulnerability**. Do not open a public issue for a vulnerability.
+Please report privately: write to support@desksteer.com, or, where this repository shows it, open **Security**, then **Report a vulnerability**. Do not open a public issue for a vulnerability.
 
 Include what you did, what happened, what you expected, and the macOS and Cua Driver versions.
 
