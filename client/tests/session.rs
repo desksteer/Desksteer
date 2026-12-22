@@ -116,6 +116,23 @@ fn slow(text: &str, pause_ms: u64) -> Reply {
     }
 }
 
+/// The model gives up: the window says that the task could not be finished, with the reason the model gave.
+#[test]
+fn a_task_the_model_gave_up_on_through_the_window() {
+    let world = World::new("fail", vec![sse_reply("click #af\n", 7), sse_reply("fail \"the window has no percent key\"\nclick #ag\n", 7)]);
+    let mut s = world.session("", "com.apple.calculator");
+    let mut drafts = Vec::new();
+    let at = s.now();
+    s.intent(at, Input::Submit("compute 20 percent of 50".into()));
+    let end = until(&mut s, &mut drafts, "the end of the task", |v| !v.busy);
+    assert_eq!((end.kind, end.title.as_str(), end.note.as_str()), (Kind::Failed, words::FAILED, "the window has no percent key"));
+    assert!(end.buttons.is_empty() && end.pointer.is_none() && drafts.is_empty());
+    assert_eq!(world.acted(), ["click"], "nothing is sent after fail");
+    // the second request carried the line that compares the window with the start of the task
+    assert!(world.prompt(2).contains("Since the start of the task: no longer shown: text \\\"0\\\"; newly shown: text \\\"1\\\""));
+    assert!(!world.prompt(1).contains("Since the start of the task: no"));
+}
+
 /// A whole task, from the text the person enters to "Done", through intents and polls only.
 #[test]
 fn a_whole_task_through_the_window() {

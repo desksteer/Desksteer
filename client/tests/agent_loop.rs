@@ -34,7 +34,7 @@ fn a_full_task_two_turns_then_done() {
             "end done",
         ]
     );
-    assert_eq!(end_of(&ran).dumps(false), r#"{"event": "end", "stop": "done", "done_said": "the display shows 15", "actions": 4, "refused": 0, "first_action_ms": "ms", "wall_ms": "ms"}"#);
+    assert_eq!(end_of(&ran).dumps(false), r#"{"event": "end", "stop": "done", "done_said": "the display shows 15", "fail_said": null, "actions": 4, "refused": 0, "first_action_ms": "ms", "wall_ms": "ms"}"#);
     assert_eq!((ran.result.stop.as_str(), ran.result.n_turns, ran.result.actions, ran.result.refused), ("done", 3, 4, 0));
     assert_eq!(ran.result.done_said.as_deref(), Some("the display shows 15"));
     // the calculator takes typed text as key presses; the click by id goes to the element, the click by position to
@@ -60,8 +60,87 @@ fn a_full_task_two_turns_then_done() {
     assert!(prompt(&ran, 3).ends_with(
         "Confirmed commands:\ntype \"7+8=\"\nclick #ai (button \"Equals\")\nclick 146 338 (button \"7\")\nclick #am (button \"History\")\n\
          Feedback:\nafter turn 1, changes in the window: ~ AXStaticText = \"4\"; ~ [19] AXStaticText = \"Unit [hidden]\"\nclick #ai -> button \"Equals\"\nclick 146 338 -> button \"7\"\n\
-         click #am -> button \"History\"\nafter turn 2, changes in the window: ~ AXStaticText = \"7\"; ~ [19] AXStaticText = \"Unit [hidden]\"\nTurn 3 of 10. Reply with command lines only."
+         click #am -> button \"History\"\nafter turn 2, changes in the window: ~ AXStaticText = \"7\"; ~ [19] AXStaticText = \"Unit [hidden]\"\n\
+         Since the start of the task: no longer shown: text \"0\"; newly shown: text \"7\"\nTurn 3 of 10. Reply with command lines only."
     ));
+}
+
+/// The texts that teach the model are the prototype's, byte for byte.
+#[test]
+fn the_prompts_are_the_prototypes() {
+    use desksteer::grammar::{system_prompt, user_text};
+    let want = expected();
+    assert_eq!(system_prompt(6), want.str_at("system_prompt_6").unwrap());
+    let texts = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let (hist, fb) = (texts(&["click #af"; 14]), (0..10).map(|i| format!("fb {i}")).collect::<Vec<_>>());
+    assert_eq!(user_text("add 7 and 8", "240", "400", &hist, &fb, 3, 10, "#af button \"7\" 146 338", &[], ""), want.str_at("user_text").unwrap());
+    assert_eq!(user_text("t", "1", "2", &[], &[], 1, 10, "", &[], ""), want.str_at("user_text_first_turn").unwrap());
+    let since = "Since the start of the task: newly shown: row \"a.txt\"";
+    assert_eq!(user_text("t", "1", "2", &[], &texts(&["fb"]), 2, 10, "", &texts(&["the user says: x"]), since), want.str_at("user_text_since").unwrap());
+    assert!(want.str_at("user_text_since").unwrap().ends_with("\nFeedback:\nthe user says: x\nfb\nSince the start of the task: newly shown: row \"a.txt\"\nTurn 2 of 10. Reply with command lines only."));
+}
+
+/// The model says it cannot complete the task: `fail` in a turn of its own ends it as NOT completed, with the reason.
+#[test]
+fn fail_ends_the_task_as_not_completed() {
+    let ran = run_scenario("fail");
+    assert_eq!(
+        ran.outline(),
+        ["turn 1", "command click #af [click]", "reply 1", "turn 2", "command fail \"the window has no percent key\" [fail]", "reply 2", "end fail"],
+        "what follows fail in the reply is not read"
+    );
+    assert_eq!(
+        end_of(&ran).dumps(false),
+        r#"{"event": "end", "stop": "fail", "done_said": null, "fail_said": "the window has no percent key", "actions": 1, "refused": 0, "first_action_ms": "ms", "wall_ms": "ms"}"#
+    );
+    assert_eq!((ran.result.stop.as_str(), ran.result.n_turns, ran.result.actions), ("fail", 2, 1));
+    assert_eq!((ran.result.done_said.as_deref(), ran.result.fail_said.as_deref()), (None, Some("the window has no percent key")));
+    assert_eq!(sent(&ran), ["click s1:5"], "nothing is sent after fail");
+    let kinds: Vec<&str> = ran.result.turns[1].get("cmds").unwrap().items().iter().map(|c| c.str_at("kind").unwrap()).collect();
+    assert_eq!(kinds, ["fail"]);
+
+    // the tool-call spelling, after a wait (which is not an action), in the first turn
+    let ran = run_scenario("fail_toolcall");
+    assert_eq!(ran.outline(), ["turn 1", "command wait 1 [wait]", "command fail \"not possible in this window\" [fail]", "reply 1", "end fail"]);
+    assert_eq!((ran.result.stop.as_str(), ran.result.fail_said.as_deref(), ran.result.actions), ("fail", Some("not possible in this window"), 0));
+
+    // a reason without quotes
+    let ran = run_scenario("fail_unquoted");
+    assert_eq!((ran.result.stop.as_str(), ran.result.fail_said.as_deref(), ran.result.n_turns), ("fail", Some("this window is read-only"), 1));
+    assert!(sent(&ran).is_empty());
+}
+
+/// Like done, fail counts only alone in a turn: after an action the model has not seen the result yet.
+#[test]
+fn fail_after_an_action_in_the_same_turn_is_ignored() {
+    let ran = run_scenario("fail_after_action");
+    assert_eq!(ran.outline(), ["turn 1", "command click #af [click]", "command click #ag [click]", "reply 1", "turn 2", "command done \"7 is pressed\" [done]", "reply 2", "end done"]);
+    let kinds: Vec<&str> = ran.result.turns[0].get("cmds").unwrap().items().iter().map(|c| c.str_at("kind").unwrap()).collect();
+    assert_eq!(kinds, ["click", "fail_ignored", "click"]);
+    assert!(prompt(&ran, 2).contains("\nfail ignored: write fail alone in a new turn, after checking the fresh screenshot\n"));
+    assert_eq!((ran.result.stop.as_str(), ran.result.done_said.as_deref(), ran.result.fail_said.as_deref()), ("done", Some("7 is pressed"), None));
+}
+
+/// From the second read on the model gets one line with everything that is different from the start of the task,
+/// directly before the turn line.
+#[test]
+fn the_line_that_compares_with_the_start_of_the_task() {
+    let ran = run_scenario("full");
+    assert!(!prompt(&ran, 1).contains("Since the start"), "the first turn has nothing to compare with");
+    let lines = |n: usize| prompt(&ran, n).split('\n').map(str::to_string).collect::<Vec<_>>();
+    let (second, third) = (lines(2), lines(3));
+    // the calculator shows the number of actions it received; nothing else in the window changed
+    assert_eq!(second[second.len() - 2..], ["Since the start of the task: no longer shown: text \"0\"; newly shown: text \"4\"", "Turn 2 of 10. Reply with command lines only."]);
+    assert_eq!(third[third.len() - 2..], ["Since the start of the task: no longer shown: text \"0\"; newly shown: text \"7\"", "Turn 3 of 10. Reply with command lines only."]);
+    assert_eq!(prompt(&ran, 3).matches("Since the start of the task").count(), 1);
+    // a turn in which nothing changed says so
+    let ran = run_scenario("turns");
+    assert!(prompt(&ran, 2).ends_with("\nSince the start of the task: no change in the window's elements\nTurn 2 of 10. Reply with command lines only."));
+    // the system prompt names the command and explains the line
+    let system = Json::parse(&ran.bodies[0]).unwrap().get("messages").unwrap().items()[0].str_at("content").unwrap().to_string();
+    assert_eq!(system, expected().str_at("system_prompt_6").unwrap(), "the system prompt of a run is the prototype's, byte for byte");
+    assert!(system.contains("\nfail \"reason\"        the task is not complete and you cannot complete it\n"));
+    assert!(system.contains("the line \"Since the start of the task\" lists what is different"));
 }
 
 #[test]
@@ -240,6 +319,10 @@ fn scenarios_run_as_in_the_prototype() {
         "focus_other",
         "hold_again",
         "said_kept",
+        "fail",
+        "fail_after_action",
+        "fail_toolcall",
+        "fail_unquoted",
     ];
     let known = match expected.get("scenarios") {
         Some(Json::Obj(pairs)) => pairs.len(),
@@ -659,7 +742,7 @@ fn confirmations_are_off_by_default() {
     );
     assert_eq!(acted(&ran).len(), 2);
     // nobody was asked: no time is reported for it, in the end event or in the result
-    assert_eq!(end_of(&ran).dumps(false), r#"{"event": "end", "stop": "done", "done_said": "sent", "actions": 2, "refused": 0, "first_action_ms": "ms", "wall_ms": "ms"}"#);
+    assert_eq!(end_of(&ran).dumps(false), r#"{"event": "end", "stop": "done", "done_said": "sent", "fail_said": null, "actions": 2, "refused": 0, "first_action_ms": "ms", "wall_ms": "ms"}"#);
     assert_eq!((ran.result.waited_ms, ran.drops), (None, 0));
     assert!(!Json::arr(ran.result.turns.iter().cloned()).dumps(false).contains("need"));
 }

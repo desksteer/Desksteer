@@ -99,8 +99,41 @@ fn run_without_events_prints_the_commands_and_a_summary() {
         ]
     );
     let summary = norm(&Json::parse(lines[lines.len() - 1]).unwrap());
-    assert_eq!(summary.dumps(false), r#"{"stop": "done", "n_turns": 3, "actions": 3, "refused": 6, "first_action_ms": "ms", "done_said": ""}"#);
+    assert_eq!(summary.dumps(false), r#"{"stop": "done", "n_turns": 3, "actions": 3, "refused": 6, "first_action_ms": "ms", "done_said": "", "fail_said": null}"#);
     assert!(common::call_lines(&log).contains(&r#"launch_app {"bundle_id": "com.apple.calculator", "urls": ["notes.txt"]}"#.to_string()));
+    let _ = std::fs::remove_file(&log);
+}
+
+/// The model gives up: the line it wrote is printed like any command, and the summary says that the task was not
+/// completed and why.
+#[test]
+fn run_prints_a_task_the_model_gave_up_on() {
+    let log = log_file("cli-fail");
+    let endpoint = Endpoint::serve(replies("fail"));
+    let (out, stdout, stderr) = run(&["run", "--app", "com.apple.calculator", "compute 20 percent of 50"], Some(&endpoint), &log);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[..2], ["  click #af", "  fail \"the window has no percent key\""]);
+    let summary = norm(&Json::parse(lines[lines.len() - 1]).unwrap());
+    assert_eq!(
+        summary.dumps(false),
+        r#"{"stop": "fail", "n_turns": 2, "actions": 1, "refused": 0, "first_action_ms": "ms", "done_said": null, "fail_said": "the window has no percent key"}"#
+    );
+    assert_eq!(lines.len(), 3);
+    let _ = std::fs::remove_file(&log);
+
+    // with --events: the command and the end, as the prototype's loop emits them
+    let log = log_file("cli-fail-events");
+    let endpoint = Endpoint::serve(replies("fail"));
+    let (out, stdout, stderr) = run(&["run", "--app", "com.apple.calculator", "--events", "compute 20 percent of 50"], Some(&endpoint), &log);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let got = events(&stdout);
+    let want = expected();
+    let want = want.get("scenarios").and_then(|s| s.get("fail")).and_then(|s| s.get("events")).unwrap().items();
+    let (got, want): (Vec<String>, Vec<String>) = (got[1..].iter().map(|e| e.dumps(false)).collect(), want.iter().map(|e| e.dumps(false)).collect());
+    assert_eq!(got, want);
+    assert_eq!(got[got.len() - 2], r#"{"event": "reply", "turn": 2, "first_token_ms": "ms", "end_ms": "ms", "commands": 1}"#);
+    assert!(got[got.len() - 1].starts_with(r#"{"event": "end", "stop": "fail", "done_said": null, "fail_said": "the window has no percent key", "#));
     let _ = std::fs::remove_file(&log);
 }
 
@@ -262,7 +295,7 @@ fn without_a_terminal_the_answer_is_no() {
         assert_eq!(got[3].dumps(false), r#"{"event": "need_end", "need": "confirm", "answer": "decline", "waited_ms": "ms"}"#);
         assert_eq!(got[4].dumps(false), r#"{"event": "command", "line": "click #ae", "kind": "reject", "args": [], "why": "the user declined", "need": "confirm", "answer": "decline", "waited_ms": "ms"}"#);
         assert_eq!(got[9].dumps(false), r#"{"event": "need_end", "need": "password", "answer": "decline", "waited_ms": "ms"}"#);
-        assert_eq!(got[17].dumps(false), r#"{"event": "end", "stop": "done", "done_said": "", "actions": 2, "refused": 2, "first_action_ms": "ms", "wall_ms": "ms", "waited_ms": "ms"}"#);
+        assert_eq!(got[17].dumps(false), r#"{"event": "end", "stop": "done", "done_said": "", "fail_said": null, "actions": 2, "refused": 2, "first_action_ms": "ms", "wall_ms": "ms", "waited_ms": "ms"}"#);
         // the Driver got the click into the password field and the click on Postpone: no click on Send, no text
         let sent: Vec<String> = common::call_lines(&log).into_iter().filter(|c| !c.starts_with("list_windows") && !c.starts_with("get_window_state") && !c.starts_with("launch_app") && !c.starts_with("bring_to_front")).collect();
         assert_eq!(sent, [r#"click {"element_token": "s2:2", "post_action_wait": "none"}"#, r#"click {"element_token": "s3:6", "post_action_wait": "none"}"#]);

@@ -17,6 +17,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::compare::Node;
 use crate::json::{first_truthy, py_eq, Json};
 use crate::text::{b64_decode, digit, head, is_space, is_word, lstrip, round, round1, strip};
 
@@ -681,6 +682,76 @@ impl Win {
 
     pub fn has_text_input(&self) -> bool {
         self.els.iter().any(|e| matches!(e.str_at("role"), Some("AXTextArea") | Some("AXTextField") | Some("AXComboBox") | Some("AXSearchField")))
+    }
+
+    /// The last read as the comparison with the start of the task takes it (see [`crate::compare`]): the window's
+    /// title, and one entry per row of the tree. The menu bar is left out. Hidden strings are replaced before
+    /// anything is cut to length; a serial number and what a password field holds are never a value.
+    pub fn nodes(&self) -> (String, Vec<Node>) {
+        let mut out: Vec<Node> = Vec::new();
+        // the entries the current row sits in: (depth, place in `out`)
+        let mut stack: Vec<(usize, usize)> = Vec::new();
+        let mut skip_depth: Option<usize> = None;
+        let mut title = String::new();
+        for line in self.md.split('\n') {
+            // a line that is no row is also a further line of a value with line breaks
+            let Some(m) = parse_row(line) else { continue };
+            if skip_depth.is_some_and(|d| m.depth > d) {
+                continue;
+            }
+            skip_depth = None;
+            if m.role.starts_with("AXMenuBar") {
+                skip_depth = Some(m.depth);
+                continue;
+            }
+            let mut name = [m.title, m.desc].into_iter().flatten().find(|s| !s.is_empty()).unwrap_or("").to_string();
+            let mut value = m.value.unwrap_or("").to_string();
+            let e = m.idx.and_then(|i| i64::try_from(i).ok()).and_then(|i| self.el(i));
+            if let Some(e) = e {
+                // a listed element: its own fields are complete (the tree cuts a value at its first line break)
+                if let Some(named) = first_truthy(&[e.get("label"), e.get("title"), e.get("description")]) {
+                    name = named.py_str();
+                }
+                if let Some(v) = e.get("value").filter(|v| **v != Json::Null) {
+                    value = v.py_str();
+                }
+            }
+            let name = head(strip(&hide(&name, &self.hidden).replace(LRM, "")), 60).to_string();
+            let mut value = hide(&value, &self.hidden).replace(LRM, "");
+            if name.contains("序列号") || name.to_lowercase().contains("serial") {
+                value = HIDDEN.to_string(); // hardware serial numbers never go to the model
+            }
+            if !value.is_empty() && (m.role == SECURE || is_secure(e)) {
+                value = HIDDEN.to_string(); // nor does what a password field holds
+            }
+            if m.role == "AXWindow" && title.is_empty() {
+                title = name.clone();
+            }
+            while stack.last().is_some_and(|(depth, _)| *depth >= m.depth) {
+                stack.pop();
+            }
+            let up = stack.last().map(|(_, at)| *at);
+            let value = if value == name { String::new() } else { value };
+            out.push(Node { kind: kind_of_role(m.role), name, value, up, anchor: String::new() });
+            stack.push((m.depth, out.len() - 1));
+        }
+        // a row or cell without a name of its own is named by the first text in it
+        for i in 0..out.len() {
+            let text = if out[i].name.is_empty() { out[i].value.clone() } else { out[i].name.clone() };
+            let mut up = out[i].up.filter(|_| !text.is_empty());
+            while let Some(at) = up.filter(|at| matches!(out[*at].kind.as_str(), "row" | "cell") && out[*at].name.is_empty()) {
+                out[at].name = head(&text, 60).to_string();
+                up = out[at].up;
+            }
+        }
+        for i in 0..out.len() {
+            let mut up = out[i].up;
+            while let Some(at) = up.filter(|at| out[*at].name.is_empty()) {
+                up = out[at].up;
+            }
+            out[i].anchor = up.map(|at| out[at].name.clone()).unwrap_or_default();
+        }
+        (title, out)
     }
 
     /// Element list for the model: ids for actionable rows, plain text rows for what can only be read; the menu bar

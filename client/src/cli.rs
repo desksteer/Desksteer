@@ -348,6 +348,7 @@ fn run_command(drv: &mut Driver, a: &RunArgs) -> Result<i32, String> {
             ("refused", Json::Int(out.refused)),
             ("first_action_ms", Json::from(out.first_action_ms)),
             ("done_said", Json::from(out.done_said)),
+            ("fail_said", Json::from(out.fail_said)),
         ])
         .dumps(false));
     }

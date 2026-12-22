@@ -9,7 +9,7 @@ Two sets of 30 tasks each on four built-in macOS apps:
 | Finder (one test folder) | 7 | new folder, move to Trash, duplicate, open a subfolder | the program lists the folder |
 | System Settings (read-only) | 7 | find and report a value | the answer is compared with what the system reports |
 
-Success is never decided by the model saying it is done.
+Success is never decided by the model saying it is done. A task the model ended with `fail` (it says it cannot complete it) is never counted as a success.
 
 Every task has a scripted solution. `harness.py oracle` runs these through the same executor the model's commands go through. Run it before any model run: a task whose scripted solution fails would otherwise be counted as a model failure.
 
@@ -35,7 +35,7 @@ python3 eval/harness.py run --set 1 --out out/ --client ../client/target/debug/d
 
 ## First end-to-end run of the client (December 2026)
 
-The client program was run on both sets through `--client`, with an untrained Qwen4-35B-A3B served by vLLM on one GPU, in a test account switched out to the background. One run per task.
+The client program (commit `8aa5141`, before the `fail` command was added) was run on both sets through `--client`, with an untrained Qwen4-35B-A3B served by vLLM on one GPU, in a test account switched out to the background. One run per task.
 
 - Set 1: 29 of 30. Set 2: 28 of 30.
 - Per-task records: [`results/2026-12-first-run/`](results/2026-12-first-run) (one line per task: `id`, `success` from the task's check, `stop` = how the run ended (`done`: the model wrote `done`; `turns`: it ran out of turns), `turns`).

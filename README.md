@@ -8,14 +8,15 @@ An open-source real-time computer-use client for open models: you give a task, a
 
 - Reads one application window (screenshot plus accessibility elements) through [Cua Driver](https://github.com/trycua/cua) (MIT, installed separately, not bundled).
 - Sends that to an OpenAI-compatible chat endpoint that accepts images and streams its reply: your own server, a private deployment, or a hosted API. So far it has been run against a vLLM server only.
-- Executes each command line as it streams in: `click`, `double`, `type`, `press`, `scroll`, `wait`, `done`.
+- Executes each command line as it streams in: `click`, `double`, `type`, `press`, `scroll`, `wait`, `done`, and `fail` (the model says it cannot complete the task: the task ends as not completed, with the reason it gave).
 - Refuses, in the client, what the model should not do. See [Safety](#safety).
 
-Three things the loop does beyond "screenshot in, click out":
+Four things the loop does beyond "screenshot in, click out":
 
 1. The model gets an element list (ids, labels, positions) next to the screenshot.
-2. `done` only counts in a turn of its own, after a fresh read of the window.
+2. `done` only counts in a turn of its own, after a fresh read of the window, and so does `fail`.
 3. Feedback after every turn: which element each click landed on, what changed in the window, what was refused and why.
+4. From the second turn on, one line that says what is different in the window compared with the start of the task (elements gone, new, or with another value), so that the model can check the whole result before it writes `done`.
 
 ## Try it
 

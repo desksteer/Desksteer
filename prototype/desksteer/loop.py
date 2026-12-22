@@ -1,10 +1,13 @@
 """The loop: read the window, ask the model, send each command line as it arrives, read again.
 
-Three things the loop does that a plain "screenshot in, click out" loop does not:
+Four things the loop does that a plain "screenshot in, click out" loop does not:
 
   * the model gets an element list (ids, labels, positions) next to the screenshot;
-  * "done" only counts in a turn of its own, after a fresh read of the window;
-  * feedback after every turn: which element each click landed on, what changed in the window, what was refused and why.
+  * "done" only counts in a turn of its own, after a fresh read of the window, and so does "fail", the model's way of
+    saying that the task is not complete and that it cannot complete it;
+  * feedback after every turn: which element each click landed on, what changed in the window, what was refused and why;
+  * from the second read of a view on, one line that says what is different from the start of the task (compare.py), so
+    that the model can check the whole result before it writes done.
 
 Some steps belong to the user. The loop then raises a need, stops reading the model's reply (no request is open while it
 waits), asks the user through on_need and goes on with a fresh read of the window:
@@ -29,6 +32,7 @@ import re
 import time
 
 from . import grammar
+from .compare import Views
 from .driver import HIDDEN, Driver, Win, failed, hide, index_of, is_secure, kind_of
 from .engine import CUT, Engine, ask
 from .policy import AREA, MOVES_ON, NOT_KNOWN, ORDINARY, PASSWORD, UNKNOWN, Policy, takes_text, text_fields, text_moves
@@ -166,7 +170,9 @@ def watch(drv: Driver, win: Win, base: set, titles: list[str] | None = None) -> 
 
 def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: str, titles: list[str] | None = None, on_event=None, should_stop=None,
              on_need=None, hold=None, inbox=None, pace_ms: int = 0) -> dict:
-    """Drive one window until the model writes done, the turns or the time run out, the watch stops the task, or the user does.
+    """Drive one window until the model writes done or fail, the turns or the time run out, the watch stops the task, or the
+    user does. The result's "stop" says which: "done", "fail" (the model gave up: "fail_said" has its reason, and the task is
+    NOT complete), "turns", "time", "stopped", "error", "window_gone...", or what the watch saw.
 
     on_event(kind, data) is called with "turn" (a window read is about to be sent to the model), "command" (a command was sent or refused),
     "need" (a step is the user's: the task waits), "need_end" (the user's answer), "reply" (the model's turn is over) and "end".
@@ -194,7 +200,7 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
     base = {(w["app_name"], w.get("title")) for w in drv.windows()}
     system = grammar.system_prompt(PER_TURN)
     hist, fb, turns = [], [], []
-    st = {"done": None, "first": None, "actions": 0, "acted": False, "tc": None, "last": None, "stop": "turns", "refused": 0,
+    st = {"done": None, "fail": None, "first": None, "actions": 0, "acted": False, "tc": None, "last": None, "stop": "turns", "refused": 0,
           "cursor": (UNKNOWN, None),  # where the cursor is, from what was sent: (UNKNOWN, None), (ORDINARY, the field's role), (PASSWORD, the field)
           "fields": None,            # the text fields of the read before
           "has_secure": False,       # the window has a password field
@@ -210,6 +216,7 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
     # and during the pauses the user's pace asks for
     ep = lambda: round((time.perf_counter() - t_ep) * 1000 - (st["waited"] or 0) - (st["held"] or 0) - (st["paced"] or 0), 1)  # noqa: E731
     said = []                        # what the user said during the task, as feedback lines
+    views = Views()                  # what each view of the window showed when the task first saw it
 
     def wait_out(turn: int) -> float:
         """the user is using the computer: send nothing until they stop (or stop the task). Where the cursor is afterwards is
@@ -267,7 +274,7 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
             say("said", {"turn": n, "text": told})
         rows = win.rows()
         # the last check on what the model reads: the machine's serial number and UUID are replaced wherever they turn up
-        text = grammar.user_text(instruction, w, h, hist, fb, n, TURNS + st["free"], rows, said[-SAID_KEPT:])
+        text = grammar.user_text(instruction, w, h, hist, fb, n, TURNS + st["free"], rows, said[-SAID_KEPT:], views.line(*win.nodes(), win.hidden))
         body = eng.body(system, hide(text, win.hidden), jpeg)
         say("turn", {"turn": n, "read_ms": read_ms, "elements": rows.count("\n") + 1 if rows else 0})
         cmds = []
@@ -336,6 +343,15 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
                     return True
                 st["done"] = c[1][0]
                 cmds.append({"line": ln[:200], "kind": "done", "got_ms": got})
+                say("command", cmds[-1])
+                return True
+            if c[0] == "fail":                               # like done: only alone in a turn, after a fresh read
+                if st["acted"]:
+                    cmds.append({"line": ln[:200], "kind": "fail_ignored", "got_ms": got})
+                    fb.append("fail ignored: write fail alone in a new turn, after checking the fresh screenshot")
+                    return True
+                st["fail"] = c[1][0]
+                cmds.append({"line": ln[:200], "kind": "fail", "got_ms": got})
                 say("command", cmds[-1])
                 return True
             kind, at = st["cursor"]
@@ -505,7 +521,7 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
             return run(c, grammar.toolcall_line(buf, c), ms)
 
         def on_line(ln: str, ms) -> bool:
-            if st["done"] is not None or st["pending"] is not None:
+            if st["done"] is not None or st["fail"] is not None or st["pending"] is not None:
                 return False
             s = ln.split("</think>")[-1].strip()
             if st["tc"] is not None:
@@ -529,7 +545,7 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
 
         try:
             rec = ask(eng, body, PER_TURN, line)
-            if st["tc"] is not None and st["done"] is None and st["pending"] is None:
+            if st["tc"] is not None and st["done"] is None and st["fail"] is None and st["pending"] is None:
                 flush_tc(lambda: rec["end_ms"])
             if st["hide_raw"]:
                 rec["raw"] = HIDDEN                          # the reply holds what the model wanted to enter: it is not kept
@@ -544,8 +560,8 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
             rec["said"] = told
         turns.append(rec)
         say("reply", {"turn": n, "first_token_ms": rec.get("first_token_ms"), "end_ms": rec.get("end_ms"), "commands": len(cmds)})
-        if st["done"] is not None:
-            st["stop"] = "done"
+        if st["done"] is not None or st["fail"] is not None:
+            st["stop"] = "done" if st["fail"] is None else "fail"
             break
         if halt() or st["quit"]:
             st["stop"] = "stopped"
@@ -562,6 +578,6 @@ def run_task(eng: Engine, drv: Driver, win: Win, policy: Policy, instruction: st
         waited["held_ms"] = st["held"]                       # only when there was a hold: wall_ms does not include it either
     if st["paced"] is not None:
         waited["paced_ms"] = st["paced"]                     # only when there was a pause: wall_ms does not include it either
-    say("end", {"stop": st["stop"], "done_said": st["done"], "actions": st["actions"], "refused": st["refused"], "first_action_ms": st["first"], "wall_ms": ep(), **waited})
+    say("end", {"stop": st["stop"], "done_said": st["done"], "fail_said": st["fail"], "actions": st["actions"], "refused": st["refused"], "first_action_ms": st["first"], "wall_ms": ep(), **waited})
     return {"stop": st["stop"], "turns": turns, "n_turns": len(turns), "actions": st["actions"], "refused": st["refused"], "first_action_ms": st["first"],
-            "wall_ms": ep(), "done_said": st["done"], **waited}
+            "wall_ms": ep(), "done_said": st["done"], "fail_said": st["fail"], **waited}
