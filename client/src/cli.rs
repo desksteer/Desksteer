@@ -18,6 +18,10 @@
 //! deletes, pays or publishes, or a key that may press such a control. `run` then prints one line on stderr and reads one line from stdin: empty or `y` = go
 //! on, `n` = no, `q` = stop the task. When stdin is not a terminal nobody can answer, and the answer is no.
 //!
+//! This program does not read the settings file, so the window's `limits` setting does not reach it. It works in the
+//! window it is given, whatever the app (an app without a policy of its own gets the default one), and keeps every
+//! app's own policy; `--no-confirm` is its only switch.
+//!
 //! Port of `prototype/desksteer/__main__.py`, except `doctor`, which the prototype does not have.
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -57,7 +61,10 @@ doctor    print, as JSON, which Driver is used and the shape of what it answers:
           password field, serial number or hardware UUID is printed.
 
 Inside Desksteer.app this program uses the Cua Driver that comes with the app, and macOS then counts Accessibility
-and Screen Recording for the terminal it is started from.";
+and Screen Recording for the terminal it is started from.
+
+The settings file of the window is not read here: its \"limits\" setting changes nothing for this program, which
+works in the app it is given under that app's own policy.";
 
 /// Set by SIGINT and SIGTERM; the loop asks for it before every turn and every command.
 static STOP: AtomicBool = AtomicBool::new(false);

@@ -13,6 +13,11 @@
 //!
 //! A refused command is logged and reported back to the model as feedback; it is never sent.
 //!
+//! The window can be told to relax the limits that are an app's own ([`Limits`], [`for_task`]): which apps a task
+//! may start in, the read-only rule, the names that are never clickable, the question before a consequential click.
+//! It is a setting for testing, and off unless the person switches it on. What is not an app's own limit holds
+//! either way: one window, no menu bar, no title-bar buttons, and a password is the person's to enter.
+//!
 //! Port of `prototype/desksteer/policy.py`: the same rules per app and the same refusal texts.
 
 use std::collections::BTreeSet;
@@ -311,6 +316,52 @@ impl Policy {
             }
         }
         Key::Send { key: k, mods }
+    }
+}
+
+/// How much of the per-app limits the window applies: the `limits` member of the settings file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Limits {
+    /// a task starts only in an app with a policy of its own, under that policy, and a consequential click waits
+    /// for the person's yes
+    #[default]
+    Standard,
+    /// for testing: a task starts in any app, and the app's own limits are off
+    Relaxed,
+}
+
+impl Limits {
+    /// The word the settings file has for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Limits::Standard => "standard",
+            Limits::Relaxed => "relaxed",
+        }
+    }
+
+    /// From the word of the settings file (upper and lower case are the same).
+    pub fn parse(word: &str) -> Option<Limits> {
+        [Limits::Standard, Limits::Relaxed].into_iter().find(|limits| limits.name().eq_ignore_ascii_case(word.trim()))
+    }
+}
+
+/// No policy was written for the app, and the limits are not relaxed: a task is not started there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoEntry;
+
+/// The policy the window gives a task in the app `bundle_id`.
+///
+/// Standard: the app's own policy, with the question before a consequential click switched on; an app without a
+/// policy of its own is refused.
+///
+/// Relaxed: any app. What makes an app work stays (its key combinations, typing as key presses); what limits it
+/// goes: nothing is read-only, no name is blocked, and no click or key waits for a yes. An app without a policy of
+/// its own gets the default one. The rules that are not in a [`Policy`] are not touched by this: a password field
+/// is still the person's to type into.
+pub fn for_task(bundle_id: &str, limits: Limits) -> Result<Policy, NoEntry> {
+    match limits {
+        Limits::Standard => entry(bundle_id).map(|policy| Policy { confirm: true, ..policy }).ok_or(NoEntry),
+        Limits::Relaxed => Ok(Policy { read_only: false, nav_buttons: &[], blocked: &[], confirm: false, ..policy_for(bundle_id) }),
     }
 }
 

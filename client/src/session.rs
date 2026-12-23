@@ -16,6 +16,10 @@
 //! that is not the app's own. The app in it must have a policy of its own ([`policy::entry`]); in any other app the
 //! task is not started. The settings ([`crate::settings`]) are read again for every task.
 //!
+//! The settings can relax this, for testing ([`policy::for_task`], `"limits": "relaxed"`): a task then starts in any
+//! app and without the app's own limits. The window says so for as long as it holds (the panel's `mark`), and the
+//! `start` event names the limits the task runs under.
+//!
 //! The set-up page is served from here as well: its "Model" form ([`crate::setup`], through [`Session::form`] and
 //! [`Session::form_intent`]) and its lines about permissions ([`Session::setup`]). Whose the two permissions of the
 //! desktop are depends on the Driver that is used ([`crate::driver::Kind`]): with the Driver inside the app they
@@ -36,7 +40,7 @@ use crate::engine::{self, Engine};
 use crate::json::{first_truthy, py_eq, Json};
 use crate::keys::{account_of, kept_key, key_for, KeyStore, NoKey, NoKeys};
 use crate::panel::{self, words, Effect, Input, Ms, Panel};
-use crate::policy::{self, Policy};
+use crate::policy::{self, Limits};
 use crate::settings::{self, Settings};
 use crate::setup::{self, Fill, Form, FormView, Start};
 
@@ -359,7 +363,10 @@ impl Session {
         let settings = settings::load(env.settings.as_deref());
         let mut panel = Panel::new();
         match &settings {
-            Ok(settings) => drop(panel.step(0, Input::Speed(settings.speed))),
+            Ok(settings) => {
+                panel.step(0, Input::Speed(settings.speed));
+                panel.step(0, Input::Limits { relaxed: settings.limits == Limits::Relaxed });
+            }
             Err(what) => drop(panel.step(0, Input::Setup(Some(what.clone())))),
         }
         let driver = which_driver(&env);
@@ -420,6 +427,9 @@ impl Session {
         self.told = None;
         let told = self.settings.as_ref().err().cloned();
         self.step(at, Input::Setup(told));
+        // the mark in the window follows the file: a file that cannot be used relaxes nothing
+        let relaxed = self.settings.as_ref().is_ok_and(|settings| settings.limits == Limits::Relaxed);
+        self.step(at, Input::Limits { relaxed });
     }
 
     /// Which Driver is used, as it was last looked for.
@@ -465,7 +475,7 @@ impl Session {
         while let Some(input) = inputs.pop_front() {
             for effect in self.form.step(input) {
                 match effect {
-                    setup::Effect::Save { endpoint, model, key } => inputs.push_back(setup::Input::Saved(self.save(at, &endpoint, &model, key))),
+                    setup::Effect::Save { endpoint, model, limits, key } => inputs.push_back(setup::Input::Saved(self.save(at, &endpoint, &model, limits, key))),
                     setup::Effect::Forget { endpoint } => {
                         let forgot = self.env.keys.forget(&account_of(&endpoint)).map_err(|why| words::key_not_forgotten(&why));
                         inputs.push_back(setup::Input::Forgot(forgot));
@@ -478,10 +488,10 @@ impl Session {
         self.out()
     }
 
-    /// Write the address and the model name to the settings file, then keep the key, if one was typed.
+    /// Write the address, the model name and the limits to the settings file, then keep the key, if one was typed.
     /// -> a key was kept.
-    fn save(&mut self, at: Ms, endpoint: &str, model: &str, key: Option<String>) -> Result<bool, String> {
-        settings::save(self.env.settings.as_deref(), endpoint, model)?;
+    fn save(&mut self, at: Ms, endpoint: &str, model: &str, limits: Limits, key: Option<String>) -> Result<bool, String> {
+        settings::save(self.env.settings.as_deref(), endpoint, model, limits)?;
         self.read_settings(at);
         self.check_permissions();
         match key {
@@ -558,6 +568,9 @@ impl Session {
                 "start" => {
                     let number = |key: &str| event.data.get(key).and_then(Json::as_i64).unwrap_or(0);
                     self.target = Some(Target { app: text("app"), bundle: text("bundle"), pid: number("pid"), window_id: number("window_id") });
+                    // the limits this task runs under, as the settings file had them when it started: the window
+                    // says so even when the file was changed since it was last read here
+                    self.step(event.at, Input::Limits { relaxed: event.data.str_at("limits") == Some(Limits::Relaxed.name()) });
                 }
                 "permissions" => {
                     self.asked = self.asked.saturating_sub(1);
@@ -732,16 +745,17 @@ fn task(env: &Env, desk: &mut Desk, instruction: &str, pace_ms: u64, shared: &Sh
     let app = first_truthy(&[target.get("app_name")]).map(Json::py_str).unwrap_or_default();
     let pid = target.get("pid").and_then(Json::as_i64).unwrap_or(0);
     let bundle = (env.bundle_of)(pid);
-    let policy = policy::entry(&bundle).ok_or_else(|| plain(&words::cannot_work_in(&app)))?;
-    // a click or a key that may send, delete or pay is the person's to allow
-    let policy = Policy { confirm: true, ..policy };
+    // which apps, and whether a click or a key that may send, delete or pay is the person's to allow: by the
+    // limits the settings name, as they stand in the file at this moment
+    let policy = policy::for_task(&bundle, settings.limits).map_err(|_| plain(&words::cannot_work_in(&app)))?;
     let win = Win::new(target, &hidden).map_err(|_| plain(words::NO_WINDOW))?;
     let d = desk.drv.as_mut().expect("started above");
     let Ok(mut win) = front(d, win) else {
         desk.drv = None;
         return Err(plain(no_driver));
     };
-    emit("start", &Json::obj([("app", Json::from(app)), ("bundle", Json::from(bundle)), ("pid", win.pid.clone()), ("window_id", win.wid.clone())]));
+    let limits = Json::from(settings.limits.name());
+    emit("start", &Json::obj([("app", Json::from(app)), ("bundle", Json::from(bundle)), ("pid", win.pid.clone()), ("window_id", win.wid.clone()), ("limits", limits)]));
 
     let should_stop = || shared.stop.load(Ordering::SeqCst);
     let hold = || shared.hold.load(Ordering::SeqCst);

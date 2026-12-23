@@ -104,7 +104,7 @@ impl Drop for World {
 
 /// What the three fields of the "Model" form hold.
 fn typed(endpoint: &str, model: &str, key: &str) -> Typed {
-    Typed { endpoint: endpoint.to_string(), model: model.to_string(), key: key.to_string() }
+    Typed { endpoint: endpoint.to_string(), model: model.to_string(), key: key.to_string(), relaxed: false }
 }
 
 /// Poll as a window would until the "Model" form says something else than that a test is on its way.
@@ -209,8 +209,23 @@ fn a_whole_task_through_the_window() {
 /// The text is never typed for them.
 #[test]
 fn a_password_is_handed_over_and_continued() {
-    let world = World::new("password", vec![sse_reply(&common::fill("type #ac \"{password}\"\n"), 9), sse_reply("done \"signed in\"\n", 9)]);
-    let mut s = world.session("--front 3", "com.apple.TextEdit");
+    a_password_hand_over("password", "com.apple.TextEdit", &[]);
+}
+
+/// Relaxed limits leave the password rule as it is: in an app without a policy of its own, with the question before
+/// a consequential click switched off, the password is still the person's to enter and never typed for them.
+#[test]
+fn a_password_is_handed_over_with_relaxed_limits() {
+    a_password_hand_over("password-relaxed", "org.example.notes", &[("limits", "relaxed")]);
+}
+
+/// The hand-over of a password from the question to the end of the task, in the app `bundle` with `more` in the
+/// settings file.
+fn a_password_hand_over(test: &str, bundle: &'static str, more: &[(&str, &str)]) {
+    let world = World::new(test, vec![sse_reply(&common::fill("type #ac \"{password}\"\n"), 9), sse_reply("done \"signed in\"\n", 9)]);
+    world.write_settings(more);
+    let mut s = world.session("--front 3", bundle);
+    assert_eq!(s.view().mark, if more.is_empty() { "" } else { words::RELAXED_MARK });
     let mut drafts = Vec::new();
     s.intent(s.now(), Input::Submit("sign in".into()));
     let ask = until(&mut s, &mut drafts, "the hand-over", |v| v.kind == Kind::YourTurn);
@@ -234,6 +249,65 @@ fn a_password_is_handed_over_and_continued() {
     assert!(world.prompt(2).contains("the user entered the password themselves"));
     let everything = world.endpoint.requests().iter().map(|r| String::from_utf8_lossy(&r.body).to_string()).collect::<String>();
     assert!(!everything.contains(&common::password()));
+}
+
+/// The switch for testing. Standard: a task does not start in an app without a policy of its own. Relaxed: it
+/// starts there, a click with consequences is sent without a question, and the window says that the limits are
+/// relaxed for as long as they are.
+#[test]
+fn relaxed_limits_start_a_task_in_any_app() {
+    let world = World::new("limits", vec![sse_reply("click #ae\n", 9), sse_reply("done\n", 9)]);
+    let mut s = world.session("--front 3", "org.example.notes");
+    let mut drafts = Vec::new();
+    assert_eq!(s.view().mark, "");
+    s.intent(s.now(), Input::Submit("send the note".into()));
+    let view = until(&mut s, &mut drafts, "the refusal", |v| !v.busy);
+    assert_eq!((view.kind, view.title.as_str(), view.note.as_str(), view.mark), (Kind::Failed, words::NOT_STARTED, "Desksteer cannot work in Notes yet.", ""));
+    assert_eq!((world.acted().len(), world.endpoint.requests().len(), s.target()), (0, 0, None));
+
+    // the file says "relaxed" now, written by hand, and nothing is read again: the task reads the file itself,
+    // and from its start the window says under which limits it runs
+    world.write_settings(&[("limits", "relaxed")]);
+    let view = s.intent(s.now(), Input::Submit(drafts.pop().unwrap()));
+    assert_eq!((view.kind, view.mark), (Kind::Working, ""));
+    // no question on the way: nobody answers one here
+    let done = until(&mut s, &mut drafts, "the end of the task", |v| v.kind != Kind::Working);
+    assert_eq!((done.kind, done.note.as_str(), done.mark), (Kind::Done, words::FINISHED, words::RELAXED_MARK));
+    assert_eq!(world.acted(), ["click"], "the click on Send was sent");
+    assert_eq!(s.target().map(|t| (t.app.as_str(), t.bundle.as_str(), t.window_id)), Some(("Notes", "org.example.notes", 3)));
+    assert!(!world.prompt(2).contains("the user declined"));
+
+    // the file says "standard" again: looked at again, the mark is gone, and so is the task
+    world.write_settings(&[("limits", "standard")]);
+    assert_eq!(s.reload(s.now()).mark, "");
+    s.intent(s.now(), Input::Submit("send it again".into()));
+    let view = until(&mut s, &mut drafts, "the second refusal", |v| v.kind == Kind::Failed);
+    assert_eq!((view.note.as_str(), view.mark, world.acted().len()), ("Desksteer cannot work in Notes yet.", "", 1));
+
+    // the checkbox of the set-up page: Save writes the member, and the window shows the mark at once
+    let url = world.endpoint.url();
+    let view = s.form_intent(s.now(), setup::Input::Save(Typed { relaxed: true, ..typed(&url, "test-model", "") }));
+    assert_eq!((s.form().says.as_str(), view.mark), (words::SAVED, words::RELAXED_MARK));
+    assert!(std::fs::read_to_string(world.settings()).unwrap().contains("\"limits\": \"relaxed\""));
+    assert_eq!(s.form_fill().and_then(|fill| fill.relaxed), Some(true));
+    let view = s.form_intent(s.now(), setup::Input::Save(typed(&url, "test-model", "")));
+    assert_eq!((s.form().says.as_str(), view.mark), (words::SAVED, ""));
+    assert!(std::fs::read_to_string(world.settings()).unwrap().contains("\"limits\": \"standard\""));
+
+    // a session that begins with a file that says "relaxed" shows the mark from the start; a value that is
+    // neither of the two is a file that cannot be used, and relaxes nothing
+    drop(s);
+    world.write_settings(&[("limits", "relaxed")]);
+    let s = world.session("--front 3", "org.example.notes");
+    assert_eq!((s.view().kind, s.view().mark), (Kind::Idle, "Relaxed limits"));
+    drop(s);
+    world.write_settings(&[("limits", "off")]);
+    let mut s = world.session("--front 3", "org.example.notes");
+    assert_eq!((s.view().kind, s.view().mark), (Kind::Setup, ""));
+    assert!(s.view().note.ends_with("cannot be used: \"limits\" is \"standard\" or \"relaxed\""), "{}", s.view().note);
+    s.intent(s.now(), Input::Submit("send the note".into()));
+    let view = until(&mut s, &mut drafts, "the refusal", |v| !v.busy);
+    assert_eq!((view.kind, world.acted().len()), (Kind::Setup, 1));
 }
 
 /// A click with consequences is the person's to allow: Dismiss, and it is not sent.
@@ -647,7 +721,7 @@ fn the_model_form_from_a_first_start_to_a_task() {
     std::fs::remove_file(world.settings()).unwrap();
     let mut s = world.session("", "com.apple.calculator");
     let url = world.endpoint.url();
-    assert_eq!(s.form_fill(), Some(Fill { fields: Some((HOSTED_ENDPOINT.to_string(), HOSTED_MODEL.to_string())), clear_key: true }));
+    assert_eq!(s.form_fill(), Some(Fill { fields: Some((HOSTED_ENDPOINT.to_string(), HOSTED_MODEL.to_string())), clear_key: true, relaxed: Some(false) }));
     assert_eq!((s.form().choice, s.form().editable, s.form().key_placeholder, s.view().kind), (Choice::Hosted, false, words::KEY_EMPTY_HOSTED, Kind::Setup));
 
     // "Test" tries what is in the fields, saved or not, with the key in the field: nothing is written anywhere
@@ -671,7 +745,7 @@ fn the_model_form_from_a_first_start_to_a_task() {
     assert_eq!(s.settings().as_ref().map(|settings| settings.model.clone()), Ok(Some("test-model".to_string())));
     let form = s.form();
     assert_eq!((form.says.as_str(), form.wrong, form.key_placeholder, form.forget), (words::SAVED_WITH_KEY, false, words::KEY_STORED, true));
-    assert_eq!(s.form_fill(), Some(Fill { fields: Some((url.clone(), "test-model".to_string())), clear_key: true }), "the key is gone from the window");
+    assert_eq!(s.form_fill(), Some(Fill { fields: Some((url.clone(), "test-model".to_string())), clear_key: true, relaxed: Some(false) }), "the key is gone from the window");
     // saving again with an empty key field leaves the key as it is
     s.form_intent(s.now(), setup::Input::Save(typed(&url, "test-model", "")));
     assert_eq!((s.form().says.as_str(), world.keys.kept().len()), (words::SAVED, 1));

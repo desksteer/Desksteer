@@ -1,5 +1,5 @@
-//! The app's settings: one JSON file. A person may write it by hand; the set-up page writes two of its members,
-//! `endpoint` and `model`, and leaves every other member as it stands ([`save`]). The file holds no secret: a key
+//! The app's settings: one JSON file. A person may write it by hand; the set-up page writes three of its members,
+//! `endpoint`, `model` and `limits`, and leaves every other member as it stands ([`save`]). The file holds no secret: a key
 //! is named by the file it is in or by an environment variable, and a key that is entered in the set-up page goes
 //! to the system's keychain ([`crate::keys`]), never into this file.
 //!
@@ -10,7 +10,8 @@
 //!   "api_key_file": "~/.config/desksteer/key",
 //!   "speed": "fast",
 //!   "shortcut": "control+space",
-//!   "voice_language": "en-US"
+//!   "voice_language": "en-US",
+//!   "limits": "standard"
 //! }
 //! ```
 //!
@@ -18,11 +19,14 @@
 //! same environment variables (`DESKSTEER_ENDPOINT`, `DESKSTEER_MODEL`, `DESKSTEER_API_KEY`). `api_key_env` names
 //! another variable instead of a file. `speed` is "deliberate", "balanced" or "fast"; `shortcut` shows and hides the
 //! window from anywhere. `voice_language` is the language voice listens for (left out: the system's language).
+//! `limits` is "standard" (also when it is left out) or "relaxed", the window's setting for testing
+//! ([`crate::policy::Limits`]); the command-line program does not read it.
 
 use std::path::{Path, PathBuf};
 
 use crate::json::Json;
 use crate::panel::{words, Speed};
+use crate::policy::Limits;
 
 /// The folder of the settings file, under the home folder.
 pub const FOLDER: &str = "Library/Application Support/Desksteer";
@@ -41,6 +45,8 @@ pub struct Settings {
     pub shortcut: Shortcut,
     /// the language voice listens for, as a tag like "en-US" (`None`: the system's language)
     pub voice_language: Option<String>,
+    /// how much of the per-app limits the window applies (left out: all of them)
+    pub limits: Limits,
 }
 
 /// A key with modifiers, for the shortcut that shows and hides the window.
@@ -167,7 +173,12 @@ pub fn parse(text: &str) -> Result<Settings, String> {
     if voice_language.as_ref().is_some_and(|t| !tag(t)) {
         return Err(words::BAD_LANGUAGE.to_string());
     }
-    let settings = Settings { endpoint: text_at("endpoint")?, model: text_at("model")?, api_key_file: text_at("api_key_file")?, api_key_env: text_at("api_key_env")?, speed, shortcut, voice_language };
+    let limits = match text_at("limits")? {
+        None => Limits::Standard,
+        Some(word) => Limits::parse(&word).ok_or(words::BAD_LIMITS)?,
+    };
+    let settings =
+        Settings { endpoint: text_at("endpoint")?, model: text_at("model")?, api_key_file: text_at("api_key_file")?, api_key_env: text_at("api_key_env")?, speed, shortcut, voice_language, limits };
     if settings.api_key_file.is_some() && settings.api_key_env.is_some() {
         return Err(words::TWO_KEYS.to_string());
     }
@@ -265,9 +276,29 @@ fn members(text: &str) -> Option<(usize, Vec<(String, std::ops::Range<usize>)>)>
 }
 
 /// `text`, a settings file as a person wrote it, with `endpoint` and `model` set to these two values and nothing
+/// else touched ([`with_values`]). `None`: the text is not a JSON object.
+pub fn with_model(text: &str, endpoint: &str, model: &str) -> Option<String> {
+    with_values(text, &[("endpoint", endpoint), ("model", model)])
+}
+
+/// [`with_model`], and `limits` as well, in the way that changes least of what the person wrote. A file that
+/// already means these limits keeps its `limits` member as it is, there or not. Otherwise "relaxed" is written,
+/// and "standard" is written over a `limits` member that is there: no member is added to say what a file without
+/// it says already.
+pub fn with_all(text: &str, endpoint: &str, model: &str, limits: Limits) -> Option<String> {
+    let has_limits = members(text)?.1.iter().any(|(name, _)| name == "limits");
+    let says_so = parse(text).is_ok_and(|settings| settings.limits == limits);
+    let mut values = vec![("endpoint", endpoint), ("model", model)];
+    if !says_so && (limits == Limits::Relaxed || has_limits) {
+        values.push(("limits", limits.name()));
+    }
+    with_values(text, &values)
+}
+
+/// `text`, a settings file as a person wrote it, with the members named in `values` set to these texts and nothing
 /// else touched: not another member, not the order, not the spacing. A member that is not there yet is put first,
 /// set apart the way the first member is. `None`: the text is not a JSON object.
-pub fn with_model(text: &str, endpoint: &str, model: &str) -> Option<String> {
+fn with_values(text: &str, values: &[(&str, &str)]) -> Option<String> {
     let (first, found) = members(text)?;
     // the space between the brace and the first member: what sets members apart in this file
     let lead_from = text[..first].rfind('{').map_or(first, |brace| brace + 1);
@@ -276,8 +307,8 @@ pub fn with_model(text: &str, endpoint: &str, model: &str) -> Option<String> {
     let mut fresh = Vec::new();
     // from the back, so that the places further up stay where they are
     let mut places: Vec<(std::ops::Range<usize>, String)> = Vec::new();
-    for (name, value) in [("endpoint", endpoint), ("model", model)] {
-        let written = Json::from(value).dumps(false);
+    for (name, value) in values {
+        let written = Json::from(*value).dumps(false);
         let at: Vec<_> = found.iter().filter(|(n, _)| n == name).map(|(_, place)| place.clone()).collect();
         if at.is_empty() {
             fresh.push(format!("\"{name}\": {written}"));
@@ -296,30 +327,33 @@ pub fn with_model(text: &str, endpoint: &str, model: &str) -> Option<String> {
     Some(out)
 }
 
-/// A settings file with these two members and nothing else, as the set-up page writes it when there is none.
-fn new_file(endpoint: &str, model: &str) -> String {
-    format!("{{\n  \"endpoint\": {},\n  \"model\": {}\n}}\n", Json::from(endpoint).dumps(false), Json::from(model).dumps(false))
+/// A settings file as the set-up page writes it when there is none: the two members, and `limits` only when they
+/// are relaxed.
+fn new_file(endpoint: &str, model: &str, limits: Limits) -> String {
+    let relaxed = if limits == Limits::Relaxed { format!(",\n  \"limits\": \"{}\"", limits.name()) } else { String::new() };
+    format!("{{\n  \"endpoint\": {},\n  \"model\": {}{relaxed}\n}}\n", Json::from(endpoint).dumps(false), Json::from(model).dumps(false))
 }
 
-/// Write `endpoint` and `model` to the settings file, for the set-up page. The folder and the file are made when
-/// they are missing. In a file that is there, every other member stays exactly as the person wrote it. A file that
-/// is there and cannot be used is not written to: the `Err` says so, in a sentence for the person.
-pub fn save(path: Option<&Path>, endpoint: &str, model: &str) -> Result<(), String> {
+/// Write `endpoint`, `model` and `limits` to the settings file, for the set-up page ([`with_all`]). The folder and
+/// the file are made when they are missing. In a file that is there, every other member stays exactly as the
+/// person wrote it. A file that is there and cannot be used is not written to: the `Err` says so, in a sentence
+/// for the person.
+pub fn save(path: Option<&Path>, endpoint: &str, model: &str, limits: Limits) -> Result<(), String> {
     let path = path.ok_or(words::NO_HOME)?;
     let name = shown(path);
     let (endpoint, model) = (endpoint.trim(), model.trim());
     let text = match std::fs::read_to_string(path) {
         Ok(text) => {
             parse(&text).map_err(|why| words::left_as_it_is(&name, &why))?;
-            with_model(&text, endpoint, model).ok_or_else(|| words::left_as_it_is(&name, words::NOT_AN_OBJECT))?
+            with_all(&text, endpoint, model, limits).ok_or_else(|| words::left_as_it_is(&name, words::NOT_AN_OBJECT))?
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => new_file(endpoint, model),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => new_file(endpoint, model, limits),
         Err(_) => return Err(words::left_as_it_is(&name, words::NOT_READABLE)),
     };
-    // what is about to be written is read once more: it must be a settings file with these two values, or the
-    // file stays as it is
+    // what is about to be written is read once more: it must be a settings file with these values, or the file
+    // stays as it is
     let wanted = |value: &str| Some(value.to_string()).filter(|v| !v.is_empty());
-    if !parse(&text).is_ok_and(|s| s.endpoint == wanted(endpoint) && s.model == wanted(model)) {
+    if !parse(&text).is_ok_and(|s| s.endpoint == wanted(endpoint) && s.model == wanted(model) && s.limits == limits) {
         return Err(words::not_written(&name));
     }
     if let Some(folder) = path.parent() {
@@ -370,6 +404,16 @@ mod tests {
         }
         assert_eq!(parse(r#"{"api_key_file": "a", "api_key_env": "B"}"#).unwrap_err(), words::TWO_KEYS);
         assert!(parse("{").is_err());
+        // the limits: standard unless the file says "relaxed" in so many words
+        assert_eq!(s.limits, Limits::Standard);
+        for (written, limits) in [("standard", Limits::Standard), ("relaxed", Limits::Relaxed), (" Relaxed ", Limits::Relaxed), ("", Limits::Standard)] {
+            assert_eq!(parse(&format!(r#"{{"limits": "{written}"}}"#)).unwrap().limits, limits, "{written:?}");
+        }
+        assert_eq!(parse(r#"{"limits": null}"#).unwrap().limits, Limits::Standard);
+        for bad in ["off", "none", "relaxed!", "no limits"] {
+            assert_eq!(parse(&format!(r#"{{"limits": "{bad}"}}"#)).unwrap_err(), words::BAD_LIMITS, "{bad}");
+        }
+        assert_eq!(parse(r#"{"limits": true}"#).unwrap_err(), "\"limits\" is not a text");
     }
 
     #[test]
@@ -435,6 +479,34 @@ mod tests {
         }
     }
 
+    /// The third member the set-up page sets: written when the limits are relaxed, and never added to say
+    /// "standard", which a file without it says already.
+    #[test]
+    fn the_limits_are_set_with_the_least_change() {
+        let (e, m) = ("https://models.example.test/v1", "m");
+        let plain = format!("{{\n  \"endpoint\": \"{e}\",\n  \"model\": \"{m}\",\n  \"speed\": \"fast\"\n}}\n");
+        // no member, standard: the file is as it was
+        assert_eq!(with_all(&plain, e, m, Limits::Standard).unwrap(), plain);
+        // no member, relaxed: one member more, and nothing else
+        let relaxed = with_all(&plain, e, m, Limits::Relaxed).unwrap();
+        assert_eq!(relaxed, plain.replacen("{\n  ", "{\n  \"limits\": \"relaxed\",\n  ", 1));
+        assert_eq!(parse(&relaxed).map(|s| (s.limits, s.speed, s.model)), Ok((Limits::Relaxed, Speed::Fast, Some(m.to_string()))));
+        // saved again as it is: nothing changes
+        assert_eq!(with_all(&relaxed, e, m, Limits::Relaxed).unwrap(), relaxed);
+        // switched off again: the member stays where it is and says "standard"
+        assert_eq!(with_all(&relaxed, e, m, Limits::Standard).unwrap(), relaxed.replace("\"relaxed\"", "\"standard\""));
+        // a member the person wrote, in their own spelling, is left alone while it means the same
+        let own = format!("{{\"model\": \"{m}\", \"limits\" :  \"Standard\", \"endpoint\": \"{e}\"}}");
+        assert_eq!(with_all(&own, e, m, Limits::Standard).unwrap(), own);
+        assert_eq!(with_all(&own, e, m, Limits::Relaxed).unwrap(), own.replace("\"Standard\"", "\"relaxed\""));
+        let null = format!("{{\"limits\": null, \"model\": \"{m}\", \"endpoint\": \"{e}\"}}");
+        assert_eq!(with_all(&null, e, m, Limits::Standard).unwrap(), null);
+        assert_eq!(with_all(&null, e, m, Limits::Relaxed).unwrap(), null.replace("null", "\"relaxed\""));
+        // an empty file of settings
+        assert_eq!(with_all("{}", e, m, Limits::Relaxed).unwrap(), format!(r#"{{"endpoint": "{e}", "model": "{m}", "limits": "relaxed"}}"#));
+        assert_eq!(with_all("[]", e, m, Limits::Relaxed), None);
+    }
+
     /// Saving from the set-up page: the file and its folder are made when they are missing, a file that is there
     /// keeps everything else, and a file that cannot be used is left as it is.
     #[test]
@@ -443,34 +515,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let file = dir.join("a folder").join("settings.json");
         let name = shown(&file);
-        assert_eq!(save(None, "http://127.0.0.1:8000/v1", "m"), Err(words::NO_HOME.to_string()));
+        assert_eq!(save(None, "http://127.0.0.1:8000/v1", "m", Limits::Standard), Err(words::NO_HOME.to_string()));
         // neither the folder nor the file is there
-        assert_eq!(save(Some(&file), " http://127.0.0.1:8000/v1 ", " m\n"), Ok(()));
+        assert_eq!(save(Some(&file), " http://127.0.0.1:8000/v1 ", " m\n", Limits::Standard), Ok(()));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\n  \"endpoint\": \"http://127.0.0.1:8000/v1\",\n  \"model\": \"m\"\n}\n");
+        // the limits: relaxed is written, and standard afterwards is written over it
+        assert_eq!(save(Some(&file), "http://127.0.0.1:8000/v1", "m", Limits::Relaxed), Ok(()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\n  \"limits\": \"relaxed\",\n  \"endpoint\": \"http://127.0.0.1:8000/v1\",\n  \"model\": \"m\"\n}\n");
+        assert_eq!(load(Some(&file)).unwrap().limits, Limits::Relaxed);
+        assert_eq!(save(Some(&file), "http://127.0.0.1:8000/v1", "m", Limits::Standard), Ok(()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\n  \"limits\": \"standard\",\n  \"endpoint\": \"http://127.0.0.1:8000/v1\",\n  \"model\": \"m\"\n}\n");
+        // no file, and relaxed from the start
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(save(Some(&file), "http://127.0.0.1:8000/v1", "m", Limits::Relaxed), Ok(()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\n  \"endpoint\": \"http://127.0.0.1:8000/v1\",\n  \"model\": \"m\",\n  \"limits\": \"relaxed\"\n}\n");
         // a file with more in it: the rest stays, to the letter
         let own = "{\"shortcut\": \"option+space\",\n \"model\": \"m\", \"api_key_env\":   \"INVENTED_KEY\", \"endpoint\": \"http://127.0.0.1:8000/v1\"}";
         std::fs::write(&file, own).unwrap();
-        assert_eq!(save(Some(&file), "https://models.example.test/v1", "another"), Ok(()));
+        assert_eq!(save(Some(&file), "https://models.example.test/v1", "another", Limits::Standard), Ok(()));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), own.replace("\"m\"", "\"another\"").replace("http://127.0.0.1:8000/v1", "https://models.example.test/v1"));
         let read = load(Some(&file)).unwrap();
         assert_eq!((read.model.as_deref(), read.api_key_env.as_deref(), read.shortcut.label().as_str()), (Some("another"), Some("INVENTED_KEY"), "Option+Space"));
         // a file that cannot be used is not written to, and the sentence says why and what to do
-        for (unusable, why) in [("{\"model\": \"m\", \"speed\": \"warp\"}", words::BAD_SPEED), ("[]", words::NOT_AN_OBJECT), ("{\"model\": 3}", "\"model\" is not a text")] {
+        for (unusable, why) in
+            [("{\"model\": \"m\", \"speed\": \"warp\"}", words::BAD_SPEED), ("[]", words::NOT_AN_OBJECT), ("{\"model\": 3}", "\"model\" is not a text"), ("{\"limits\": \"off\"}", words::BAD_LIMITS)]
+        {
             std::fs::write(&file, unusable).unwrap();
-            let said = save(Some(&file), "http://127.0.0.1:8000/v1", "m").unwrap_err();
+            let said = save(Some(&file), "http://127.0.0.1:8000/v1", "m", Limits::Relaxed).unwrap_err();
             assert_eq!(said, format!("{name} was left as it is: {why}. Correct or remove the file, then press Save again."));
             assert_eq!(std::fs::read_to_string(&file).unwrap(), unusable);
         }
         for not_json in ["", "{\"model\": \"m\"", "{\"model\": \"m\"} and more"] {
             std::fs::write(&file, not_json).unwrap();
-            let said = save(Some(&file), "http://127.0.0.1:8000/v1", "m").unwrap_err();
+            let said = save(Some(&file), "http://127.0.0.1:8000/v1", "m", Limits::Standard).unwrap_err();
             assert!(said.starts_with(&format!("{name} was left as it is: ")) && said.ends_with(". Correct or remove the file, then press Save again."), "{not_json:?}: {said}");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), not_json);
         }
         // what is there cannot be read as a file at all: a folder of that name
         let folder = dir.join("settings.json");
         std::fs::create_dir_all(&folder).unwrap();
-        assert_eq!(save(Some(&folder), "http://127.0.0.1:8000/v1", "m"), Err(format!("{} was left as it is: {}. Correct or remove the file, then press Save again.", shown(&folder), words::NOT_READABLE)));
+        assert_eq!(save(Some(&folder), "http://127.0.0.1:8000/v1", "m", Limits::Standard), Err(format!("{} was left as it is: {}. Correct or remove the file, then press Save again.", shown(&folder), words::NOT_READABLE)));
         assert!(folder.is_dir());
         let _ = std::fs::remove_dir_all(&dir);
     }

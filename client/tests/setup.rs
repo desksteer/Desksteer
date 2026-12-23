@@ -3,14 +3,15 @@
 
 use desksteer::engine::DEFAULT_ENDPOINT;
 use desksteer::panel::words;
+use desksteer::policy::Limits;
 use desksteer::settings::{parse, HOSTED_ENDPOINT, HOSTED_MODEL};
 use desksteer::setup::{Choice, Effect, Fill, Form, Input, Start, Typed};
 
-/// An effect as a table writes it; "-" stands for no key.
+/// An effect as a table writes it; "-" stands for no key, and a save with relaxed limits says so at its end.
 fn show(effect: &Effect) -> String {
     let or_none = |key: &Option<String>| key.clone().unwrap_or_else(|| "-".to_string());
     match effect {
-        Effect::Save { endpoint, model, key } => format!("save({endpoint} {model} {})", or_none(key)),
+        Effect::Save { endpoint, model, limits, key } => format!("save({endpoint} {model} {}{})", or_none(key), if *limits == Limits::Relaxed { " relaxed" } else { "" }),
         Effect::Test { test, endpoint, model, key } => format!("test{test}({endpoint} {model} {})", or_none(key)),
         Effect::Forget { endpoint } => format!("forget({endpoint})"),
     }
@@ -32,7 +33,12 @@ fn play(name: &str, form: &mut Form, rows: Vec<Row>) {
 }
 
 fn typed(endpoint: &str, model: &str, key: &str) -> Typed {
-    Typed { endpoint: endpoint.to_string(), model: model.to_string(), key: key.to_string() }
+    Typed { endpoint: endpoint.to_string(), model: model.to_string(), key: key.to_string(), relaxed: false }
+}
+
+/// The same fields, with "Relaxed limits" ticked.
+fn ticked(typed: Typed) -> Typed {
+    Typed { relaxed: true, ..typed }
 }
 
 /// Nothing is set anywhere: no settings file, nothing in the environment.
@@ -61,7 +67,7 @@ const OWN: &str = "http://127.0.0.1:8000/v1";
 #[test]
 fn a_first_start_offers_the_hosted_model() {
     let mut form = opened(nothing());
-    assert_eq!(form.take_fill(), Some(Fill { fields: fields(HOSTED_ENDPOINT, HOSTED_MODEL), clear_key: true }));
+    assert_eq!(form.take_fill(), Some(Fill { fields: fields(HOSTED_ENDPOINT, HOSTED_MODEL), clear_key: true, relaxed: Some(false) }));
     assert_eq!(form.take_fill(), None, "a change to the fields is handed over once");
     assert_eq!((HOSTED_ENDPOINT, HOSTED_MODEL), ("https://api.desksteer.com/v1", "qwen/qwen4-35b-a3b"));
     let view = form.view(false);
@@ -88,7 +94,7 @@ fn a_first_start_offers_the_hosted_model() {
     );
     // after a save the fields show what was written, and the key is gone from the window
     form.step(Input::Saved(Ok(true)));
-    assert_eq!(form.take_fill(), Some(Fill { fields: fields(HOSTED_ENDPOINT, HOSTED_MODEL), clear_key: true }));
+    assert_eq!(form.take_fill(), Some(Fill { fields: fields(HOSTED_ENDPOINT, HOSTED_MODEL), clear_key: true, relaxed: Some(false) }));
 }
 
 /// "My own endpoint": the fields are the person's, checked before anything is written or sent.
@@ -125,7 +131,7 @@ fn my_own_endpoint() {
     form.step(Input::Choose(Choice::Hosted, typed("x", "y", "")));
     assert_eq!(form.take_fill(), None);
     form.step(Input::Choose(Choice::Own, typed(HOSTED_ENDPOINT, HOSTED_MODEL, "")));
-    assert_eq!(form.take_fill(), Some(Fill { fields: fields(OWN, "my-model"), clear_key: false }), "a key that was typed stays in its field");
+    assert_eq!(form.take_fill(), Some(Fill { fields: fields(OWN, "my-model"), clear_key: false, relaxed: None }), "a key that was typed stays in its field, and the checkbox as it is");
     assert_eq!((form.view(false).choice, form.endpoint()), (Choice::Own, OWN));
 }
 
@@ -159,6 +165,61 @@ fn what_is_set_when_the_form_opens() {
     // what the last task found wrong is said here as well
     let told = Start { told: Some("the key file is missing".into()), ..file(r#"{"endpoint": "http://127.0.0.1:9000/v1", "model": "m"}"#) };
     assert_eq!(shown(told), own("http://127.0.0.1:9000/v1", "m", "the key file is missing", true));
+}
+
+/// "Relaxed limits": off unless the settings file says otherwise, part of what Save writes, and the person's to
+/// tick or clear like a field.
+#[test]
+fn the_switch_for_relaxed_limits() {
+    let ticked_when = |start: Start| {
+        let mut form = opened(start);
+        (form.relaxed(), form.take_fill().and_then(|fill| fill.relaxed))
+    };
+    // a first start, a file without the member, a file that says "standard": not ticked
+    assert_eq!(ticked_when(nothing()), (false, Some(false)));
+    assert_eq!(ticked_when(file(r#"{"model": "m"}"#)), (false, Some(false)));
+    assert_eq!(ticked_when(file(r#"{"model": "m", "limits": "standard"}"#)), (false, Some(false)));
+    // a file that says "relaxed": ticked
+    assert_eq!(ticked_when(file(r#"{"model": "m", "limits": "relaxed"}"#)), (true, Some(true)));
+    // a file that cannot be used relaxes nothing
+    assert_eq!(ticked_when(Start { file: Err("the file cannot be used".into()), ..nothing() }), (false, Some(false)));
+
+    let mut form = opened(file(r#"{"endpoint": "http://127.0.0.1:8000/v1", "model": "m", "limits": "relaxed"}"#));
+    form.take_fill();
+    play(
+        "limits",
+        &mut form,
+        vec![
+            // Save writes what the checkbox shows at that moment
+            (Input::Save(ticked(typed(OWN, "m", ""))), "save(http://127.0.0.1:8000/v1 m - relaxed)", "", false),
+            (Input::Saved(Ok(false)), "", words::SAVED, false),
+            (Input::Save(typed(OWN, "m", "")), "save(http://127.0.0.1:8000/v1 m -)", words::SAVED, false),
+            (Input::Saved(Ok(false)), "", words::SAVED, false),
+            // with a key, and for the hosted model as well
+            (Input::Save(ticked(typed(OWN, "m", "invented-key"))), "save(http://127.0.0.1:8000/v1 m invented-key relaxed)", words::SAVED, false),
+            (Input::Choose(Choice::Hosted, ticked(typed(OWN, "m", ""))), "", "", false),
+            (Input::Save(ticked(typed(HOSTED_ENDPOINT, HOSTED_MODEL, ""))), "save(https://api.desksteer.com/v1 qwen/qwen4-35b-a3b - relaxed)", "", false),
+            // nothing is written while the address is wrong, ticked or not
+            (Input::Choose(Choice::Own, ticked(typed(HOSTED_ENDPOINT, HOSTED_MODEL, ""))), "", "", false),
+            (Input::Save(ticked(typed("127.0.0.1", "m", ""))), "", words::BAD_ADDRESS, true),
+            // a test sends nothing about the limits
+            (Input::Test(ticked(typed(OWN, "m", ""))), "test1(http://127.0.0.1:8000/v1 m -)", words::TESTING, false),
+        ],
+    );
+    // choosing a model changes the fields and leaves the checkbox to the person
+    let mut form = opened(nothing());
+    form.take_fill();
+    form.step(Input::Choose(Choice::Own, ticked(typed(HOSTED_ENDPOINT, HOSTED_MODEL, ""))));
+    form.step(Input::Choose(Choice::Hosted, ticked(typed(OWN, "m", ""))));
+    assert_eq!(form.take_fill().map(|fill| fill.relaxed), Some(None));
+    assert!(form.relaxed(), "what the person ticked is what the form has");
+    // after a save the checkbox shows what was written
+    form.step(Input::Save(ticked(typed(HOSTED_ENDPOINT, HOSTED_MODEL, ""))));
+    form.step(Input::Saved(Ok(false)));
+    assert_eq!(form.take_fill().and_then(|fill| fill.relaxed), Some(true));
+    // the two sentences of the switch
+    assert_eq!(words::RELAXED, "Relaxed limits (for testing)");
+    assert_eq!(words::RELAXED_NOTE, "Tasks may start in any app, and Desksteer does not ask before a consequential click. Password fields are still typed by you. Use a separate macOS account.");
 }
 
 /// Where the key comes from: when the settings file says, the file's choice wins and the key field is not used.

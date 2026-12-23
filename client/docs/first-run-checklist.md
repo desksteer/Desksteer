@@ -433,3 +433,42 @@ For the same reason macOS may ask for your keychain password when the newly buil
 build saved (at "Test" without a key in the field, or at the first task): to the keychain it is another program.
 Allow it, or press "Forget key" and save the key again. An app that is signed for release keeps its access from
 one version to the next.
+
+## Part 5: the switch for testing
+
+**37. Relaxed limits (for testing).**
+This switch is for testing only. Use it in a separate macOS account that holds nothing of yours, and leave it off
+everywhere else.
+Expect, before anything is changed: in the "Model" form of the set-up page, under the Key field, a checkbox
+"Relaxed limits (for testing)" that is not ticked, and under it: "Tasks may start in any app, and Desksteer does
+not ask before a consequential click. Password fields are still typed by you. Use a separate macOS account." The
+whole page still fits on the display below the small window, as in check 7. In the small window nothing stands
+between the title and the menu.
+Do: bring a window of an app to the front that is not Calculator, TextEdit, Finder or System Settings (Notes, with
+a test note), and ask for a task.
+Expect: "Not started" and "Desksteer cannot work in Notes yet."
+Do: tick the checkbox and press "Save".
+Expect: "Saved." In the small window "Relaxed limits" stands in orange between the title and the menu, and stays
+there whatever else the window says. The settings file has one member more, `"limits": "relaxed"`, and is
+otherwise as it was.
+Do: ask for the same task again.
+Expect: it starts and works in that app. A click on a button named Send, Delete, Pay or Publish is sent without
+"Your turn" (check 20 no longer applies). In System Settings a switch can be changed (try one that does no harm,
+such as the appearance). The menu bar and the window's close, minimise and full-screen buttons are still never
+clicked, the task still stays in its one window, and Stop, pausing (check 19) and Quit work as before.
+Do: open a test page of your own with a password field in a browser (never a real account), and ask for a task
+that leads to it.
+Expect: "Your turn", the label "Enter your password here." and the buttons "Skip" and "Continue", exactly as in
+check 21. The password is typed by you and appears in no line of the window.
+If the password is typed for you, or shows up anywhere in the window: stop and report it.
+Do: put the window away with the shortcut and bring it back.
+Expect: the pill shows the state in one word and not the mark; the window shows the mark again.
+Do: untick the checkbox and press "Save".
+Expect: the mark is gone from the small window, the settings file says `"limits": "standard"`, and a task in Notes
+is "Not started" again.
+If the mark stays, or a task still starts there: report it, and remove the `"limits"` member from the settings
+file by hand, then press "Check again".
+Do: write `"limits": "off"` into the settings file and press "Check again".
+Expect: the small window says "Set up" and that the settings file cannot be used: `"limits" is "standard" or
+"relaxed"`; the form says the same in red. No task starts, and no mark is shown. Remove the member and press "Check
+again" to finish.

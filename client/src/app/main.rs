@@ -31,7 +31,7 @@ use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventModifierFlags,
     NSEventType, NSFloatingWindowLevel, NSFont, NSFontWeightRegular, NSImage, NSLineBreakMode, NSMenu, NSMenuItem, NSPanel, NSPopUpButton, NSResponder, NSScreen,
-    NSSecureTextField, NSStatusWindowLevel, NSTextField, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
+    NSSecureTextField, NSStatusWindowLevel, NSTextAlignment, NSTextField, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
     NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSURL};
@@ -59,6 +59,10 @@ const SIDE: f64 = 20.0;
 const NAME_W: f64 = 84.0;
 const FIELD_X: f64 = 110.0;
 const FIELD_W: f64 = 300.0;
+/// In the "Model" form: the height of the checkbox for relaxed limits with the two lines under it.
+const RELAXED_H: f64 = 48.0;
+/// The small window's top line: how wide the title is, and the mark between it and the menu.
+const TITLE_W: f64 = 190.0;
 /// Signs of the person's activity are passed on at most this often.
 const ACTIVITY_EVERY: Ms = 40;
 /// After the window was moved, how soon it is looked at again to see whether it was let go.
@@ -348,6 +352,8 @@ struct SetupPage {
     model: Retained<NSTextField>,
     key: Retained<NSSecureTextField>,
     key_note: Retained<NSTextField>,
+    /// the checkbox "Relaxed limits": part of the form, written with Save
+    relaxed: Retained<NSButton>,
     says: Retained<NSTextField>,
     forget: Retained<NSButton>,
     test: Retained<NSButton>,
@@ -376,8 +382,8 @@ impl SetupPage {
         };
         text(frame(SIDE, page.intro_y, w - 2.0 * SIDE, SETUP_INTRO_H), &plain, false, 2, words::SETUP_INTRO);
         // the form, from its top line down: whose model; the address and the name; the key; a line about the key;
-        // what came of the last press, next to the two buttons
-        let y = page.form_y;
+        // the switch for relaxed limits with its line; what came of the last press, next to the two buttons
+        let y = page.form_y + RELAXED_H;
         text(frame(SIDE, y + 126.0, NAME_W, 18.0), &NSFont::boldSystemFontOfSize(NSFont::systemFontSize()), false, 1, words::MODEL);
         let choice = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), frame(FIELD_X - 2.0, y + 122.0, 240.0, 26.0), false);
         for choice_of in [Choice::Hosted, Choice::Own] {
@@ -406,20 +412,33 @@ impl SetupPage {
         }
         let forget = button(mtm, words::FORGET_KEY, controller, sel!(forgetKey:), 0, frame(second - 4.0, y + 59.0, 110.0, 28.0));
         let key_note = text(frame(FIELD_X, y + 44.0, w - SIDE - FIELD_X, 16.0), &small, true, 1, "");
+        // from here down the heights count from the form's lower edge again
+        let y = page.form_y;
+        // SAFETY: as for the pop-up button; a tick counts like a field that was left
+        let relaxed = unsafe { NSButton::checkboxWithTitle_target_action(&ns(words::RELAXED), Some(target), Some(sel!(fieldLeft:)), mtm) };
+        relaxed.setFrame(frame(SIDE - 2.0, y + 73.0, 300.0, 18.0));
+        relaxed.setFont(Some(&plain));
+        text(frame(SIDE, y + 44.0, w - 2.0 * SIDE, 28.0), &small, true, 2, words::RELAXED_NOTE);
         let (button_w, gap) = (90.0, 8.0);
         let says = text(frame(SIDE, y, w - 2.0 * SIDE - 2.0 * (button_w + gap), 42.0), &small, true, 3, "");
         let test = button(mtm, words::TEST, controller, sel!(testModel:), 0, frame(w - SIDE - 2.0 * button_w - gap, y + 6.0, button_w, 28.0));
         let save = button(mtm, words::SAVE, controller, sel!(saveModel:), 0, frame(w - SIDE - button_w, y + 6.0, button_w, 28.0));
-        for view in [&**choice as &NSView, &address, &model, &key, &forget, &test, &save] {
+        for view in [&**choice as &NSView, &address, &model, &key, &forget, &relaxed, &test, &save] {
             content.addSubview(view);
         }
         window.setContentView(Some(&content));
-        SetupPage { window, content, lines: None, rows: Vec::new(), foot: String::new(), choice, address, model, key, key_note, says, forget, test, form: None }
+        SetupPage { window, content, lines: None, rows: Vec::new(), foot: String::new(), choice, address, model, key, key_note, relaxed, says, forget, test, form: None }
     }
 
-    /// What the three fields hold. A field that is being typed into gives what is in it so far.
+    /// What the three fields hold, and whether the checkbox is ticked. A field that is being typed into gives what
+    /// is in it so far.
     fn typed(&self) -> Typed {
-        Typed { endpoint: self.address.stringValue().to_string(), model: self.model.stringValue().to_string(), key: self.key.stringValue().to_string() }
+        Typed {
+            endpoint: self.address.stringValue().to_string(),
+            model: self.model.stringValue().to_string(),
+            key: self.key.stringValue().to_string(),
+            relaxed: self.relaxed.state() == NSControlStateValueOn,
+        }
     }
 
     /// Draw the form's view. Nothing is touched when it is what is drawn already.
@@ -495,6 +514,8 @@ struct App {
     controller: Retained<Controller>,
     panel: Retained<PanelWindow>,
     title: Retained<NSTextField>,
+    /// "Relaxed limits", between the title and the menu, while they are
+    mark: Retained<NSTextField>,
     note: Retained<NSTextField>,
     detail: Retained<NSTextField>,
     field: Retained<NSTextField>,
@@ -544,7 +565,12 @@ impl App {
         panel.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
         let content = material(mtm, SIZE, 12.0);
         let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
-        let title = label(mtm, frame(PAD, h - PAD - 18.0, w - 2.0 * PAD - 110.0, 18.0), &NSFont::boldSystemFontOfSize(NSFont::systemFontSize()), false, 1);
+        let title = label(mtm, frame(PAD, h - PAD - 18.0, TITLE_W, 18.0), &NSFont::boldSystemFontOfSize(NSFont::systemFontSize()), false, 1);
+        // the mark for relaxed limits: small, in the colour of a caution, right up to the menu; empty most of the time
+        let mark = label(mtm, frame(PAD + TITLE_W + 8.0, h - PAD - 18.0, w - 2.0 * PAD - 110.0 - TITLE_W - 16.0, 16.0), &small, false, 1);
+        mark.setAlignment(NSTextAlignment::Right);
+        mark.setTextColor(Some(&NSColor::systemOrangeColor()));
+        mark.setToolTip(Some(&ns(words::RELAXED_NOTE)));
         let note = label(mtm, frame(PAD, 62.0, w - 2.0 * PAD, 52.0), &NSFont::systemFontOfSize(NSFont::systemFontSize()), false, 3);
         // SAFETY: the weight is a constant of the system
         let mono = NSFont::monospacedSystemFontOfSize_weight(NSFont::smallSystemFontSize(), unsafe { NSFontWeightRegular });
@@ -588,7 +614,7 @@ impl App {
                 }
             }
         }
-        for view in [&**title as &NSView, &note, &detail, &field, &mic, &menu, &buttons[0], &buttons[1]] {
+        for view in [&**title as &NSView, &mark, &note, &detail, &field, &mic, &menu, &buttons[0], &buttons[1]] {
             content.addSubview(view);
         }
         panel.setContentView(Some(&content));
@@ -629,6 +655,7 @@ impl App {
             controller,
             panel,
             title,
+            mark,
             note,
             detail,
             field,
@@ -885,6 +912,7 @@ impl App {
         if view.visible {
             self.pill.orderOut(None);
             self.title.setStringValue(&ns(&view.title));
+            self.mark.setStringValue(&ns(view.mark));
             self.note.setStringValue(&ns(&view.note));
             self.detail.setStringValue(&ns(view.detail.as_deref().unwrap_or("")));
             // what the empty field says is set where voice is looked at: it depends on what is heard as well
@@ -1017,6 +1045,9 @@ impl App {
             }
             if fill.clear_key {
                 page.key.setStringValue(&ns(""));
+            }
+            if let Some(relaxed) = fill.relaxed {
+                page.relaxed.setState(if relaxed { NSControlStateValueOn } else { NSControlStateValueOff });
             }
         }
         page.draw_form(form);

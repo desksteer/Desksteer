@@ -168,6 +168,10 @@ pub mod words {
     pub const BAD_ADDRESS: &str = "The address is a URL like https://api.desksteer.com/v1 or http://127.0.0.1:8000/v1.";
     pub const NO_MODEL_NAME: &str = "Enter the model name.";
     pub const NO_HOME: &str = "There is no home folder to keep the settings in.";
+    // the set-up page: the switch for testing, and the mark the small window shows while it is on
+    pub const RELAXED: &str = "Relaxed limits (for testing)";
+    pub const RELAXED_NOTE: &str = "Tasks may start in any app, and Desksteer does not ask before a consequential click. Password fields are still typed by you. Use a separate macOS account.";
+    pub const RELAXED_MARK: &str = "Relaxed limits";
 
     /// `path`: the file or the variable, as the settings file names it.
     pub fn key_from_file(path: &str) -> String {
@@ -248,6 +252,7 @@ pub mod words {
     pub const NOT_READABLE: &str = "it cannot be read";
     pub const NOT_AN_OBJECT: &str = "it is not a JSON object";
     pub const BAD_SPEED: &str = "\"speed\" is \"deliberate\", \"balanced\" or \"fast\"";
+    pub const BAD_LIMITS: &str = "\"limits\" is \"standard\" or \"relaxed\"";
     pub const BAD_LANGUAGE: &str = "\"voice_language\" is a language tag like \"en-US\"";
     pub const BAD_SHORTCUT: &str = "\"shortcut\" is a key with Control, Option or Command, like \"control+space\"";
     pub const TWO_KEYS: &str = "name the key file or the environment variable, not both";
@@ -518,6 +523,8 @@ pub enum Input {
     /// the window was dropped with its centre at `x` on a screen `screen_w` wide
     Drag { x: f64, screen_w: f64 },
     Speed(Speed),
+    /// the limits a task is given: relaxed (the setting for testing) or not
+    Limits { relaxed: bool },
 }
 
 impl Input {
@@ -607,6 +614,8 @@ pub struct View {
     pub corner: Corner,
     pub mode: Mode,
     pub speed: Speed,
+    /// a few words that stay in sight while the limits are relaxed ("": they are not)
+    pub mark: &'static str,
     pub title: String,
     pub note: String,
     /// next to a question: the command as the model wrote it
@@ -639,6 +648,8 @@ pub struct Panel {
     corner: Corner,
     mode: Mode,
     speed: Speed,
+    /// the limits are relaxed: the window says so for as long as they are
+    relaxed: bool,
     /// see [`OWN_ACTION_MS`]
     pub own_action_ms: Ms,
     /// the person is using the computer: (since, the last sign of it)
@@ -679,6 +690,7 @@ impl Panel {
             corner: Corner::TopCentre,
             mode: Mode::Typing,
             speed: Speed::Fast,
+            relaxed: false,
             own_action_ms: OWN_ACTION_MS,
             active: None,
             ignore_until: 0,
@@ -934,6 +946,7 @@ impl Panel {
                 self.speed = speed;
                 self.own(at);
             }
+            Input::Limits { relaxed } => self.relaxed = relaxed,
         }
         // the task holds still while the person uses the computer, except while it waits for their answer anyway
         let hold = self.active.is_some() && matches!(self.phase, Phase::Working { .. });
@@ -981,6 +994,7 @@ impl Panel {
             corner: self.corner,
             mode: self.mode,
             speed: self.speed,
+            mark: if self.relaxed { words::RELAXED_MARK } else { "" },
             title: title.to_string(),
             note,
             detail,

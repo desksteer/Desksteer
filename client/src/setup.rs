@@ -4,9 +4,9 @@
 //! Nothing here draws, reads a file, asks a keychain or sends a request. The session ([`crate::session`]) does what
 //! the returned [`Effect`]s say and reports what came of it as an [`Input`]; the window draws [`Form::view`].
 //!
-//! The window keeps the three fields (Address, Model name, Key); the form does not follow every keystroke. What
-//! the fields hold comes in with each input as a [`Typed`], and when the form itself changes a field (the hosted
-//! model was chosen, a key was saved) it says so once, with [`Form::take_fill`].
+//! The window keeps the three fields (Address, Model name, Key) and the checkbox for relaxed limits; the form does
+//! not follow every keystroke. What they hold comes in with each input as a [`Typed`], and when the form itself
+//! changes one of them (the hosted model was chosen, a key was saved) it says so once, with [`Form::take_fill`].
 //!
 //! A key that was typed is in the form only for the length of one step: it goes out in an effect and is kept
 //! nowhere here. No sentence of the form carries one.
@@ -14,6 +14,7 @@
 use crate::engine::{is_endpoint, DEFAULT_ENDPOINT};
 use crate::keys::{account_of, key_from, KeyFrom};
 use crate::panel::words;
+use crate::policy::Limits;
 use crate::settings::{Settings, HOSTED_ENDPOINT, HOSTED_MODEL};
 
 /// Whose model: the two choices of the pop-up, in its order.
@@ -34,12 +35,13 @@ impl Choice {
     }
 }
 
-/// What the three fields hold at the moment something is pressed.
+/// What the three fields hold at the moment something is pressed, and whether "Relaxed limits" is ticked.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Typed {
     pub endpoint: String,
     pub model: String,
     pub key: String,
+    pub relaxed: bool,
 }
 
 /// What is set at the moment the form opens.
@@ -77,8 +79,8 @@ pub enum Input {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
-    /// write the two to the settings file, then keep the key (when one was typed) for the endpoint
-    Save { endpoint: String, model: String, key: Option<String> },
+    /// write the two and the limits to the settings file, then keep the key (when one was typed) for the endpoint
+    Save { endpoint: String, model: String, limits: Limits, key: Option<String> },
     /// send the test request with these values, off the window's thread; `key`: the one that was typed (`None`: the
     /// one that a task would be sent with)
     Test { test: u64, endpoint: String, model: String, key: Option<String> },
@@ -93,6 +95,8 @@ pub struct Fill {
     pub fields: Option<(String, String)>,
     /// empty the key field
     pub clear_key: bool,
+    /// tick "Relaxed limits", or clear it (`None`: leave it as the person has it)
+    pub relaxed: Option<bool>,
 }
 
 /// Everything the form shows besides what is typed into its fields.
@@ -123,6 +127,8 @@ pub struct Form {
     model: String,
     /// what the person had entered as their own endpoint before choosing the hosted model
     own: Option<(String, String)>,
+    /// "Relaxed limits" is ticked
+    relaxed: bool,
     key_from: KeyFrom,
     says: String,
     wrong: bool,
@@ -152,6 +158,7 @@ impl Form {
             endpoint: HOSTED_ENDPOINT.to_string(),
             model: HOSTED_MODEL.to_string(),
             own: None,
+            relaxed: false,
             key_from: KeyFrom::Keychain,
             says: String::new(),
             wrong: false,
@@ -164,6 +171,11 @@ impl Form {
     /// The address in the form: the one a key is kept for.
     pub fn endpoint(&self) -> &str {
         &self.endpoint
+    }
+
+    /// "Relaxed limits" is ticked, as far as the form knows.
+    pub fn relaxed(&self) -> bool {
+        self.relaxed
     }
 
     /// The change to the fields that is due, handed over once.
@@ -181,6 +193,7 @@ impl Form {
 
     /// Take over what the fields hold. The hosted model's address and name are not the person's to change.
     fn take(&mut self, typed: &Typed) {
+        self.relaxed = typed.relaxed;
         if self.choice == Choice::Own {
             (self.endpoint, self.model) = (typed.endpoint.trim().to_string(), typed.model.trim().to_string());
         }
@@ -220,6 +233,8 @@ impl Form {
         };
         self.choice = if is_hosted(&self.endpoint, &self.model) { Choice::Hosted } else { Choice::Own };
         self.own = None;
+        // off unless a settings file that can be used says otherwise
+        self.relaxed = file.is_some_and(|settings| settings.limits == Limits::Relaxed);
         self.key_from = match file {
             Some(settings) => key_from(settings, start.key),
             None if start.key => KeyFrom::Environment,
@@ -232,7 +247,12 @@ impl Form {
             (Ok(None), _) => self.say(words::NOT_SAVED_YET, false),
             _ => self.say("", false),
         }
-        self.fill = Some(Fill { fields: Some((self.endpoint.clone(), self.model.clone())), clear_key: true });
+        self.fill = Some(self.as_saved());
+    }
+
+    /// The fields and the checkbox as the form has them, and no key.
+    fn as_saved(&self) -> Fill {
+        Fill { fields: Some((self.endpoint.clone(), self.model.clone())), clear_key: true, relaxed: Some(self.relaxed) }
     }
 
     fn choose(&mut self, choice: Choice, typed: &Typed) {
@@ -267,7 +287,10 @@ impl Form {
                 self.take(&typed);
                 match self.fault() {
                     Some(fault) => self.say(fault, true),
-                    None => out.push(Effect::Save { endpoint: self.endpoint.clone(), model: self.model.clone(), key: self.typed_key(&typed) }),
+                    None => {
+                        let limits = if self.relaxed { Limits::Relaxed } else { Limits::Standard };
+                        out.push(Effect::Save { endpoint: self.endpoint.clone(), model: self.model.clone(), limits, key: self.typed_key(&typed) });
+                    }
                 }
             }
             Input::Test(typed) => {
@@ -292,7 +315,7 @@ impl Form {
                 self.say(if with_key { words::SAVED_WITH_KEY } else { words::SAVED }, false);
                 // the fields show what was written (without the space around it), and a key that was typed is gone
                 // from the window
-                self.fill = Some(Fill { fields: Some((self.endpoint.clone(), self.model.clone())), clear_key: true });
+                self.fill = Some(self.as_saved());
             }
             Input::Saved(Err(why)) | Input::Forgot(Err(why)) => self.say(why, true),
             Input::Forgot(Ok(())) => self.say(words::KEY_FORGOTTEN, false),
