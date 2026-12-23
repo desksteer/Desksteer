@@ -349,19 +349,30 @@ voice until it is fixed.
 
 **26. Saying a task.**
 Do: with Calculator in front and no task running, say "compute twelve times twelve" and stop speaking.
-Expect: the words appear in the field while you speak; a little more than a second after you stop, the field
-empties and the task starts.
+Expect: the words appear in the field while you speak; a little more than a second after you stop they are still
+there, nothing has started, and the line above the field says: Return or "go" sends it. Say it again to replace
+it, "cancel" to drop it. What is heard is never sent by itself: it may not be what you said.
+Do: say "go" and nothing else (or press Return).
+Expect: the field empties and the task starts.
+Do: say a sentence, wait for it to stand in the field, and say another one.
+Expect: while you say the second one it shows in the line above ("Heard: ..."), and then it stands in the field in
+place of the first. Say "cancel": the field empties and nothing starts.
+Do: say a sentence, correct a word of it in the field with the keyboard, and say "go".
+Expect: the corrected text is what the task gets.
+If the words in the field are not what you said, in another language than you spoke: voice listens for the wrong
+language. Choose yours in the small window's menu ("Voice: English", "Voice: 中文（普通话）"), or see check 34.
 Judge the pause: if it cuts you off in the middle of a sentence when you hesitate, the pause is too short; if the
 wait after you finish feels long, it is too long. Note which. It is one number in the program.
 
 **27. Saying an instruction, and "stop".**
-Do: during a task, say a short instruction, for example "use the other button".
-Expect: the task takes it up at its next step, exactly as if typed (check 18).
+Do: during a task, say a short instruction, for example "use the other button", then "go".
+Expect: the instruction waits in the field until "go" (or Return); then the task takes it up at its next step,
+exactly as if typed (check 18).
 Do: during a task, say "stop" and nothing else.
 Expect: the task stops as with the Stop button.
 Do: during a task, say a sentence that contains the word, for example "stop at the third row".
-Expect: that is taken as an instruction; the task does not stop.
-Do: with no task running, say "stop", then "yes".
+Expect: that is taken as an instruction and waits in the field; the task does not stop.
+Do: with no task running and the field empty, say "stop", then "yes", then "go".
 Expect: nothing starts; the field empties.
 
 **28. Answering a question by voice.**
@@ -419,9 +430,13 @@ Expect: the same with the microphone's sentence and line.
 Do: reset both once more and allow both, so that voice works again.
 
 **34. Another language.**
-Do: add `"voice_language": "de-DE"` (or another language you speak) to the settings file, press "Check again" on
-the set-up page, switch voice on and say a sentence in that language.
-Expect: it is recognised in that language. "stop", "approve" and the other fixed words are still the English ones.
+Do: choose "Voice: 中文（普通话）" in the small window's menu, switch voice on and say a sentence in Chinese.
+Expect: the menu item has a check mark, the settings file has `"voice_language": "zh-CN"` and is otherwise as it
+was, and the sentence is recognised in Chinese. The fixed words are 停止, 开始, 取消, 确认 (and the English ones
+still count). Without a choice, voice listens for the language of the system.
+Do: for a language the menu does not have, add `"voice_language": "de-DE"` (or another language you speak) to the
+settings file, press "Check again" on the set-up page, switch voice on and say a sentence in that language.
+Expect: it is recognised in that language. "stop", "go", "approve" and the other fixed words are the English ones.
 If the field says the language is not available, or not on the device: that is the correct answer on a Mac that
 has not downloaded it.
 

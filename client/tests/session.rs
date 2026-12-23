@@ -192,6 +192,28 @@ fn a_model_that_takes_no_pictures() {
     assert!(String::from_utf8_lossy(&world.endpoint.requests()[2].body).contains("data:image/jpeg;base64,"));
 }
 
+/// The language voice listens for, chosen in the menu: it goes into the settings file, the file is read again, and
+/// everything else in it is as it was.
+#[test]
+fn the_voice_language_from_the_menu() {
+    let world = World::new("voice-language", vec![]);
+    let mut s = world.session("", "com.apple.calculator");
+    let before = std::fs::read_to_string(world.settings()).unwrap();
+    let settings = s.settings().clone().unwrap();
+    assert_eq!(settings.voice_language, None);
+    let view = s.set_voice_language(s.now(), "zh-CN").unwrap();
+    assert_eq!(view.kind, Kind::Idle, "the window is as ready as before");
+    assert_eq!(s.settings().clone().unwrap(), desksteer::settings::Settings { voice_language: Some("zh-CN".to_string()), ..settings });
+    let after = std::fs::read_to_string(world.settings()).unwrap();
+    let squeezed = |text: &str| text.split_whitespace().collect::<String>();
+    assert_eq!(squeezed(&after.replacen("\"voice_language\": \"zh-CN\",", "", 1)), squeezed(&before), "only the one member was added: {after}");
+    // a file that cannot be used is left as it is, and the sentence says so
+    std::fs::write(world.settings(), "[]").unwrap();
+    assert!(s.set_voice_language(s.now(), "en-US").unwrap_err().contains("was left as it is"));
+    assert_eq!(std::fs::read_to_string(world.settings()).unwrap(), "[]");
+    assert!(world.endpoint.requests().is_empty() && world.tools().is_empty(), "choosing a language sends nothing anywhere");
+}
+
 /// A whole task, from the text the person enters to "Done", through intents and polls only.
 #[test]
 fn a_whole_task_through_the_window() {

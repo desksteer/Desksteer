@@ -92,6 +92,9 @@ pub mod words {
     pub const VOICE_IGNORED: &str = "Not taken as an answer. Say approve or dismiss.";
     pub const VOICE_PASSWORD: &str = "The microphone is off. Type the password yourself.";
     pub const VOICE_AGAIN: &str = "Did not catch that.";
+    // the small window's menu: the language voice listens for
+    pub const VOICE_ENGLISH: &str = "Voice: English";
+    pub const VOICE_CHINESE: &str = "Voice: 中文（普通话）";
     pub const VOICE_ERRORS: &str = "Voice stopped after repeated errors. Press the microphone to try again.";
     pub const VOICE_ASKING: &str = "Waiting for your answer to the system's question.";
     pub const VOICE_NOT_ON_DEVICE: &str = "Voice is off: this Mac cannot recognise this language on the device, and Desksteer never sends audio to a server.";
@@ -191,6 +194,11 @@ pub mod words {
     /// `said`: the start of the server's own error message ("" when it sent none).
     pub fn not_known_to_server(said: &str) -> String {
         with_said("The address or the model name is not known to the server.", said)
+    }
+
+    /// What is heard while other words wait in the text field.
+    pub fn heard_meanwhile(text: &str) -> String {
+        format!("Heard: {text}")
     }
 
     pub fn server_answered(status: u16, said: &str) -> String {
