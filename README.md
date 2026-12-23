@@ -2,7 +2,7 @@
 
 An open-source real-time computer-use client for open models: you give a task, a vision model reads a window and drives it, one command at a time, as fast as the model can write.
 
-**Status: early development.** What is here today is a Rust client (`client/`: a command-line program and a small floating window), a Python prototype of the same loop, and a small evaluation set. It runs on macOS. Before the code was opened, the client was run end to end on a real desktop with an untrained open model (Qwen4-35B-A3B on one GPU): the command-line program on both task sets (57 of 60 tasks done, the misses are listed in [`prototype/eval/README.md`](prototype/eval/README.md)), and 24 scripted-user scenarios in the window (tasks, approving and dismissing a question, stopping, an instruction during a task, a second task, quitting; 23 passed, and every stop, dismiss and quit took effect). All of this was in a separate test account running in the background. Not run yet: voice input, the global shortcut, pausing when the person moves the mouse, and use in the foreground session; [`client/docs/first-run-checklist.md`](client/docs/first-run-checklist.md) lists what is left. There is no installer. Expect breaking changes.
+**Status: early development.** What is here today is a Rust client (`client/`: a command-line program and a small floating window), a Python prototype of the same loop, and a small evaluation set. It runs on macOS. Before the code was opened, the client was run end to end on a real desktop with an untrained open model (Qwen4-35B-A3B on one GPU): the command-line program on both task sets (57 of 60 tasks done, the misses are listed in [`prototype/eval/README.md`](prototype/eval/README.md)), and 24 scripted-user scenarios in the window (tasks, approving and dismissing a question, stopping, an instruction during a task, a second task, quitting; 23 passed, and every stop, dismiss and quit took effect). All of this was in a separate test account running in the background. Not run yet: voice input, the global shortcut, pausing when the person moves the mouse, and use in the foreground session; [`client/docs/first-run-checklist.md`](client/docs/first-run-checklist.md) lists what is left. An early build for Macs with Apple silicon (0.0.1, signed and notarized) is on the [download page](https://www.desksteer.com/download/); it has not been run on other people's Macs yet. Expect breaking changes.
 
 ## What it does today
 
@@ -19,6 +19,8 @@ Four things the loop does beyond "screenshot in, click out":
 4. From the second turn on, one line that says what is different in the window compared with the start of the task (elements gone, new, or with another value), so that the model can check the whole result before it writes `done`.
 
 ## Try it
+
+The app and the command-line program are in the disk image on the [download page](https://www.desksteer.com/download/), which also says how to set them up. The steps below run the Python prototype from this repository.
 
 You need macOS, Python 3 (standard library only; developed on 3.14), Cua Driver with its two permissions granted, and a model endpoint.
 
@@ -56,7 +58,7 @@ Planned: results per model, published together with the raw records, including t
 
 ## Roadmap
 
-Not promises, and in no fixed order: running and finishing the window and voice input on real desktops, an installer, more apps and task families in the evaluation set, Windows and Linux.
+Not promises, and in no fixed order: running and finishing the window and voice input on real desktops, more apps and task families in the evaluation set, Windows and Linux.
 
 ## License
 
