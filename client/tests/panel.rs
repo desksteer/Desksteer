@@ -595,6 +595,7 @@ fn the_end_of_a_task_clears_the_pointer_and_the_hold() {
         ("time", "The task was not finished within its time."),
         ("error", "The model or the desktop could not be reached."),
         ("window_gone", "The window is gone."),
+        ("unreadable", "The window is there, but Desksteer could not read what is in it, so nothing was done. Try again in a moment. If it stays like this, macOS may not let Desksteer control this app."),
         ("outside: a window of Mail appeared", "A window of another app appeared, so the task stopped."),
         ("left: the window shows 'Saving'", "The window shows something else now, so the task stopped."),
         ("something new", "The task could not go on."),

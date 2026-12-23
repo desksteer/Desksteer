@@ -261,6 +261,10 @@ Cua Driver are in order, and the sentence under it names the side that failed. "
 with the server's own words, "This model does not take pictures ..." and "The connection to the model endpoint was
 lost." are the model's side: press "Test" on the set-up page. "Cua Driver stopped answering ..." is the desktop's
 side: report it.
+If it stops at once with "The window is there, but Desksteer could not read what is in it ...": Cua Driver saw the
+window and could not get at its controls, and the sentence ends with Cua Driver's own words. This is what an app
+gives that macOS does not let Desksteer control, or a window on a locked or another screen; the task was tried
+three times before it gave up. "The window is gone." is only said when the window is not there any more.
 If it says that Desksteer does not have the Accessibility or the Screen Recording permission (packaged app only):
 see check 8. If it says "The Cua Driver that comes with Desksteer could not be started.": the app is damaged or
 was changed after it was signed; report it.

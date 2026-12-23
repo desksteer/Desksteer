@@ -173,6 +173,7 @@ pub mod words {
     pub const ENDPOINT_UNREADABLE: &str = "The model endpoint sent a reply that Desksteer cannot read.";
     pub const DESKTOP_LOST: &str = "Cua Driver stopped answering, so the window could not be read or operated.";
     pub const UNREACHABLE: &str = "The model or the desktop could not be reached.";
+    pub const UNREADABLE: &str = "The window is there, but Desksteer could not read what is in it, so nothing was done. Try again in a moment. If it stays like this, macOS may not let Desksteer control this app.";
     pub const KEY_NEEDED: &str = "The server asks for a key, and none was given.";
     pub const BAD_ADDRESS: &str = "The address is a URL like https://api.desksteer.com/v1 or http://127.0.0.1:8000/v1.";
     pub const NO_MODEL_NAME: &str = "Enter the model name.";
@@ -351,6 +352,7 @@ pub mod words {
             "time" => "The task was not finished within its time.".to_string(),
             "error" => super::broke(error.or_else(|| stop.split_once(':').map(|(_, why)| why)).unwrap_or("").trim()),
             "window_gone" => "The window is gone.".to_string(),
+            "unreadable" => super::unreadable(error.unwrap_or("").trim()),
             "outside" => "A window of another app appeared, so the task stopped.".to_string(),
             "left" => "The window shows something else now, so the task stopped.".to_string(),
             _ => "The task could not go on.".to_string(),
@@ -380,6 +382,17 @@ fn broke(error: &str) -> String {
         401 | 403 => words::KEY_NOT_ACCEPTED.to_string(),
         400..=499 if status != 429 && about_pictures(body) => said(words::NO_PICTURES, body),
         _ => said(&format!("The model endpoint answered {status}."), body),
+    }
+}
+
+/// A task ended because its window was there and could not be read. `said` is the Driver's own sentence on it ("":
+/// it gave none); its first sentence is shown, which says what kind of trouble it was.
+fn unreadable(said: &str) -> String {
+    let first = said.split_once(". ").map_or(said, |(first, _)| first).trim().trim_end_matches('.');
+    if first.is_empty() {
+        words::UNREADABLE.to_string()
+    } else {
+        format!("{} Cua Driver says: {first}.", words::UNREADABLE)
     }
 }
 

@@ -4,6 +4,7 @@
 It speaks the same JSON-RPC over stdio and answers from a canned, invented calculator window:
 
     python3 fake_driver.py [--log FILE] [--changes HOW] [--focus INDEX] [--desk] [--front WINDOW_ID] [--no-order]
+                           [--unreadable N]
 
 Every tool call is appended to FILE as one JSON line {"tool": ..., "args": {...}}, so a test can check what was sent.
 The window keeps one piece of state, the number of actions it has received; the display shows that number.
@@ -171,6 +172,12 @@ SENT = {"effect": "sent", "delivery": "event"}
 # how the third window differs once it has been read without a picture: the Send button somewhere else, a point or two
 # off, under another name; another title; no password field; one more button that sends; no window at all
 CHANGES = ("moved", "nudged", "renamed", "retitled", "gone", "more", "closed")
+# With --unreadable N the first N reads of the first window are answered the way the Driver answers for a window
+# that is there and whose controls it cannot get at: a picture's size, no snapshot, and its reason in a sentence.
+UNREADABLE = {"app_name": "Calculator", "window_id": 77, "window_title": "Calculator", "degraded": True, "elements": [], "element_count": 0,
+              "screenshot_width": 400, "screenshot_height": 300,
+              "degraded_reason": "ax_window_unresolved: window_id 77 exists and is owned by pid 4242, but none of the 0 AXWindow element(s) under that pid "
+                                 "reports this CGWindowID. The tree is returned EMPTY on purpose: presenting other surfaces would misground the next action."}
 FORM_PAY = {"element_index": 8, "role": "AXButton", "title": "Pay", "frame": {"x": 320, "y": 330, "w": 80, "h": 30}, "parent_index": 0, "depth": 1}
 
 
@@ -204,7 +211,8 @@ SOURCE = {"attribution": "host", "embedded": True, "responsible_executable": "/A
 
 
 class Fake:
-    def __init__(self, log_path=None, changes=None, focus=None, front=None, order=True, desk=False):
+    def __init__(self, log_path=None, changes=None, focus=None, front=None, order=True, desk=False, unreadable=0):
+        self.unreadable = unreadable                         # how many reads of the first window get no read: see UNREADABLE
         self.focus = focus                                   # the index of the element the third window reports as focused
         self.front, self.order, self.desk = front, order, desk   # the window list: see the module's text
         self.log_path, self.log, self.actions, self.reads, self.seen, self.scrolled = log_path, [], 0, 0, 0, False
@@ -270,6 +278,9 @@ class Fake:
         if name == "get_window_state":
             if a.get("window_id") != 77:
                 return {"code": "window_not_found", "reason": "no window with this id"}, None
+            if self.unreadable > 0 and "since" not in a:
+                self.unreadable -= 1
+                return dict(UNREADABLE), None
             if "since" in a:
                 changed = self.actions != self.at.get(a["since"], self.seen)
                 diff = ("2 changes\n  ~ AXStaticText = \"%d\"   [id=display] [actions=AXShowMenu]\n  ~ [10] AXMenuBar\n  ~ [19] AXStaticText = \"Unit %s\"\n"
@@ -323,7 +334,7 @@ def main():
     arg = lambda flag: sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else None   # noqa: E731
     if arg("--changes") not in (None,) + CHANGES:
         sys.exit("fake_driver: --changes takes one of " + ", ".join(CHANGES))
-    fake = Fake(arg("--log"), arg("--changes"), int(arg("--focus")) if arg("--focus") else None, int(arg("--front")) if arg("--front") else None, "--no-order" not in sys.argv, "--desk" in sys.argv)
+    fake = Fake(arg("--log"), arg("--changes"), int(arg("--focus")) if arg("--focus") else None, int(arg("--front")) if arg("--front") else None, "--no-order" not in sys.argv, "--desk" in sys.argv, int(arg("--unreadable") or 0))
     for line in sys.stdin:
         if not line.strip():
             continue

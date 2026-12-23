@@ -295,6 +295,15 @@ fn failing_calls_come_back_as_reasons() {
     let mut win = Win::new(&small, &drv.hidden).unwrap();
     assert_eq!(win.observe(&mut drv, true).err().as_deref(), Some(r#"window read failed: {"code": "window_not_found", "reason": "no window with this id"}"#));
     assert!(Win::new(&Json::obj([("pid", Json::Int(1))]), &[]).is_err(), "a window entry without an id");
+    // a window that is there and whose controls the Driver cannot get at: the error is the Driver's own sentence
+    let log2 = common::log_file("driver-unreadable");
+    let mut drv2 = desksteer::driver::Driver::with_hidden(Some(&format!("{} --unreadable 1", common::fake_driver_cmd(&log2))), common::machine()).unwrap();
+    let mut win = Win::new(&drv2.windows().unwrap()[0], &drv2.hidden).unwrap();
+    let said = win.observe(&mut drv2, true).unwrap_err();
+    assert!(said.starts_with("window read failed: degraded: ax_window_unresolved: window_id 77 exists") && said.chars().count() <= 260, "{said}");
+    assert!(win.observe(&mut drv2, true).is_ok(), "the next read is a read");
+    drv2.close();
+    let _ = std::fs::remove_file(&log2);
     drv.close();
     drv.close();
     assert!(drv.call("list_windows", Json::empty()).is_err(), "a closed Driver cannot be called");

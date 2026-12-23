@@ -33,7 +33,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use crate::compare::Views;
-use crate::driver::{failed, hide, index_of, is_secure, kind_of, Driver, Win, HIDDEN};
+use crate::driver::{failed, hide, index_of, is_secure, kind_of, Driver, Win, DEGRADED, HIDDEN, READ_FAILED};
 use crate::engine::{ask, Engine, Line};
 use crate::grammar::{self, Arg, Command, Kind, Parsed};
 use crate::json::{first_truthy, py_eq, Json};
@@ -60,7 +60,7 @@ pub const SAID_KEPT: usize = 5;
 #[derive(Clone, Debug)]
 pub struct TaskResult {
     /// "done", "fail" (the model gave up: the task is NOT complete, and `fail_said` has its reason), "turns", "time",
-    /// "stopped", "error", "window_gone...", or what the watch saw
+    /// "stopped", "error", "window_gone...", "unreadable", or what the watch saw
     pub stop: String,
     pub turns: Vec<Json>,
     pub n_turns: usize,
@@ -381,6 +381,28 @@ fn title_repr(title: Option<&Json>) -> String {
         Some(other) => other.py_str(),
         None => "None".to_string(),
     }
+}
+
+/// How often a window that could not be read is read again before the task gives up, and the pause in between. An
+/// app that was brought forward a moment ago, or a browser that is still building what it shows of its page, may
+/// not have its window ready at the first read.
+pub const READS: usize = 3;
+pub const READ_AGAIN_MS: u64 = 600;
+
+/// The read at the start of a turn (with a picture). A window that the Driver cannot read yet is read again, up to
+/// [`READS`] times; one that the Driver says is not there is not.
+fn look(drv: &mut Driver, win: &mut Win, should_stop: &dyn Fn() -> bool) -> Result<(Option<Vec<u8>>, Json, Json, f64), String> {
+    let mut read = win.observe(drv, true);
+    for _ in 1..READS {
+        match &read {
+            Err(e) if e.starts_with(READ_FAILED) && !e.contains("window_not_found") && !should_stop() => {
+                sleep(Duration::from_millis(READ_AGAIN_MS));
+                read = win.observe(drv, true);
+            }
+            _ => break,
+        }
+    }
+    read
 }
 
 /// After a turn: "" or the reason the task has to stop (a window of another app appeared, the task window left its
@@ -1060,10 +1082,19 @@ pub fn run_task_with(
         }
         let t0 = Instant::now();
         let since = if n > 1 { win.since(drv)? } else { None };
-        let (jpeg, w, h) = match win.observe(drv, true) {
+        let (jpeg, w, h) = match look(drv, win, should_stop) {
             Ok((jpeg, w, h, _)) => (jpeg, w, h),
             Err(e) => {
-                stop = format!("window_gone: {}", head(&e, 80));
+                // the window is gone, or it is there and could not be read: the person is told which, and for the
+                // second what the Driver said about it
+                let gone = e.contains("window_not_found") || !drv.windows()?.iter().any(|w| py_eq(w.get("window_id"), Some(&win.wid)));
+                if gone {
+                    stop = format!("window_gone: {}", head(&e, 80));
+                } else {
+                    stop = "unreadable".into();
+                    // the Driver's own sentence on it, when it gave one; nothing else of its answer is passed on
+                    broke = e.strip_prefix(READ_FAILED).and_then(|why| why.strip_prefix(DEGRADED)).map(str::to_string);
+                }
                 break;
             }
         };
