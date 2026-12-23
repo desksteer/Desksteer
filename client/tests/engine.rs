@@ -5,7 +5,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{delta, engine, expected, sse_reply, Endpoint, Reply, DONE, USAGE};
-use desksteer::engine::{ask, is_endpoint, probe, probe_within, Engine, Event, Line, EXCERPT_MAX, PROBE_TIMEOUT};
+use desksteer::engine::{about_pictures, ask, is_endpoint, probe, probe_within, server_words, Engine, Event, Line, EXCERPT_MAX, PROBE_JPEG, PROBE_TIMEOUT};
 use desksteer::json::Json;
 use desksteer::panel::words;
 
@@ -223,7 +223,8 @@ fn settings_are_checked_before_anything_is_sent() {
     assert!(endpoint.requests().is_empty());
 }
 
-/// The test request of the set-up page: one small request that is not streamed, with the key that was given.
+/// The test request of the set-up page: one small request that is not streamed, with the key that was given and
+/// with a small picture, as every request of a task carries a picture of the window.
 #[test]
 fn the_test_request_is_one_small_request() {
     let endpoint = Endpoint::serve(vec![Reply::Status(200, r#"{"choices": [{"message": {"role": "assistant", "content": "H"}}]}"#), Reply::Status(200, "{}")]);
@@ -234,7 +235,14 @@ fn the_test_request_is_one_small_request() {
     assert!(asked[0].head.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"), "{}", asked[0].head);
     assert!(asked[0].head.to_lowercase().contains("authorization: bearer invented-key\r\n"));
     let body = Json::parse_bytes(&asked[0].body).unwrap();
-    assert_eq!(body.dumps(false), r#"{"model": "test-model", "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 1, "stream": false}"#);
+    let picture = format!("data:image/jpeg;base64,{}", desksteer::text::b64_encode(PROBE_JPEG));
+    assert_eq!(
+        body.dumps(false),
+        format!(r#"{{"model": "test-model", "messages": [{{"role": "user", "content": [{{"type": "image_url", "image_url": {{"url": "{picture}"}}}}, {{"type": "text", "text": "Hi"}}]}}], "max_tokens": 1, "stream": false}}"#)
+    );
+    // the picture is a small JPEG file, and the whole request stays small
+    assert!(PROBE_JPEG.starts_with(&[0xff, 0xd8, 0xff]) && PROBE_JPEG.ends_with(&[0xff, 0xd9]) && PROBE_JPEG.len() < 2000);
+    assert!(asked[0].body.len() < 3000, "{}", asked[0].body.len());
     // without a key no key is sent
     assert!(!asked[1].head.to_lowercase().contains("authorization"));
     assert_eq!(PROBE_TIMEOUT, Duration::from_secs(15));
@@ -253,7 +261,9 @@ fn the_test_request_says_what_is_in_the_way() {
         Reply::Status(404, ""),
         Reply::Status(400, r#"{"error": {"message": "The model `test-model` does not exist.", "type": "invalid_request_error", "code": "model_not_found"}}"#),
         Reply::Status(400, "{\"error\": \"the request named the key invented-key\\nand\\tfailed\"}"),
+        Reply::Status(400, "refused without the picture as well"),
         Reply::Status(503, "The engine is  loading.\n"),
+        Reply::Status(500, long_body),
         Reply::Status(500, long_body),
         Reply::Status(429, ""),
     ]);
@@ -272,7 +282,10 @@ fn the_test_request_says_what_is_in_the_way() {
     let cut = said(None);
     assert_eq!(cut, format!("The server answered 500. It says: {}", "x".repeat(EXCERPT_MAX)));
     assert_eq!((EXCERPT_MAX, said(None).as_str()), (120, "The server answered 429."));
-    assert_eq!(endpoint.requests().len(), 10);
+    // a refusal that may be about the picture (400, 500) was asked once more without it; nothing else was
+    let asked = endpoint.requests();
+    let with_picture: Vec<bool> = asked.iter().map(|r| String::from_utf8_lossy(&r.body).contains("image_url")).collect();
+    assert_eq!(with_picture, [true, true, true, true, true, true, true, false, true, true, false, true]);
 
     // nobody listens at the address
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
@@ -294,4 +307,61 @@ fn the_test_request_says_what_is_in_the_way() {
     }
     assert_eq!(probe(&untouched.url(), "  ", None), Err(words::NO_MODEL_NAME.to_string()));
     assert!(is_endpoint(&untouched.url()) && is_endpoint(" HTTPS://models.example.test/v1 ") && untouched.requests().is_empty());
+}
+
+/// A model that takes no pictures answers the plain test and refuses every request of a task. The test finds that
+/// out: refused with the picture, answered without it.
+#[test]
+fn the_test_request_says_when_the_model_takes_no_pictures() {
+    let refusal = r#"{"error": {"message": "At most 0 image(s) may be provided in one prompt.", "type": "BadRequestError", "code": 400}}"#;
+    let endpoint = Endpoint::serve(vec![
+        Reply::Status(400, refusal),
+        Reply::Status(200, r#"{"choices": [{"message": {"role": "assistant", "content": "H"}}]}"#),
+        Reply::Status(422, "unsupported content part"),
+        Reply::Status(200, "{}"),
+        // refused without the picture too: it was not the picture
+        Reply::Status(400, refusal),
+        Reply::Status(400, "max_tokens must be at least 16"),
+        // a key that is not accepted and a model that is not known are said as before, and asked once
+        Reply::Status(401, ""),
+        Reply::Status(404, ""),
+    ]);
+    let url = endpoint.url();
+    let said = || probe(&url, "text-only-model", Some("invented-key")).unwrap_err();
+    assert_eq!(said(), format!("{} It says: At most 0 image(s) may be provided in one prompt.", words::NO_PICTURES));
+    assert_eq!(said(), format!("{} It says: unsupported content part", words::NO_PICTURES));
+    assert_eq!(said(), "The server answered 400. It says: At most 0 image(s) may be provided in one prompt.");
+    assert_eq!(said(), words::KEY_NOT_ACCEPTED);
+    assert_eq!(said(), "The address or the model name is not known to the server.");
+    let asked = endpoint.requests();
+    assert_eq!(asked.len(), 8);
+    // the second request is the first without the picture: same model, same key, same size limit
+    let second = Json::parse_bytes(&asked[1].body).unwrap();
+    assert_eq!(second.dumps(false), r#"{"model": "text-only-model", "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 1, "stream": false}"#);
+    assert!(asked[1].head.to_lowercase().contains("authorization: bearer invented-key\r\n"));
+    assert!(words::NO_PICTURES.starts_with("This model does not take pictures"));
+}
+
+/// An error status during a task: the key is in no message, and the server's words can be read out of a body that
+/// was cut before its end.
+#[test]
+fn an_error_status_hides_the_key_and_its_words_can_be_read() {
+    let endpoint = Endpoint::serve(vec![Reply::Status(400, r#"{"error": {"message": "the key invented-key may not send images"}}"#)]);
+    let mut eng = Engine::connect(&endpoint.url(), "test-model", "invented-key", Json::empty()).unwrap();
+    let error = eng.stream(b"{}").err().unwrap();
+    assert_eq!(error, r#"endpoint HTTP 400: {"error": {"message": "the key [hidden] may not send images"}}"#);
+    assert_eq!(server_words(r#"{"error": {"message": "At most 0 image(s)\nmay be provided", "type": "BadRequestError"}}"#), "At most 0 image(s) may be provided");
+    // cut in the middle of the message, in the middle of an escape, or before it: what is there is read
+    assert_eq!(server_words(r#"{"object": "error", "message": "The model does not support \"image\" inp"#), "The model does not support \"image\" inp");
+    assert_eq!(server_words(r#"{"error": {"message": "caf\u00e9 is closed\"#), "caf\u{e9} is closed");
+    assert_eq!(server_words(r#"{"error": {"code": 400, "mess"#), r#"{"error": {"code": 400, "mess"#);
+    assert_eq!(server_words("  plain\ttext \n"), "plain text");
+    assert_eq!(server_words(""), "");
+    assert_eq!(server_words(&"y".repeat(400)).len(), EXCERPT_MAX);
+    for body in ["At most 0 image(s) may be provided", "this model is text-only: no multimodal input", "Unsupported modality", "no vision tower loaded"] {
+        assert!(about_pictures(body), "{body}");
+    }
+    for body in ["out of memory", "context length exceeded: 300000 tokens", ""] {
+        assert!(!about_pictures(body), "{body}");
+    }
 }

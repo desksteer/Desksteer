@@ -164,6 +164,12 @@ pub mod words {
     pub const TESTING: &str = "Testing.";
     pub const CONNECTED: &str = "Connected.";
     pub const KEY_NOT_ACCEPTED: &str = "The key was not accepted.";
+    pub const NO_PICTURES: &str = "This model does not take pictures, and Desksteer sends one of the window with every request. Choose a model that takes images.";
+    // why a task ended on an error, when the reason is known
+    pub const ENDPOINT_LOST: &str = "The connection to the model endpoint was lost.";
+    pub const ENDPOINT_UNREADABLE: &str = "The model endpoint sent a reply that Desksteer cannot read.";
+    pub const DESKTOP_LOST: &str = "Cua Driver stopped answering, so the window could not be read or operated.";
+    pub const UNREACHABLE: &str = "The model or the desktop could not be reached.";
     pub const KEY_NEEDED: &str = "The server asks for a key, and none was given.";
     pub const BAD_ADDRESS: &str = "The address is a URL like https://api.desksteer.com/v1 or http://127.0.0.1:8000/v1.";
     pub const NO_MODEL_NAME: &str = "Enter the model name.";
@@ -189,6 +195,11 @@ pub mod words {
 
     pub fn server_answered(status: u16, said: &str) -> String {
         with_said(&format!("The server answered {status}."), said)
+    }
+
+    /// The test request was refused with its picture and answered without it.
+    pub fn no_pictures(said: &str) -> String {
+        with_said(NO_PICTURES, said)
     }
 
     fn with_said(sentence: &str, said: &str) -> String {
@@ -324,17 +335,43 @@ pub mod words {
         format!("{what} It may press {}.", names.join(", "))
     }
 
-    /// Why a task ended without being finished or stopped by the person. `stop` is the loop's own word.
-    pub fn failed(stop: &str) -> String {
+    /// Why a task ended without being finished or stopped by the person. `stop` is the loop's own word, and
+    /// `error` what went wrong when the word is "error".
+    pub fn failed(stop: &str, error: Option<&str>) -> String {
         match stop.split(':').next().unwrap_or("") {
             "turns" => "The task was not finished within its turns.".to_string(),
             "time" => "The task was not finished within its time.".to_string(),
-            "error" => "The model or the desktop could not be reached.".to_string(),
+            "error" => super::broke(error.or_else(|| stop.split_once(':').map(|(_, why)| why)).unwrap_or("").trim()),
             "window_gone" => "The window is gone.".to_string(),
             "outside" => "A window of another app appeared, so the task stopped.".to_string(),
             "left" => "The window shows something else now, so the task stopped.".to_string(),
             _ => "The task could not go on.".to_string(),
         }
+    }
+}
+
+/// A task ended on an error: which side it was, in a sentence. `error` is the loop's own text. What the engine
+/// client reports starts with "endpoint": the model's side, and for an answer with an error status the sentence
+/// carries the status and the server's own words. Anything else came from the conversation with Cua Driver; its
+/// text may name what is in the window and is not shown.
+fn broke(error: &str) -> String {
+    use crate::engine::{about_pictures, server_words};
+    let said = |sentence: &str, body: &str| {
+        let said = server_words(body);
+        if said.is_empty() { sentence.to_string() } else { format!("{sentence} It says: {said}") }
+    };
+    if error.is_empty() {
+        return words::UNREACHABLE.to_string();
+    }
+    let Some(rest) = error.strip_prefix("endpoint ") else { return words::DESKTOP_LOST.to_string() };
+    let Some((status, body)) = rest.strip_prefix("HTTP ").and_then(|answer| answer.split_once(':')).and_then(|(status, body)| Some((status.trim().parse::<u16>().ok()?, body.trim()))) else {
+        let lost = rest.starts_with("request failed") || rest.starts_with("stream broke");
+        return if lost { words::ENDPOINT_LOST } else { words::ENDPOINT_UNREADABLE }.to_string();
+    };
+    match status {
+        401 | 403 => words::KEY_NOT_ACCEPTED.to_string(),
+        400..=499 if status != 429 && about_pictures(body) => said(words::NO_PICTURES, body),
+        _ => said(&format!("The model endpoint answered {status}."), body),
     }
 }
 
@@ -497,7 +534,8 @@ pub enum Input {
     Said { text: String },
     /// `stop`: the loop's word for why it ended; `done_said`: what the model wrote with `done`; `fail_said`: the
     /// reason it gave with `fail`, when it ended the task as not completed
-    End { stop: String, done_said: Option<String>, fail_said: Option<String> },
+    /// `error`: what went wrong, when the task ended on an error and the loop said what it was
+    End { stop: String, done_said: Option<String>, fail_said: Option<String>, error: Option<String> },
     // what the person does
     Submit(String),
     Stop,
@@ -540,7 +578,7 @@ impl Input {
             "hold" => Input::Hold,
             "hold_end" => Input::HoldEnd,
             "said" => Input::Said { text: text("text").unwrap_or_default() },
-            "end" => Input::End { stop: text("stop").unwrap_or_default(), done_said: text("done_said"), fail_said: text("fail_said") },
+            "end" => Input::End { stop: text("stop").unwrap_or_default(), done_said: text("done_said"), fail_said: text("fail_said"), error: text("error") },
             _ => return None,
         })
     }
@@ -852,7 +890,7 @@ impl Panel {
                     self.work(words::heard(&one_line(&text)));
                 }
             }
-            Input::End { stop, done_said, fail_said } => {
+            Input::End { stop, done_said, fail_said, error } => {
                 // whatever was shown or held for the task is over with it
                 self.pointer = None;
                 self.hold_on = false;
@@ -866,7 +904,7 @@ impl Panel {
                     "stopped" => Phase::Stopped { at },
                     // the model gave up: the task is not completed, and this is the reason it gave
                     "fail" => Phase::Failed { title: words::FAILED, text: fail_said.map(|t| one_line(&t)).filter(|t| !t.is_empty()).unwrap_or_else(|| words::GAVE_UP.to_string()) },
-                    other => Phase::Failed { title: words::FAILED, text: words::failed(other) },
+                    other => Phase::Failed { title: words::FAILED, text: words::failed(other, error.as_deref()) },
                 };
                 if !left.is_empty() {
                     // what the task never took goes back into the field: the person decides whether it is the next

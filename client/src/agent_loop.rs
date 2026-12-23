@@ -1037,6 +1037,8 @@ pub fn run_task_with(
     // what each view of the window showed when the task first saw it
     let mut views = Views::new();
     let mut stop = "turns".to_string();
+    // what went wrong when the task ends on an error: for the end event, so that the person can be told which side it was
+    let mut broke: Option<String> = None;
     let mut n = 0;
     // a task that is held again and again ends by the stop flag or the time limit only
     while n - task.free < TURNS {
@@ -1143,6 +1145,7 @@ pub fn run_task_with(
             Ok(rec) => rec,
             Err(e) => {
                 turns.push(Json::obj([("turn", Json::from(n)), ("error", Json::from(head(&e, 200)))]));
+                broke = Some(head(&e, 400).to_string());
                 stop = "error".into();
                 break;
             }
@@ -1193,6 +1196,9 @@ pub fn run_task_with(
         ("first_action_ms", Json::from(task.first)),
         ("wall_ms", Json::from(wall_ms)),
     ]);
+    if let Some(broke) = &broke {
+        end.set("error", Json::from(broke.as_str())); // only when the task ended on an error
+    }
     if let Some(waited) = task.waited {
         end.set("waited_ms", Json::from(waited)); // only when the user was asked: wall_ms does not include it
     }

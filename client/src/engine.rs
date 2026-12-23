@@ -29,6 +29,9 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Characters of the server's own error message that a sentence about the test request carries.
 pub const EXCERPT_MAX: usize = 120;
+/// The picture the test request carries: 64 by 64 points, a dark square on a light ground. A task sends a picture of
+/// the window with every request, so the test has to find out whether the model takes one.
+pub const PROBE_JPEG: &[u8] = include_bytes!("probe.jpg");
 
 /// What a reply stream yields.
 #[derive(Clone, Debug, PartialEq)]
@@ -207,7 +210,9 @@ impl Engine {
         if status != 200 {
             let mut start = Vec::new();
             let _ = reader.by_ref().take(300).read_to_end(&mut start);
-            return Err(format!("endpoint HTTP {status}: {}", String::from_utf8_lossy(&start)));
+            // a server may repeat the key it was sent: it is in no message made here
+            let key = self.auth.as_deref().and_then(|auth| auth.strip_prefix("Bearer ")).unwrap_or("").to_string();
+            return Err(format!("endpoint HTTP {status}: {}", hide(&String::from_utf8_lossy(&start), &[key])));
         }
         Ok(Stream { reader: BufReader::new(Box::new(reader)), pending: VecDeque::new(), finished: false })
     }
@@ -225,9 +230,45 @@ impl Engine {
 fn excerpt(body: &str, key: &str) -> String {
     let json = Json::parse(body).unwrap_or(Json::Null);
     let said = [json.get("error").and_then(|e| e.get("message")), json.get("error"), json.get("message"), json.get("detail")];
-    let text = said.into_iter().flatten().find_map(Json::as_str).unwrap_or(body);
+    let text = said.into_iter().flatten().find_map(Json::as_str).map(str::to_string).or_else(|| cut_message(body)).unwrap_or_else(|| body.to_string());
     let line = text.split(is_space).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
     head(&hide(&line, &[key.to_string()]), EXCERPT_MAX).to_string()
+}
+
+/// The message of a JSON body that was cut before its end (a task keeps only the start of an error body): what
+/// follows `"message":` up to the closing quote or the cut. `None`: the body has no such member.
+fn cut_message(body: &str) -> Option<String> {
+    let rest = &body[body.find("\"message\"")? + 9..];
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    let (mut out, mut chars) = (String::new(), rest.chars());
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '\\' => match chars.next() {
+                Some('n' | 't' | 'r') => out.push(' '),
+                Some('u') => {
+                    let code: String = chars.by_ref().take(4).collect();
+                    out.push(u32::from_str_radix(&code, 16).ok().and_then(char::from_u32).unwrap_or(' '));
+                }
+                Some(other) => out.push(other),
+                None => break,
+            },
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
+/// The server's own words in the start of an error body, as [`Engine::stream`] puts it into its error: one line,
+/// cut to [`EXCERPT_MAX`] characters. The key was taken out where the error was made.
+pub fn server_words(body_start: &str) -> String {
+    excerpt(body_start, "")
+}
+
+/// The body of an answer says that the trouble is the picture: the model takes none.
+pub fn about_pictures(body: &str) -> bool {
+    let body = body.to_lowercase();
+    ["image", "picture", "multimodal", "multi-modal", "multi modal", "vision", "modalit"].iter().any(|said| body.contains(said))
 }
 
 /// The body of an answer says that the server does not know the model.
@@ -237,8 +278,10 @@ fn model_unknown(body: &str) -> bool {
 }
 
 /// The test request of the set-up page: one small request that is not streamed, with the values as given and
-/// nothing from the environment. `Ok`: the server answered 200. `Err`: a sentence for the person that says what is
-/// in the way. The key is in no sentence.
+/// nothing from the environment. It carries a small picture ([`PROBE_JPEG`]), as every request of a task carries
+/// one of the window. `Ok`: the server answered 200. `Err`: a sentence for the person that says what is in the way.
+/// When the server refuses the request, the same request without the picture tells whether the picture was the
+/// reason. The key is in no sentence.
 pub fn probe(endpoint: &str, model: &str, key: Option<&str>) -> Result<(), String> {
     probe_within(endpoint, model, key, PROBE_TIMEOUT)
 }
@@ -251,30 +294,53 @@ pub fn probe_within(endpoint: &str, model: &str, key: Option<&str>, timeout: Dur
         return Err(words::NO_MODEL_NAME.to_string());
     }
     let shown = hide(address, &[key.to_string()]);
-    let config = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).proxy(None).timeout_global(Some(timeout)).build();
-    let message = Json::obj([("role", Json::from("user")), ("content", Json::from("Hi"))]);
-    let body = Json::obj([("model", Json::from(model)), ("messages", Json::arr([message])), ("max_tokens", Json::Int(1)), ("stream", Json::Bool(false))]);
-    let mut request = ureq::Agent::new_with_config(config).post(&url_of(tls, &host, port, &path)).header("Content-Type", "application/json");
-    if !key.is_empty() {
-        request = request.header("Authorization", &format!("Bearer {key}"));
-    }
-    let response = match request.send(body.dumps(true).as_bytes()) {
-        Ok(response) => response,
-        Err(ureq::Error::Timeout(_)) => return Err(words::no_answer_in_time(&shown, timeout.as_secs())),
-        Err(_) => return Err(words::cannot_reach(&shown)),
+    let started = Instant::now();
+    let url = url_of(tls, &host, port, &path);
+    // one request, with or without the picture, within the time that is left; the status and the start of the body
+    let send = |picture: bool, within: Duration| -> Result<(u16, String), String> {
+        let config = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).proxy(None).timeout_global(Some(within)).build();
+        let text = Json::obj([("type", Json::from("text")), ("text", Json::from("Hi"))]);
+        let content = if picture {
+            let url = format!("data:image/jpeg;base64,{}", b64_encode(PROBE_JPEG));
+            Json::arr([Json::obj([("type", Json::from("image_url")), ("image_url", Json::obj([("url", Json::from(url))]))]), text])
+        } else {
+            Json::from("Hi")
+        };
+        let message = Json::obj([("role", Json::from("user")), ("content", content)]);
+        let body = Json::obj([("model", Json::from(model)), ("messages", Json::arr([message])), ("max_tokens", Json::Int(1)), ("stream", Json::Bool(false))]);
+        let mut request = ureq::Agent::new_with_config(config).post(&url).header("Content-Type", "application/json");
+        if !key.is_empty() {
+            request = request.header("Authorization", &format!("Bearer {key}"));
+        }
+        let response = match request.send(body.dumps(true).as_bytes()) {
+            Ok(response) => response,
+            Err(ureq::Error::Timeout(_)) => return Err(words::no_answer_in_time(&shown, timeout.as_secs())),
+            Err(_) => return Err(words::cannot_reach(&shown)),
+        };
+        let status = response.status().as_u16();
+        let mut start = Vec::new();
+        if status != 200 {
+            let _ = response.into_body().into_reader().take(4000).read_to_end(&mut start);
+        }
+        Ok((status, String::from_utf8_lossy(&start).into_owned()))
     };
-    let status = response.status().as_u16();
+    let (status, body) = send(true, timeout)?;
     if status == 200 {
         return Ok(());
     }
     if status == 401 || status == 403 {
         return Err(if key.is_empty() { words::KEY_NEEDED } else { words::KEY_NOT_ACCEPTED }.to_string());
     }
-    let mut start = Vec::new();
-    let _ = response.into_body().into_reader().take(4000).read_to_end(&mut start);
-    let body = String::from_utf8_lossy(&start);
     let said = excerpt(&body, key);
-    Err(if status == 404 || model_unknown(&body) { words::not_known_to_server(&said) } else { words::server_answered(status, &said) })
+    if status == 404 || model_unknown(&body) {
+        return Err(words::not_known_to_server(&said));
+    }
+    // refused: was it the picture? The same request without one says so, when there is time left for it
+    let left = timeout.saturating_sub(started.elapsed());
+    if matches!(status, 400 | 413 | 415 | 422 | 500 | 501) && left >= Duration::from_secs(1) && matches!(send(false, left), Ok((200, _))) {
+        return Err(words::no_pictures(&said));
+    }
+    Err(words::server_answered(status, &said))
 }
 
 /// One reply as it arrives. Dropping the stream before [`Event::End`] closes the connection.

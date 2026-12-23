@@ -61,12 +61,17 @@ fn clicked() -> Input {
 }
 
 fn end(stop: &str, said: Option<&str>) -> Input {
-    Input::End { stop: stop.to_string(), done_said: said.map(str::to_string), fail_said: None }
+    Input::End { stop: stop.to_string(), done_said: said.map(str::to_string), fail_said: None, error: None }
+}
+
+/// The end of a task on an error, with what the loop said went wrong.
+fn broke(error: &str) -> Input {
+    Input::End { stop: "error".to_string(), done_said: None, fail_said: None, error: Some(error.to_string()) }
 }
 
 /// The end of a task the model gave up on, with the reason it wrote.
 fn gave_up(reason: Option<&str>) -> Input {
-    Input::End { stop: "fail".to_string(), done_said: None, fail_said: reason.map(str::to_string) }
+    Input::End { stop: "fail".to_string(), done_said: None, fail_said: reason.map(str::to_string), error: None }
 }
 
 fn need_end(answer: &str) -> Input {
@@ -597,6 +602,31 @@ fn the_end_of_a_task_clears_the_pointer_and_the_hold() {
         let mut panel = working("ends");
         play("ends", &mut panel, vec![(1000, end(stop, None), "no-pointer, hold(off)", Kind::Failed, note)]);
     }
+    // an error says which side it was: the model's, with the status and the server's own words, or the desktop's
+    for (error, note) in [
+        (
+            r#"endpoint HTTP 400: {"error": {"message": "At most 0 image(s) may be provided in one prompt.", "type": "BadRequestError"}}"#,
+            "This model does not take pictures, and Desksteer sends one of the window with every request. Choose a model that takes images. It says: At most 0 image(s) may be provided in one prompt.",
+        ),
+        (r#"endpoint HTTP 400: {"error": {"message": "This model's maximum context length is 4096 tokens."#, "The model endpoint answered 400. It says: This model's maximum context length is 4096 tokens."),
+        ("endpoint HTTP 500: out of memory", "The model endpoint answered 500. It says: out of memory"),
+        ("endpoint HTTP 429: too many images in flight", "The model endpoint answered 429. It says: too many images in flight"),
+        ("endpoint HTTP 502: ", "The model endpoint answered 502."),
+        ("endpoint HTTP 401: {\"error\": \"bad key\"}", "The key was not accepted."),
+        ("endpoint request failed: connection reset", "The connection to the model endpoint was lost."),
+        ("endpoint stream broke: unexpected end of file", "The connection to the model endpoint was lost."),
+        ("endpoint sent a line that is not JSON: at 3", "The model endpoint sent a reply that Desksteer cannot read."),
+        ("the Driver did not answer: get_window_state of \"Secret plans\"", "Cua Driver stopped answering, so the window could not be read or operated."),
+        ("", "The model or the desktop could not be reached."),
+    ] {
+        let mut panel = working("broke");
+        play("broke", &mut panel, vec![(1000, broke(error), "no-pointer, hold(off)", Kind::Failed, note)]);
+    }
+    // the session's own end when the conversation with the Driver broke: the reason follows the word
+    let mut panel = working("driver");
+    play("driver", &mut panel, vec![(1000, end("error: broken pipe", None), "no-pointer, hold(off)", Kind::Failed, "Cua Driver stopped answering, so the window could not be read or operated.")]);
+    let ended = Json::parse(r#"{"stop": "error", "error": "endpoint HTTP 500: out of memory"}"#).unwrap();
+    assert_eq!(Input::from_event("end", &ended), Some(broke("endpoint HTTP 500: out of memory")));
 }
 
 #[test]

@@ -514,9 +514,18 @@ fn an_endpoint_error_ends_the_task() {
     let mut drv = common::fake_driver(&log);
     let mut win = desksteer::driver::Win::new(&drv.windows().unwrap()[0], &drv.hidden).unwrap();
     let mut eng = common::engine(&endpoint);
-    let mut kinds = Vec::new();
-    let out = desksteer::agent_loop::run_task(&mut eng, &mut drv, &mut win, &desksteer::policy::policy_for(""), "press 7", None, &mut |kind, _| kinds.push(kind.to_string()), &|| false, None).unwrap();
+    let (mut kinds, mut ended) = (Vec::new(), None);
+    let mut on_event = |kind: &str, data: &desksteer::json::Json| {
+        kinds.push(kind.to_string());
+        if kind == "end" {
+            ended = Some(data.clone());
+        }
+    };
+    let out = desksteer::agent_loop::run_task(&mut eng, &mut drv, &mut win, &desksteer::policy::policy_for(""), "press 7", None, &mut on_event, &|| false, None).unwrap();
     assert_eq!(kinds, ["turn", "command", "reply", "turn", "end"]);
+    // the end event says what went wrong, so that the window can tell the person which side it was
+    let ended = ended.unwrap();
+    assert_eq!((ended.str_at("stop"), ended.str_at("error")), (Some("error"), Some("endpoint HTTP 500: out of memory")));
     assert_eq!((out.stop.as_str(), out.n_turns, out.actions), ("error", 2, 1));
     assert_eq!(out.turns[1].dumps(false), r#"{"turn": 2, "error": "endpoint HTTP 500: out of memory"}"#);
     let _ = std::fs::remove_file(&log);

@@ -458,7 +458,7 @@ fn the_scene_of_a_view() {
     assert_eq!((panel.view().kind, Scene::of(&panel.view())), (Kind::Paused, Scene::Paused));
     panel.step(60, Input::ToggleWindow);
     assert_eq!(Scene::of(&panel.view()), Scene::Minimised { busy: true });
-    panel.step(70, Input::End { stop: "done".into(), done_said: None, fail_said: None });
+    panel.step(70, Input::End { stop: "done".into(), done_said: None, fail_said: None, error: None });
     assert_eq!(Scene::of(&panel.view()), Scene::Minimised { busy: false });
     panel.step(80, Input::ToggleWindow);
     assert_eq!((panel.view().kind, Scene::of(&panel.view())), (Kind::Done, Scene::Idle));

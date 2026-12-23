@@ -171,10 +171,12 @@ Do: for the hosted model, paste your key into the Key field (Command-V). For a m
 endpoint" and enter its address (such as `http://127.0.0.1:8000/v1`), its name, and a key if it needs one. Press
 "Test".
 Expect: "Testing.", and within fifteen seconds "Connected." Meanwhile the window can be used as ever. What is
-typed into the Key field shows as dots.
+typed into the Key field shows as dots. The test sends one small request with a small picture in it, because every
+request of a task carries a picture of the window.
 If it says something else, the sentence names what is in the way: the key was not accepted; the address or the
-model name is not known to the server (followed by the server's own words); the address cannot be reached. Nothing
-was saved by the test.
+model name is not known to the server (followed by the server's own words); the address cannot be reached; the
+model does not take pictures (the server refused the request with the picture and answered the same request
+without it: choose a model that takes images). Nothing was saved by the test.
 If Command-V does not paste: report it; type the key by hand to go on.
 Do: press "Save".
 Expect: "Saved. The key is in your keychain." (without a key: "Saved."). The Key field is empty again and says
@@ -254,6 +256,11 @@ Expect: the window says "Working", shows each step in one line, and ends with "D
 the task Calculator stays the active app.
 If it says there is no window to work in: see check 3. If it says the model cannot be reached: the sentence says
 why; check the address on the set-up page and press "Test" there.
+If it stops after "Looking at the window." with "Could not finish": the window was read, so the permissions and
+Cua Driver are in order, and the sentence under it names the side that failed. "The model endpoint answered ..."
+with the server's own words, "This model does not take pictures ..." and "The connection to the model endpoint was
+lost." are the model's side: press "Test" on the set-up page. "Cua Driver stopped answering ..." is the desktop's
+side: report it.
 If it says that Desksteer does not have the Accessibility or the Screen Recording permission (packaged app only):
 see check 8. If it says "The Cua Driver that comes with Desksteer could not be started.": the app is damaged or
 was changed after it was signed; report it.
