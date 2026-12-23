@@ -1,21 +1,22 @@
-//! Shared by the integration tests: a fake model endpoint on a local port, the command of the fake Driver, and the
-//! expected records made from the Python prototype (`tests/fixtures/expected.py`).
+//! Shared by the integration tests: a fake model endpoint on a local port, the command of the fake Driver, a stand-in
+//! for the keychain, and the expected records made from the Python prototype (`tests/fixtures/expected.py`).
 //!
-//! Nothing here reaches a real Driver or a real endpoint.
+//! Nothing here reaches a real Driver, a real endpoint or the system's keychain.
 #![allow(dead_code)]
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use desksteer::agent_loop::{run_task_with, Answer, Hooks, Need, TaskResult};
-use desksteer::driver::{Driver, Win};
+use desksteer::driver::{shell_split, Driver, Found, Kind, Win};
 use desksteer::engine::Engine;
 use desksteer::json::Json;
+use desksteer::keys::KeyStore;
 use desksteer::policy::{policy_for, Policy};
 
 /// One canned answer of the fake endpoint.
@@ -181,6 +182,59 @@ pub fn log_file(test: &str) -> PathBuf {
 /// The command that starts the fake Driver (never the real one).
 pub fn fake_driver_cmd(log: &std::path::Path) -> String {
     format!("python3 '{}' --log '{}'", fixture("fake_driver.py").display(), log.display())
+}
+
+/// The fake Driver (with `options`) as a Driver that was found, of the kind given: the session and `Driver::start`
+/// start it the way they start that kind, and it never is the real one.
+pub fn fake_found(log: &std::path::Path, options: &str, kind: Kind) -> Found {
+    Found { kind, args: shell_split(&format!("{} {options}", fake_driver_cmd(log))).expect("a command line"), there: true }
+}
+
+/// A stand-in for the keychain: the keys are kept in memory, and every copy of it sees the same ones. While
+/// `refuses` is set it does nothing and says that it did not allow it; `read` counts how often a key was read.
+#[derive(Clone, Default)]
+pub struct Keys {
+    kept: Arc<Mutex<BTreeMap<String, String>>>,
+    pub refuses: Arc<AtomicBool>,
+    pub read: Arc<AtomicUsize>,
+}
+
+/// What the stand-in says when it refuses.
+pub const REFUSED: &str = "the stand-in did not allow it";
+
+impl Keys {
+    /// What is kept: account and key each.
+    pub fn kept(&self) -> Vec<(String, String)> {
+        self.kept.lock().unwrap().iter().map(|(account, key)| (account.clone(), key.clone())).collect()
+    }
+
+    fn allows(&self) -> Result<(), String> {
+        if self.refuses.load(Ordering::SeqCst) { Err(REFUSED.to_string()) } else { Ok(()) }
+    }
+}
+
+impl KeyStore for Keys {
+    fn has(&self, account: &str) -> bool {
+        self.kept.lock().unwrap().contains_key(account)
+    }
+
+    fn get(&self, account: &str) -> Result<Option<String>, String> {
+        self.allows()?;
+        self.read.fetch_add(1, Ordering::SeqCst);
+        Ok(self.kept.lock().unwrap().get(account).cloned())
+    }
+
+    fn set(&self, account: &str, key: &str) -> Result<(), String> {
+        self.allows()?;
+        self.kept.lock().unwrap().insert(account.to_string(), key.to_string());
+        Ok(())
+    }
+
+    fn forget(&self, account: &str) -> Result<(), String> {
+        self.allows()?;
+        self.kept.lock().unwrap().remove(account);
+        Ok(())
+    }
 }
 
 /// The fake Driver whose sign-up window changes after the first read without a picture (`fake_driver.CHANGES`).

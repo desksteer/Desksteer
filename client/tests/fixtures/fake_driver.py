@@ -25,10 +25,14 @@ is in front. --front names another window that is; with --no-order the stacking 
 Driver reports it when it cannot tell. With --desk the list also has a window of the client itself (DESK[0], in front of
 everything) and a large window that is not on the screen.
 
+Started with CUA_DRIVER_EMBEDDED=1 in its environment (as the client starts the Driver that is inside the app), its
+answer to `check_permissions` also says whom the permissions are counted for (SOURCE), the way an embedded Driver does.
+
 `Fake` can also be used in-process (see expected.py), which is how the expected records of the loop tests are made.
 """
 import base64
 import json
+import os
 import sys
 
 # Invented identifiers. The tests hand them to the client as "this machine's" serial number and hardware UUID; the
@@ -194,6 +198,11 @@ class RpcError(Exception):
     pass
 
 
+# What an embedded Driver adds to its answer about permissions: they are counted for the program that started it.
+# An invented host.
+SOURCE = {"attribution": "host", "embedded": True, "responsible_executable": "/Applications/Invented Host.app/Contents/MacOS/Invented Host"}
+
+
 class Fake:
     def __init__(self, log_path=None, changes=None, focus=None, front=None, order=True, desk=False):
         self.focus = focus                                   # the index of the element the third window reports as focused
@@ -212,7 +221,10 @@ class Fake:
             return {"windows": [dict(w, z_index=stack(w)) for w in WINDOWS + (DESK if self.desk else [])]}, None
         if name == "check_permissions":
             # an invented shape: what a running Driver answers has not been seen
-            return {"permissions": {"accessibility": True, "screen_recording": {"granted": False}}}, None
+            answer = {"permissions": {"accessibility": True, "screen_recording": {"granted": False}}}
+            if os.environ.get("CUA_DRIVER_EMBEDDED") == "1":
+                answer["source"] = dict(SOURCE)
+            return answer, None
         if name == "launch_app":
             if a.get("bundle_id") == "org.example.notes":
                 return {"name": "Notes", "launch_state": {"pid": 510}}, None

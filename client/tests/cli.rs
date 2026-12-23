@@ -442,6 +442,8 @@ fn doctor_shows_the_drivers_answers_in_shape() {
     let report = desksteer::cli::doctor(&mut drv, 7001).unwrap();
     drv.close();
     let part = |key: &str| report.get(key).unwrap().dumps(false);
+    // which Driver this is: here a named command
+    assert_eq!(part("driver"), r#"{"kind": "custom"}"#);
     // the permissions as the Driver put them, and what the client makes of them
     assert_eq!(part("permissions"), r#"{"answer": {"permissions": {"accessibility": true, "screen_recording": {"granted": false}}}, "accessibility": true, "screen_recording": false}"#);
     // the stacking of every normal window, and the one in front: not the client's own, not the one off the screen
@@ -523,6 +525,31 @@ fn the_shape_of_an_answer() {
     let _ = std::fs::remove_file(&log);
 }
 
+/// `doctor` says which Driver it spoke to. The one inside the app works for the program that started it: the report
+/// has the Driver's own word on whom the system counts the permissions for.
+#[test]
+fn doctor_says_which_driver_is_used() {
+    use desksteer::driver::{Driver, Kind};
+    let log = log_file("cli-doctor-kind");
+    let mut drv = Driver::start(&common::fake_found(&log, "--desk --front 9", Kind::Embedded), common::machine()).unwrap();
+    let report = desksteer::cli::doctor(&mut drv, 7001).unwrap();
+    drv.close();
+    assert_eq!(
+        report.get("driver").unwrap().dumps(false),
+        r#"{"kind": "embedded", "attribution": "host", "responsible_executable": "/Applications/Invented Host.app/Contents/MacOS/Invented Host"}"#
+    );
+    // the answer itself is printed in shape, as ever: a long text only as its length
+    assert_eq!(
+        report.get("permissions").unwrap().get("answer").unwrap().dumps(false),
+        r#"{"permissions": {"accessibility": true, "screen_recording": {"granted": false}}, "source": {"attribution": "host", "embedded": true, "responsible_executable": "text(60)"}}"#
+    );
+    let mut drv = Driver::start(&common::fake_found(&log, "--desk --front 9", Kind::Standalone), common::machine()).unwrap();
+    let report = desksteer::cli::doctor(&mut drv, 7001).unwrap();
+    drv.close();
+    assert_eq!(report.get("driver").unwrap().dumps(false), r#"{"kind": "standalone"}"#);
+    let _ = std::fs::remove_file(&log);
+}
+
 /// The command itself: one line of JSON, exit code 0; it takes no arguments.
 #[test]
 fn the_doctor_command() {
@@ -535,6 +562,7 @@ fn the_doctor_command() {
     let report = Json::parse(stdout.trim()).unwrap();
     assert_eq!(report.get("since").unwrap().get("focused").unwrap().dumps(false), r#"{"index": 3, "role": "AXTextField", "password": true}"#);
     assert!(report.has("permissions") && report.has("windows") && report.has("read"));
+    assert_eq!(report.get("driver").map(|driver| driver.dumps(false)).as_deref(), Some(r#"{"kind": "custom"}"#));
     assert!(common::calls(&log).iter().all(|c| matches!(c.str_at("tool"), Some("check_permissions" | "list_windows" | "get_window_state"))));
     let _ = std::fs::remove_file(&log);
 
@@ -543,5 +571,7 @@ fn the_doctor_command() {
     assert!(stderr.contains("unexpected argument \"now\""), "{stderr}");
     let (out, stdout, _) = run(&["--help"], None, &log);
     assert!(out.status.code() == Some(0) && stdout.contains("desksteer doctor") && stdout.contains("Nothing is sent to any window"));
+    // where the Driver comes from inside the app, and whose the permissions are then
+    assert!(stdout.contains("Inside Desksteer.app this program uses the Cua Driver that comes with the app, and macOS then counts Accessibility\nand Screen Recording for the terminal it is started from."), "{stdout}");
     let _ = std::fs::remove_file(&log);
 }

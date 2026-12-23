@@ -1,27 +1,33 @@
 //! The session: the panel, the loop on its worker thread and the world outside, driven the way a window drives them.
-//! Every test goes through `intent` and `poll` only, against the fake Driver and the fake endpoint.
+//! Every test goes through `intent` and `poll` only (and for the set-up page `form_intent`), against the fake Driver,
+//! the fake endpoint and a stand-in for the keychain. Nothing of the environment of the test run is read.
 
 mod common;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::{calls, fake_driver_cmd, fixture, log_file, machine, sse_reply, Endpoint, Reply};
+use common::{calls, fake_found, fixture, log_file, machine, sse_reply, Endpoint, Keys, Reply, REFUSED};
+use desksteer::driver::{Found, Kind as DriverKind};
 use desksteer::json::Json;
+use desksteer::keys::{account_of, KeyStore};
 use desksteer::panel::{words, Input, Kind, Mode, Press, Speed, HOLD_MS, REST_MS};
-use desksteer::session::{granted, pick_window, setup_rows, Allowed, Env, Pane, Session, Target, View, POLL_MS};
-use desksteer::settings::Shortcut;
+use desksteer::session::{granted, pick_window, setup_rows, Allowed, Env, Own, Pane, Session, Target, View, POLL_MS};
+use desksteer::settings::{self, Shortcut, HOSTED_ENDPOINT, HOSTED_MODEL};
+use desksteer::setup::{self, Choice, Fill, Typed};
 
 /// The process the fake Driver lists as the client's own (`fake_driver.DESK`).
 const OWN: i64 = 7001;
 
 /// A world of fakes: the fake Driver with the desk's windows, `front` in front; a settings file that names the fake
-/// endpoint; every app the fake lists has the bundle id `bundle`.
+/// endpoint; a keychain that keeps its keys in memory; every app the fake lists has the bundle id `bundle`.
 struct World {
     dir: PathBuf,
     log: PathBuf,
     endpoint: Endpoint,
+    keys: Keys,
 }
 
 impl World {
@@ -30,7 +36,7 @@ impl World {
         let dir = std::env::temp_dir().join(format!("desksteer-test-session-{}-{}-{test}", std::process::id(), COUNT.fetch_add(1, Ordering::SeqCst)));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let world = World { log: log_file(test), endpoint: Endpoint::serve(replies), dir };
+        let world = World { log: log_file(test), endpoint: Endpoint::serve(replies), dir, keys: Keys::default() };
         std::fs::write(world.dir.join("key"), "invented-key\n").unwrap();
         world.write_settings(&[]);
         world
@@ -52,11 +58,21 @@ impl World {
     fn env(&self, driver_options: &str, bundle: &'static str) -> Env {
         Env {
             settings: Some(self.settings()),
-            driver_cmd: Some(format!("{} --desk {driver_options}", fake_driver_cmd(&self.log))),
+            driver: Some(fake_found(&self.log, &format!("--desk {driver_options}"), DriverKind::Custom)),
             hidden: Some(machine()),
             own_pid: OWN,
             bundle_of: Box::new(move |_| bundle.to_string()),
+            var: Box::new(|_| None),
+            keys: Box::new(self.keys.clone()),
+            may: Box::new(|| (None, None)),
         }
+    }
+
+    /// The same world with the fake Driver as the one inside the app: the two permissions of the desktop are the
+    /// app's own, and `may` is what the system says about them.
+    fn embedded(&self, bundle: &'static str, may: &Arc<Mutex<Own>>) -> Env {
+        let may = may.clone();
+        Env { driver: Some(fake_found(&self.log, "--desk", DriverKind::Embedded)), may: Box::new(move || *may.lock().unwrap()), ..self.env("", bundle) }
     }
 
     fn session(&self, driver_options: &str, bundle: &'static str) -> Session {
@@ -84,6 +100,23 @@ impl Drop for World {
         let _ = std::fs::remove_dir_all(&self.dir);
         let _ = std::fs::remove_file(&self.log);
     }
+}
+
+/// What the three fields of the "Model" form hold.
+fn typed(endpoint: &str, model: &str, key: &str) -> Typed {
+    Typed { endpoint: endpoint.to_string(), model: model.to_string(), key: key.to_string() }
+}
+
+/// Poll as a window would until the "Model" form says something else than that a test is on its way.
+fn tested(s: &mut Session) -> String {
+    let give_up = Instant::now() + Duration::from_secs(30);
+    while s.form().testing {
+        assert!(Instant::now() < give_up, "waited in vain for the answer to the test");
+        assert!(s.deadline().is_some(), "an answer is waited for");
+        s.poll(s.now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    s.form().says
 }
 
 /// Poll as a window would until the view is as wanted; the drafts that came by are kept in `drafts`.
@@ -358,7 +391,8 @@ fn no_usable_window() {
     // no Driver
     drop(s);
     let world = World::new("no-driver", vec![]);
-    let mut s = Session::new(Env { driver_cmd: Some(fixture("no-such-driver").display().to_string()), ..world.env("", "com.apple.calculator") });
+    let no_driver = Found { kind: DriverKind::Custom, args: vec![fixture("no-such-driver").display().to_string()], there: true };
+    let mut s = Session::new(Env { driver: Some(no_driver), ..world.env("", "com.apple.calculator") });
     s.intent(s.now(), Input::Submit("add".into()));
     let view = until(&mut s, &mut drafts, "the refusal", |v| !v.busy);
     assert_eq!((view.kind, view.note.as_str()), (Kind::Failed, words::NO_DRIVER));
@@ -413,11 +447,13 @@ fn missing_settings() {
     let mut drafts = Vec::new();
     let view = s.view();
     assert_eq!((view.kind, view.title.as_str(), view.busy), (Kind::Setup, words::SETUP, false));
-    assert!(view.note.starts_with("Create ") && view.note.contains("settings.json") && view.note.contains("\"endpoint\" and \"model\""), "{}", view.note);
+    let file = settings::shown(&world.settings());
+    assert_eq!(view.note, format!("No model is set yet. Fill in \u{201c}Model\u{201d} on the set-up page and press Save, or write {file} yourself."));
     assert!(s.settings().is_err());
     assert_eq!(s.deadline(), None);
-    let rows = s.setup(Allowed::default());
-    assert_eq!((rows[0].name, rows[0].open, rows[0].note.as_str()), (words::SETTINGS_FILE, true, view.note.as_str()));
+    // the set-up page offers the hosted model, and says that nothing is saved
+    let form = s.form();
+    assert_eq!((form.choice, form.says.as_str(), form.wrong), (Choice::Hosted, words::NOT_SAVED_YET, false));
 
     // asking anyway: not started, the text is kept
     s.intent(s.now(), Input::Submit("add 7 and 8".into()));
@@ -435,42 +471,50 @@ fn missing_settings() {
     s.intent(s.now(), Input::Submit("add".into()));
     let view = until(&mut s, &mut drafts, "the refusal", |v| !v.busy);
     assert!(view.kind == Kind::Setup && view.note.ends_with(words::NO_KEY_FILE), "{}", view.note);
+    // the set-up page says it as well when it opens
+    s.open_form();
+    assert_eq!((s.form().says, s.form().wrong, s.form().key_editable), (view.note.clone(), true, false));
 
     // the file is written: read again, the window is ready, and the task runs
     world.write_settings(&[("speed", "deliberate"), ("shortcut", "option+space")]);
     let view = s.reload(s.now());
     assert_eq!((view.kind, view.note.as_str()), (Kind::Idle, ""));
     assert_eq!(s.settings().as_ref().map(|s| s.shortcut.clone()), Ok(Shortcut::parse("option+space").unwrap()));
-    assert!(!s.setup(Allowed::default())[0].open);
+    assert_eq!((s.form().says.as_str(), s.form().wrong, s.form().choice), ("", false, Choice::Own), "the form began again with what the file says now");
     s.intent(s.now(), Input::Submit("add 7 and 8".into()));
     let done = until(&mut s, &mut drafts, "the end of the task", |v| v.kind == Kind::Done);
     assert_eq!(done.note, "ok");
 }
 
-/// The set-up page: every permission with its state and the page of System Settings that changes it.
+/// The set-up page: every permission with its state and the page of System Settings that changes it. With a Driver
+/// of its own in the Applications folder (or a named one), the two permissions of the desktop are the Driver's.
 #[test]
 fn the_setup_page() {
-    let rows = setup_rows("~/settings.json", None, Some(true), Some(false), Allowed::default());
+    let rows = setup_rows(DriverKind::Standalone, true, Some(true), Some(false), Allowed::default());
     let line = |i: usize| (rows[i].name, rows[i].state.as_str(), rows[i].pane, rows[i].open);
-    assert_eq!(line(0), (words::SETTINGS_FILE, words::SETTINGS_FINE, None, false));
-    assert_eq!(line(1), (words::ACCESSIBILITY, words::ALLOWED, Some(Pane::Accessibility), false));
-    assert_eq!(line(2), (words::SCREEN_RECORDING, words::NOT_ALLOWED, Some(Pane::ScreenRecording), true));
-    assert_eq!(line(3), (words::INPUT_MONITORING, words::NOT_KNOWN, Some(Pane::InputMonitoring), true));
+    assert_eq!(rows.len(), 5);
+    assert_eq!(line(0), (words::ACCESSIBILITY, words::ALLOWED, Some(Pane::Accessibility), false));
+    assert_eq!(line(1), (words::SCREEN_RECORDING, words::NOT_ALLOWED, Some(Pane::ScreenRecording), true));
+    assert_eq!(line(2), (words::INPUT_MONITORING, words::NOT_KNOWN, Some(Pane::InputMonitoring), true));
     // voice is asked for when the person first presses the microphone: until then nothing is wrong, and nothing is open
-    assert_eq!(line(4), (words::MICROPHONE, words::NOT_ASKED, Some(Pane::Microphone), false));
-    assert_eq!(line(5), (words::SPEECH, words::NOT_ASKED, Some(Pane::Speech), false));
-    assert_eq!((rows[4].note.as_str(), rows[5].note.as_str()), (words::FOR_VOICE, words::FOR_VOICE));
+    assert_eq!(line(3), (words::MICROPHONE, words::NOT_ASKED, Some(Pane::Microphone), false));
+    assert_eq!(line(4), (words::SPEECH, words::NOT_ASKED, Some(Pane::Speech), false));
+    assert_eq!((rows[3].note.as_str(), rows[4].note.as_str()), (words::FOR_VOICE, words::FOR_VOICE));
     // asked, and answered: the page says which of the two is not allowed
-    let rows = setup_rows("~/settings.json", None, Some(true), Some(true), Allowed { watching: Some(true), microphone: Some(true), speech: Some(false) });
+    let rows = setup_rows(DriverKind::Standalone, true, Some(true), Some(true), Allowed { watching: Some(true), microphone: Some(true), speech: Some(false) });
     let line = |i: usize| (rows[i].name, rows[i].state.as_str(), rows[i].pane, rows[i].open);
-    assert_eq!(line(4), (words::MICROPHONE, words::ALLOWED, Some(Pane::Microphone), false));
-    assert_eq!(line(5), (words::SPEECH, words::NOT_ALLOWED, Some(Pane::Speech), true));
-    let rows = setup_rows("~/settings.json", None, Some(true), Some(false), Allowed::default());
-    assert!(rows[1].note.contains("Cua Driver") && rows[2].note.contains("Cua Driver") && rows[3].note.contains("Desksteer"));
+    assert_eq!(line(3), (words::MICROPHONE, words::ALLOWED, Some(Pane::Microphone), false));
+    assert_eq!(line(4), (words::SPEECH, words::NOT_ALLOWED, Some(Pane::Speech), true));
+    // the Driver's permissions are changed in System Settings only: Desksteer cannot ask for them
+    for kind in [DriverKind::Standalone, DriverKind::Custom] {
+        let rows = setup_rows(kind, true, Some(true), Some(false), Allowed::default());
+        assert_eq!((rows[0].note.as_str(), rows[1].note.as_str()), ("For Cua Driver: it reads the window and operates it.", "For Cua Driver: it takes the picture of the window."));
+        assert!(rows[2].note.contains("Desksteer") && rows.iter().all(|row| !row.allow), "{kind:?}");
+    }
     // the app may not watch the mouse and the keys: it works all the same, and says what is off
-    let rows = setup_rows("~/settings.json", Some("it is missing"), None, None, Allowed { watching: Some(false), ..Allowed::default() });
-    assert!(rows[3].note.ends_with(words::PAUSE_OFF) && rows[3].state == words::NOT_ALLOWED);
-    assert_eq!((rows[0].note.as_str(), rows[0].open), ("it is missing", true));
+    let rows = setup_rows(DriverKind::Standalone, true, None, None, Allowed { watching: Some(false), ..Allowed::default() });
+    assert!(rows[2].note.ends_with(words::PAUSE_OFF) && rows[2].state == words::NOT_ALLOWED);
+    assert_eq!((rows[0].state.as_str(), rows[0].open), (words::NOT_KNOWN, true));
     for pane in [Pane::Accessibility, Pane::ScreenRecording, Pane::InputMonitoring, Pane::Microphone, Pane::Speech] {
         assert!(pane.url().starts_with("x-apple.systempreferences:com.apple.preference.security?Privacy_"));
     }
@@ -482,22 +526,255 @@ fn the_setup_page() {
     assert_eq!(granted(&answer, "accessib"), Some(false));
     assert_eq!(granted(&Json::parse(r#"{"code": "refused"}"#).unwrap(), "screen"), None);
 
-    // asked through the session: the answer comes with a poll
+    // asked through the session, as the window does when the page opens: the answer comes with a poll
     let world = World::new("permissions", vec![]);
     let mut s = world.session("", "com.apple.calculator");
     let watching = Allowed { watching: Some(true), ..Allowed::default() };
-    assert_eq!(s.setup(watching)[1].state, words::NOT_KNOWN);
+    assert_eq!((s.driver(), s.setup(watching)[0].state.as_str()), (DriverKind::Custom, words::NOT_KNOWN));
     s.check_permissions();
     assert!(s.deadline().is_some(), "an answer is waited for");
     let give_up = Instant::now() + Duration::from_secs(20);
-    while s.setup(watching)[1].state == words::NOT_KNOWN {
+    while s.setup(watching)[0].state == words::NOT_KNOWN {
         assert!(Instant::now() < give_up);
         s.poll(s.now());
         std::thread::sleep(Duration::from_millis(5));
     }
     let rows = s.setup(watching);
-    assert_eq!((rows[1].state.as_str(), rows[2].state.as_str(), rows[3].state.as_str()), (words::ALLOWED, words::NOT_ALLOWED, words::ALLOWED));
+    assert_eq!((rows[0].state.as_str(), rows[1].state.as_str(), rows[2].state.as_str()), (words::ALLOWED, words::NOT_ALLOWED, words::ALLOWED));
     assert_eq!((world.tools(), s.deadline()), (vec!["check_permissions".to_string()], None));
+}
+
+/// No Cua Driver anywhere: the two lines say so, nothing is started to ask it, and a task says the same.
+#[test]
+fn the_setup_page_without_a_driver() {
+    let rows = setup_rows(DriverKind::Standalone, false, None, None, Allowed::default());
+    for row in &rows[..2] {
+        assert_eq!((row.note.as_str(), row.state.as_str(), row.pane, row.allow, row.open), (words::DRIVER_MISSING, words::NOT_KNOWN, None, false, true));
+    }
+    assert_eq!(rows[0].note, "Cua Driver was not found: it is neither inside Desksteer nor in the Applications folder.");
+    assert_eq!((rows[2].name, rows[2].pane), (words::INPUT_MONITORING, Some(Pane::InputMonitoring)), "the other lines are as ever");
+
+    let world = World::new("no-driver-anywhere", vec![]);
+    let missing = Found { kind: DriverKind::Standalone, args: vec![fixture("no-such-driver").display().to_string(), "mcp".to_string()], there: false };
+    let mut s = Session::new(Env { driver: Some(missing), ..world.env("", "com.apple.calculator") });
+    s.check_permissions();
+    assert_eq!((s.driver(), s.deadline()), (DriverKind::Standalone, None), "there is nobody to ask");
+    assert_eq!(s.setup(Allowed::default())[1].note, words::DRIVER_MISSING);
+    let mut drafts = Vec::new();
+    s.intent(s.now(), Input::Submit("add".into()));
+    let view = until(&mut s, &mut drafts, "the refusal", |v| !v.busy);
+    assert_eq!((view.kind, view.note.as_str()), (Kind::Failed, words::NO_DRIVER));
+}
+
+/// With the Driver inside the app, the two permissions of the desktop are Desksteer's own: the system is asked about
+/// them (never the Driver), the page offers to ask the person, and a task is not started without them.
+#[test]
+fn the_apps_own_permissions() {
+    let rows = setup_rows(DriverKind::Embedded, true, Some(false), None, Allowed::default());
+    assert_eq!(rows[0].note, "For Desksteer: it reads the window and operates it.");
+    assert_eq!(rows[1].note, "For Desksteer: it takes the picture of the window. After switching it on, quit Desksteer and open it again.");
+    let line = |i: usize| (rows[i].state.as_str(), rows[i].pane, rows[i].allow, rows[i].open);
+    assert_eq!(line(0), (words::NOT_ALLOWED, Some(Pane::Accessibility), true, true));
+    assert_eq!(line(1), (words::NOT_KNOWN, Some(Pane::ScreenRecording), true, true));
+    assert!(rows[2..].iter().all(|row| !row.allow), "only these two can be asked for with a button of their own");
+    // what is allowed needs no asking
+    let rows = setup_rows(DriverKind::Embedded, true, Some(true), Some(true), Allowed::default());
+    assert_eq!((rows[0].allow, rows[0].open, rows[1].allow, rows[1].open, rows[1].pane), (false, false, false, false, Some(Pane::ScreenRecording)));
+
+    let world = World::new("own-permissions", vec![sse_reply("click #af\n", 9), sse_reply("done \"one\"\n", 9), sse_reply("done \"two\"\n", 9), sse_reply("done \"three\"\n", 9)]);
+    let may: Arc<Mutex<Own>> = Arc::new(Mutex::new((Some(false), Some(false))));
+    let mut s = Session::new(world.embedded("com.apple.calculator", &may));
+    let mut drafts = Vec::new();
+    assert_eq!((s.driver(), s.setup(Allowed::default())[0].state.as_str()), (DriverKind::Embedded, words::NOT_KNOWN));
+    // the page opens: the state is there at once, and no Driver was started for it
+    s.check_permissions();
+    let rows = s.setup(Allowed::default());
+    assert_eq!((rows[0].state.as_str(), rows[1].state.as_str(), rows[0].allow, s.deadline()), (words::NOT_ALLOWED, words::NOT_ALLOWED, true, None));
+    assert!(!world.log.exists());
+
+    // a task without them is not started: the window names Desksteer and the set-up page, and the text is kept
+    s.intent(s.now(), Input::Submit("press 7".into()));
+    let view = until(&mut s, &mut drafts, "the refusal", |v| !v.busy);
+    assert_eq!((view.kind, view.note.as_str()), (Kind::Setup, "Desksteer does not have the Accessibility permission yet. Allow it on the set-up page."));
+    *may.lock().unwrap() = (Some(true), Some(false));
+    s.intent(s.now(), Input::Submit(drafts.pop().unwrap()));
+    let view = until(&mut s, &mut drafts, "the second refusal", |v| !v.busy);
+    assert_eq!((view.kind, view.note.as_str()), (Kind::Setup, "Desksteer does not have the Screen Recording permission yet. Allow it on the set-up page."));
+    assert!(!world.log.exists() && world.endpoint.requests().is_empty(), "neither the Driver nor the model was asked");
+    // that is not about the settings: the "Model" form has nothing to say
+    s.open_form();
+    assert_eq!((s.form().says.as_str(), s.form().wrong), ("", false));
+
+    // the person allows it and looks again: the page shows it, and the task runs. What the system cannot tell
+    // (`None`) holds nothing up.
+    *may.lock().unwrap() = (Some(true), None);
+    s.check_permissions();
+    let view = s.reload(s.now());
+    let rows = s.setup(Allowed::default());
+    assert_eq!((view.kind, rows[0].state.as_str(), rows[0].allow, rows[1].state.as_str(), rows[1].allow), (Kind::Idle, words::ALLOWED, false, words::NOT_KNOWN, true));
+    s.intent(s.now(), Input::Submit(drafts.pop().unwrap()));
+    let done = until(&mut s, &mut drafts, "the end of the task", |v| v.kind == Kind::Done);
+    assert_eq!((done.note.as_str(), world.acted()), ("one", vec!["click".to_string()]));
+    assert!(!world.tools().contains(&"check_permissions".to_string()), "the Driver is not asked what the app may do");
+
+    // the Driver is kept for the next task as long as nothing changed: the fake's window still shows the one click
+    let shows = |world: &World, request: usize, count: &str| world.prompt(request).contains(&format!("centre X Y):\\ntext \\\"{count}\\\"\\n"));
+    s.intent(s.now(), Input::Submit("look".into()));
+    until(&mut s, &mut drafts, "the second task", |v| v.kind == Kind::Done && v.note == "two");
+    assert!(shows(&world, 3, "1"), "{}", world.prompt(3));
+    // a permission changed: a Driver that was started before does not see it, so the next task starts a fresh one
+    *may.lock().unwrap() = (Some(true), Some(true));
+    s.intent(s.now(), Input::Submit("look again".into()));
+    until(&mut s, &mut drafts, "the third task", |v| v.kind == Kind::Done && v.note == "three");
+    assert!(shows(&world, 4, "0"), "{}", world.prompt(4));
+
+    // the Driver that comes with the app does not start: said as that, not as a Driver that is to be installed
+    drop(s);
+    let world = World::new("own-driver-broken", vec![]);
+    let broken = Found { kind: DriverKind::Embedded, args: vec![fixture("no-such-driver").display().to_string()], there: true };
+    let mut s = Session::new(Env { driver: Some(broken), may: Box::new(|| (Some(true), Some(true))), ..world.env("", "com.apple.calculator") });
+    s.intent(s.now(), Input::Submit("add".into()));
+    let view = until(&mut s, &mut drafts, "the refusal", |v| !v.busy);
+    assert_eq!((view.kind, view.note.as_str()), (Kind::Failed, "The Cua Driver that comes with Desksteer could not be started."));
+}
+
+/// The "Model" form from a first start to a task: nothing is set, the hosted model is offered, the person enters an
+/// endpoint of their own with a key, tests it, saves it, and the task that follows is sent with the key from the
+/// keychain.
+#[test]
+fn the_model_form_from_a_first_start_to_a_task() {
+    let world = World::new("form", vec![Reply::Status(200, "{}"), Reply::Status(401, "no"), Reply::Status(200, "{}"), sse_reply("done \"ok\"\n", 9)]);
+    std::fs::remove_file(world.settings()).unwrap();
+    let mut s = world.session("", "com.apple.calculator");
+    let url = world.endpoint.url();
+    assert_eq!(s.form_fill(), Some(Fill { fields: Some((HOSTED_ENDPOINT.to_string(), HOSTED_MODEL.to_string())), clear_key: true }));
+    assert_eq!((s.form().choice, s.form().editable, s.form().key_placeholder, s.view().kind), (Choice::Hosted, false, words::KEY_EMPTY_HOSTED, Kind::Setup));
+
+    // "Test" tries what is in the fields, saved or not, with the key in the field: nothing is written anywhere
+    s.form_intent(s.now(), setup::Input::Choose(Choice::Own, typed(HOSTED_ENDPOINT, HOSTED_MODEL, "")));
+    let view = s.form_intent(s.now(), setup::Input::Test(typed(&url, "test-model", "invented-key")));
+    assert_eq!((view.kind, s.form().says.as_str(), s.form().testing), (Kind::Setup, words::TESTING, true));
+    assert_eq!(tested(&mut s), words::CONNECTED);
+    assert_eq!(s.deadline(), None, "nothing more to wait for");
+    s.form_intent(s.now(), setup::Input::Test(typed(&url, "test-model", "another-invented-key")));
+    assert_eq!((tested(&mut s), s.form().wrong), (words::KEY_NOT_ACCEPTED.to_string(), true));
+    let asked = world.endpoint.requests();
+    assert!(asked[0].head.to_lowercase().contains("authorization: bearer invented-key\r\n") && asked[1].head.to_lowercase().contains("authorization: bearer another-invented-key\r\n"));
+    assert!(!world.settings().exists() && world.keys.kept().is_empty() && s.settings().is_err());
+
+    // "Save": the address and the name go to the settings file, the key to the keychain and nowhere else
+    let view = s.form_intent(s.now(), setup::Input::Save(typed(&format!(" {url} "), "test-model", "invented-key")));
+    assert_eq!((view.kind, view.note.as_str()), (Kind::Idle, ""), "the window is ready");
+    let written = std::fs::read_to_string(world.settings()).unwrap();
+    assert_eq!(written, format!("{{\n  \"endpoint\": \"{url}\",\n  \"model\": \"test-model\"\n}}\n"));
+    assert_eq!(world.keys.kept(), [(account_of(&url), "invented-key".to_string())]);
+    assert_eq!(s.settings().as_ref().map(|settings| settings.model.clone()), Ok(Some("test-model".to_string())));
+    let form = s.form();
+    assert_eq!((form.says.as_str(), form.wrong, form.key_placeholder, form.forget), (words::SAVED_WITH_KEY, false, words::KEY_STORED, true));
+    assert_eq!(s.form_fill(), Some(Fill { fields: Some((url.clone(), "test-model".to_string())), clear_key: true }), "the key is gone from the window");
+    // saving again with an empty key field leaves the key as it is
+    s.form_intent(s.now(), setup::Input::Save(typed(&url, "test-model", "")));
+    assert_eq!((s.form().says.as_str(), world.keys.kept().len()), (words::SAVED, 1));
+
+    // a test without a key in the field, and the task: both go with the key that is kept
+    s.form_intent(s.now(), setup::Input::Test(typed(&url, "test-model", "")));
+    assert_eq!(tested(&mut s), words::CONNECTED);
+    let mut drafts = Vec::new();
+    s.intent(s.now(), Input::Submit("add 7 and 8".into()));
+    let done = until(&mut s, &mut drafts, "the end of the task", |v| v.kind == Kind::Done);
+    assert_eq!(done.note, "ok");
+    let asked = world.endpoint.requests();
+    assert_eq!(asked.len(), 4);
+    assert!(asked[2..].iter().all(|request| request.head.to_lowercase().contains("authorization: bearer invented-key\r\n")));
+
+    // "Forget key": the keychain keeps none for this address any more, and the settings file is as it was
+    s.form_intent(s.now(), setup::Input::Forget(typed(&url, "test-model", "")));
+    let form = s.form();
+    assert_eq!((form.says.as_str(), form.forget, form.key_placeholder, world.keys.kept().len()), (words::KEY_FORGOTTEN, false, words::KEY_EMPTY_OWN, 0));
+    assert_eq!(std::fs::read_to_string(world.settings()).unwrap(), written);
+}
+
+/// Saving into a settings file that is there: everything else in it stays as the person wrote it, a file that cannot
+/// be used is not written to, and a keychain that refuses is said without losing what was saved.
+#[test]
+fn the_model_form_and_a_settings_file_that_is_there() {
+    let world = World::new("form-file", vec![]);
+    let mut s = world.session("", "com.apple.calculator");
+    let url = world.endpoint.url();
+    // the world's file names a key file: the file's choice wins, and a key in the field is not kept anywhere
+    assert!(!s.form().key_editable && s.form().key_note.starts_with("The key comes from the file that the settings file names: "));
+    s.form_intent(s.now(), setup::Input::Save(typed(&url, "another-model", "invented-key")));
+    assert_eq!((s.form().says.as_str(), world.keys.kept().len()), (words::SAVED, 0));
+    assert!(std::fs::read_to_string(world.settings()).unwrap().contains("\"model\": \"another-model\", \"api_key_file\": "));
+
+    // a file as a person writes it: only the two values change
+    let own = "{\n\t\"speed\" : \"balanced\",\n\t\"endpoint\":\"http://127.0.0.1:1/v1\",   \"shortcut\": \"option+space\",\n\t\"note to self\": [1, {\"model\": \"not this one\"}],\n\t\"model\": \"old\"\n}\n";
+    std::fs::write(world.settings(), own).unwrap();
+    s.reload(s.now());
+    assert_eq!(s.form_fill().and_then(|fill| fill.fields), Some(("http://127.0.0.1:1/v1".to_string(), "old".to_string())), "the form began again with the file");
+    s.form_intent(s.now(), setup::Input::Save(typed(&url, "new", "invented-key")));
+    let expected = own.replace("http://127.0.0.1:1/v1", &url).replace("\"model\": \"old\"", "\"model\": \"new\"");
+    assert_eq!(std::fs::read_to_string(world.settings()).unwrap(), expected);
+    assert_eq!((s.form().says.as_str(), world.keys.kept()), (words::SAVED_WITH_KEY, vec![(account_of(&url), "invented-key".to_string())]));
+    assert_eq!(s.settings().as_ref().map(|settings| (settings.speed, settings.shortcut.clone())), Ok((Speed::Balanced, Shortcut::parse("option+space").unwrap())));
+
+    // the keychain refuses: the two values are saved, the key is not, and the form says exactly that
+    world.keys.refuses.store(true, Ordering::SeqCst);
+    s.form_intent(s.now(), setup::Input::Save(typed(&url, "newer", "a-key-that-is-not-kept")));
+    assert_eq!((s.form().says, s.form().wrong), (format!("The address and the model name are saved, but the key is not: {REFUSED}."), true));
+    assert!(std::fs::read_to_string(world.settings()).unwrap().contains("\"model\": \"newer\""));
+    s.form_intent(s.now(), setup::Input::Forget(typed(&url, "newer", "")));
+    assert_eq!(s.form().says, format!("The key could not be removed from your keychain: {REFUSED}."));
+    // and a task that needs the key says why it has none
+    let mut drafts = Vec::new();
+    s.intent(s.now(), Input::Submit("add".into()));
+    let view = until(&mut s, &mut drafts, "the refusal", |v| !v.busy);
+    assert_eq!((view.kind, view.note.clone()), (Kind::Setup, format!("The key could not be read from your keychain: {REFUSED}.")));
+    world.keys.refuses.store(false, Ordering::SeqCst);
+    assert!(!s.form().says.contains("a-key-that-is-not-kept") && world.keys.kept()[0].1 == "invented-key");
+
+    // a file that cannot be used is left as it is: the form says so, and nothing is kept either
+    let broken = "{\"endpoint\": \"http://127.0.0.1:1/v1\", \"model\": \"old\", \"speed\": \"warp\"}";
+    std::fs::write(world.settings(), broken).unwrap();
+    let view = s.reload(s.now());
+    assert!(view.kind == Kind::Setup && s.form().wrong && s.form().says.ends_with(words::BAD_SPEED), "{}", s.form().says);
+    world.keys.forget(&account_of(&url)).unwrap();
+    let view = s.form_intent(s.now(), setup::Input::Save(typed(&url, "new", "invented-key")));
+    let file = settings::shown(&world.settings());
+    assert_eq!(s.form().says, format!("{file} was left as it is: {}. Correct or remove the file, then press Save again.", words::BAD_SPEED));
+    assert_eq!((view.kind, s.form().wrong, world.keys.kept().len()), (Kind::Setup, true, 0));
+    assert_eq!(std::fs::read_to_string(world.settings()).unwrap(), broken);
+    for not_json in ["{\"model\": \"old\"", "[]", ""] {
+        std::fs::write(world.settings(), not_json).unwrap();
+        s.form_intent(s.now(), setup::Input::Save(typed(&url, "new", "")));
+        assert!(s.form().wrong && s.form().says.contains(" was left as it is: "), "{not_json:?}: {}", s.form().says);
+        assert_eq!(std::fs::read_to_string(world.settings()).unwrap(), not_json);
+    }
+}
+
+/// Where the model's settings come from when the file leaves them out: the environment, as the session is given it.
+#[test]
+fn the_environment_stands_in_for_what_the_file_leaves_out() {
+    let world = World::new("form-env", vec![sse_reply("done \"ok\"\n", 9)]);
+    std::fs::write(world.settings(), "{}").unwrap();
+    let url = world.endpoint.url();
+    let var = move |name: &str| match name {
+        "DESKSTEER_ENDPOINT" => Some(url.clone()),
+        "DESKSTEER_MODEL" => Some("model-from-the-environment".to_string()),
+        "DESKSTEER_API_KEY" => Some("key-from-the-environment".to_string()),
+        _ => None,
+    };
+    world.keys.set(&account_of(&world.endpoint.url()), "key-from-the-keychain").unwrap();
+    let mut s = Session::new(Env { var: Box::new(var), ..world.env("", "com.apple.calculator") });
+    assert_eq!(s.form_fill().and_then(|fill| fill.fields), Some((world.endpoint.url(), "model-from-the-environment".to_string())));
+    assert_eq!((s.form().choice, s.form().key_note.as_str(), s.form().key_editable), (Choice::Own, words::KEY_FROM_ENVIRONMENT, true));
+    let mut drafts = Vec::new();
+    s.intent(s.now(), Input::Submit("add".into()));
+    until(&mut s, &mut drafts, "the end of the task", |v| v.kind == Kind::Done);
+    let asked = world.endpoint.requests();
+    assert!(asked[0].head.to_lowercase().contains("authorization: bearer key-from-the-environment\r\n"), "the environment's key comes before the keychain's");
+    assert!(world.prompt(1).contains("model-from-the-environment"));
+    assert_eq!(world.keys.read.load(Ordering::SeqCst), 0);
 }
 
 /// What the window does that is not a task: put away and shown, voice and typing, the speed, a draft cleared by Esc.

@@ -86,6 +86,7 @@ pub mod words {
 
     pub const NO_WINDOW: &str = "There is no window to work in. Bring the app's window to the front and ask again.";
     pub const NO_DRIVER: &str = "Cua Driver could not be started. Is it installed?";
+    pub const NO_OWN_DRIVER: &str = "The Cua Driver that comes with Desksteer could not be started.";
     // voice: what the text field says while the microphone is the way in
     pub const VOICE_QUESTION: &str = "Say approve or dismiss.";
     pub const VOICE_IGNORED: &str = "Not taken as an answer. Say approve or dismiss.";
@@ -105,13 +106,14 @@ pub mod words {
 
     // the set-up page
     pub const SETUP_TITLE: &str = "Desksteer set-up";
-    pub const SETUP_INTRO: &str = "Desksteer never changes a permission itself. Each button opens the page of System Settings where you can; for Input Monitoring the system asks you first, once.";
-    pub const SETTINGS_FILE: &str = "Settings file";
-    pub const SETTINGS_FINE: &str = "Read.";
+    pub const SETUP_INTRO: &str = "Desksteer never changes a permission itself. A button either opens the page of System Settings where you can, or lets the system ask you: \u{201c}Allow\u{2026}\u{201d} does, and for Input Monitoring the first press.";
     pub const ACCESSIBILITY: &str = "Accessibility";
     pub const ACCESSIBILITY_NOTE: &str = "For Cua Driver: it reads the window and operates it.";
+    pub const ACCESSIBILITY_OWN_NOTE: &str = "For Desksteer: it reads the window and operates it.";
     pub const SCREEN_RECORDING: &str = "Screen Recording";
     pub const SCREEN_RECORDING_NOTE: &str = "For Cua Driver: it takes the picture of the window.";
+    pub const SCREEN_RECORDING_OWN_NOTE: &str = "For Desksteer: it takes the picture of the window. After switching it on, quit Desksteer and open it again.";
+    pub const DRIVER_MISSING: &str = "Cua Driver was not found: it is neither inside Desksteer nor in the Applications folder.";
     pub const INPUT_MONITORING: &str = "Input Monitoring";
     pub const INPUT_MONITORING_NOTE: &str = "For Desksteer: a task pauses while you use the computer.";
     pub const MICROPHONE: &str = "Microphone";
@@ -122,20 +124,120 @@ pub mod words {
     pub const NOT_ALLOWED: &str = "Not allowed";
     pub const NOT_KNOWN: &str = "Not known";
     pub const OPEN_SETTINGS: &str = "Open System Settings";
+    pub const ALLOW: &str = "Allow\u{2026}";
     pub const CHECK_AGAIN: &str = "Check again";
     pub const CLOSE: &str = "Close";
     pub const SPEED: &str = "Speed";
     pub const SHOW_SETUP: &str = "Set-up";
     pub const HIDE: &str = "Hide";
     pub const QUIT: &str = "Quit Desksteer";
+    // the editing commands: their keys work in the app's text fields, the menu itself is never shown
+    pub const EDIT: &str = "Edit";
+    pub const CUT: &str = "Cut";
+    pub const COPY: &str = "Copy";
+    pub const PASTE: &str = "Paste";
+    pub const SELECT_ALL: &str = "Select All";
 
     pub fn cannot_work_in(app: &str) -> String {
         format!("Desksteer cannot work in {} yet.", if app.is_empty() { "this app" } else { app })
     }
 
+    // the set-up page: the model, and the key it is asked with
+    pub const MODEL: &str = "Model";
+    pub const HOSTED_CHOICE: &str = "Desksteer hosted model";
+    pub const OWN_CHOICE: &str = "My own endpoint";
+    pub const ADDRESS: &str = "Address";
+    pub const MODEL_NAME: &str = "Model name";
+    pub const KEY: &str = "Key";
+    pub const SAVE: &str = "Save";
+    pub const TEST: &str = "Test";
+    pub const FORGET_KEY: &str = "Forget key";
+    pub const HOSTED_KEY_NOTE: &str = "The hosted model needs a key: desksteer.com/hosted";
+    pub const KEY_STORED: &str = "saved in your keychain";
+    pub const KEY_EMPTY_HOSTED: &str = "paste your key";
+    pub const KEY_EMPTY_OWN: &str = "leave empty if your endpoint needs none";
+    pub const KEY_FROM_ENVIRONMENT: &str = "DESKSTEER_API_KEY is set in the environment: it is used before a key that is saved here.";
+    pub const NOT_SAVED_YET: &str = "Nothing is saved yet.";
+    pub const SAVED: &str = "Saved.";
+    pub const SAVED_WITH_KEY: &str = "Saved. The key is in your keychain.";
+    pub const KEY_FORGOTTEN: &str = "The key was removed from your keychain.";
+    pub const TESTING: &str = "Testing.";
+    pub const CONNECTED: &str = "Connected.";
+    pub const KEY_NOT_ACCEPTED: &str = "The key was not accepted.";
+    pub const KEY_NEEDED: &str = "The server asks for a key, and none was given.";
+    pub const BAD_ADDRESS: &str = "The address is a URL like https://api.desksteer.com/v1 or http://127.0.0.1:8000/v1.";
+    pub const NO_MODEL_NAME: &str = "Enter the model name.";
+    pub const NO_HOME: &str = "There is no home folder to keep the settings in.";
+
+    /// `path`: the file or the variable, as the settings file names it.
+    pub fn key_from_file(path: &str) -> String {
+        format!("The key comes from the file that the settings file names: {path}")
+    }
+
+    pub fn key_from_variable(name: &str) -> String {
+        format!("The key comes from the environment variable {name}, as the settings file says.")
+    }
+
+    /// `said`: the start of the server's own error message ("" when it sent none).
+    pub fn not_known_to_server(said: &str) -> String {
+        with_said("The address or the model name is not known to the server.", said)
+    }
+
+    pub fn server_answered(status: u16, said: &str) -> String {
+        with_said(&format!("The server answered {status}."), said)
+    }
+
+    fn with_said(sentence: &str, said: &str) -> String {
+        if said.is_empty() { sentence.to_string() } else { format!("{sentence} It says: {said}") }
+    }
+
+    pub fn cannot_reach(address: &str) -> String {
+        format!("Cannot reach {address}.")
+    }
+
+    pub fn no_answer_in_time(address: &str, seconds: u64) -> String {
+        format!("No answer from {address} within {seconds} seconds.")
+    }
+
+    // the keychain: why it did not do what was asked, in words that follow a colon
+    pub const KEYCHAIN_REFUSED: &str = "the keychain did not allow it";
+    pub const KEYCHAIN_UNAVAILABLE: &str = "no keychain is available";
+    pub const KEY_NOT_TEXT: &str = "what is kept there is not a text";
+    pub const NO_KEYCHAIN: &str = "this program has no keychain";
+
+    pub fn keychain_error(code: i32) -> String {
+        format!("the keychain answered with error {code}")
+    }
+
+    pub fn key_not_saved(why: &str) -> String {
+        format!("The address and the model name are saved, but the key is not: {why}.")
+    }
+
+    pub fn key_not_read(why: &str) -> String {
+        format!("The key could not be read from your keychain: {why}.")
+    }
+
+    pub fn key_not_forgotten(why: &str) -> String {
+        format!("The key could not be removed from your keychain: {why}.")
+    }
+
+    /// `path`: the settings file, as a person would write it.
+    pub fn left_as_it_is(path: &str, why: &str) -> String {
+        format!("{path} was left as it is: {why}. Correct or remove the file, then press Save again.")
+    }
+
+    pub fn not_written(path: &str) -> String {
+        format!("{path} could not be written.")
+    }
+
     /// `path`: the settings file, as a person would write it.
     pub fn no_settings(path: &str) -> String {
-        format!("Create {path} with \"endpoint\" and \"model\": where your model is served, and its name.")
+        format!("No model is set yet. Fill in \u{201c}Model\u{201d} on the set-up page and press Save, or write {path} yourself.")
+    }
+
+    /// `name`: the permission, as System Settings names it.
+    pub fn not_allowed_yet(name: &str) -> String {
+        format!("Desksteer does not have the {name} permission yet. Allow it on the set-up page.")
     }
 
     pub fn bad_settings(path: &str, why: &str) -> String {

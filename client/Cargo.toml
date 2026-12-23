@@ -1,6 +1,6 @@
 [package]
 name = "desksteer"
-version = "0.0.1"
+version = "0.0.2"
 edition = "2021"
 license = "Apache-2.0"
 description = "A real-time computer-use client for open models"
@@ -42,8 +42,8 @@ objc2-foundation = { version = "0.3", optional = true, default-features = false,
 objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = [
     "std", "NSActionCell", "NSApplication", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSControl", "NSEvent", "NSFont",
     "NSFontDescriptor", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSPanel", "NSParagraphStyle", "NSPopUpButton",
-    "NSResponder", "NSRunningApplication", "NSScreen", "NSText", "NSTextField", "NSView", "NSVisualEffectView", "NSWindow",
-    "NSWorkspace", "objc2-core-foundation",
+    "NSResponder", "NSRunningApplication", "NSScreen", "NSSecureTextField", "NSText", "NSTextField", "NSView", "NSVisualEffectView",
+    "NSWindow", "NSWorkspace", "objc2-core-foundation",
 ] }
 objc2-core-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "CFCGTypes", "CFMachPort", "CFRunLoop"] }
 objc2-core-graphics = { version = "0.3", optional = true, default-features = false, features = ["std", "CGEvent", "CGEventTypes"] }

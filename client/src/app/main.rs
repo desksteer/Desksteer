@@ -10,9 +10,16 @@
 //!
 //! The window is a small panel that floats above other windows on every desktop and does not make its app the active
 //! one: the app the task works in stays in front. It takes the keys only when its text field is clicked.
+//!
+//! The set-up page is an ordinary window below it. Its "Model" form is decided in [`desksteer::setup`]: the fields
+//! are made once and keep what is typed into them, and this file hands over what they hold whenever something is
+//! pressed. A key that is typed there goes to the system's keychain ([`keychain`]). What the app itself is allowed
+//! on the desktop, which is what counts when the Driver is the one inside the app, is asked in [`permit`].
 
 mod audio;
 mod hotkey;
+mod keychain;
+mod permit;
 mod tap;
 
 use std::cell::RefCell;
@@ -23,16 +30,21 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventModifierFlags,
-    NSEventType, NSFloatingWindowLevel, NSFont, NSFontWeightRegular, NSImage, NSLineBreakMode, NSPanel, NSPopUpButton, NSResponder, NSScreen, NSStatusWindowLevel,
-    NSTextField, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowCollectionBehavior,
-    NSWindowDelegate, NSWindowStyleMask, NSWorkspace,
+    NSEventType, NSFloatingWindowLevel, NSFont, NSFontWeightRegular, NSImage, NSLineBreakMode, NSMenu, NSMenuItem, NSPanel, NSPopUpButton, NSResponder, NSScreen,
+    NSSecureTextField, NSStatusWindowLevel, NSTextField, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
+    NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSURL};
 
+use desksteer::driver::Kind;
 use desksteer::panel::{words, Corner, Input, Mode, Ms, Press, Speed};
-use desksteer::screen::{display_of, drop_place, from_driver, is_the_persons, panel_place, point_from_top, pointer_place, Happened, Rect, Side};
+use desksteer::screen::{
+    display_of, drop_place, from_driver, is_the_persons, panel_place, point_from_top, pointer_place, setup_page, setup_place, Happened, Rect, Side, SETUP_FOOT_H, SETUP_INTRO_H,
+    SETUP_W,
+};
 use desksteer::session::{Allowed, Env, Pane, Session, SetupRow, View};
 use desksteer::settings::Shortcut;
+use desksteer::setup::{self, Choice, FormView, Typed};
 use desksteer::voice::{Audio, Event, Heard, Out, Scene, Voice};
 
 /// The window's size, and the space around what is in it.
@@ -41,9 +53,12 @@ const PAD: f64 = 14.0;
 /// The window put away: a pill.
 const PILL: (f64, f64) = (132.0, 28.0);
 const BUTTON_W: f64 = 88.0;
-/// The set-up page.
-const SETUP_W: f64 = 760.0;
-const ROW_H: f64 = 72.0;
+/// The set-up page: the space at its sides, and in the "Model" form the width of the names and where the fields
+/// begin.
+const SIDE: f64 = 20.0;
+const NAME_W: f64 = 84.0;
+const FIELD_X: f64 = 110.0;
+const FIELD_W: f64 = 300.0;
 /// Signs of the person's activity are passed on at most this often.
 const ACTIVITY_EVERY: Ms = 40;
 /// After the window was moved, how soon it is looked at again to see whether it was let go.
@@ -146,6 +161,37 @@ define_class!(
         #[unsafe(method(checkAgain:))]
         fn check_again(&self, _sender: &AnyObject) {
             with_app(App::check_again);
+        }
+
+        #[unsafe(method(allow:))]
+        fn allow(&self, sender: &AnyObject) {
+            let tag = tag_of(sender);
+            with_app(|app| app.allow(tag));
+        }
+
+        #[unsafe(method(chooseModel:))]
+        fn choose_model(&self, _sender: &AnyObject) {
+            with_app(App::choose_model);
+        }
+
+        #[unsafe(method(fieldLeft:))]
+        fn field_left(&self, _sender: &AnyObject) {
+            with_app(|app| app.form_input(setup::Input::Left));
+        }
+
+        #[unsafe(method(saveModel:))]
+        fn save_model(&self, _sender: &AnyObject) {
+            with_app(|app| app.form_input(setup::Input::Save));
+        }
+
+        #[unsafe(method(testModel:))]
+        fn test_model(&self, _sender: &AnyObject) {
+            with_app(|app| app.form_input(setup::Input::Test));
+        }
+
+        #[unsafe(method(forgetKey:))]
+        fn forget_key(&self, _sender: &AnyObject) {
+            with_app(|app| app.form_input(setup::Input::Forget));
         }
     }
 
@@ -272,9 +318,175 @@ fn displays(mtm: MainThreadMarker) -> Vec<Rect> {
     (0..screens.count()).map(|i| rect(screens.objectAtIndex(i).frame())).collect()
 }
 
+/// A field of the "Model" form that text is typed into. Leaving it (or Return) tells the form what it holds.
+fn entry(field: &NSTextField, controller: &Controller, at: NSRect) {
+    field.setFrame(at);
+    field.setFont(Some(&NSFont::systemFontOfSize(NSFont::systemFontSize())));
+    let target: &AnyObject = controller;
+    // SAFETY: the controller lives as long as the app and has a `fieldLeft:` method
+    unsafe {
+        field.setTarget(Some(target));
+        field.setAction(Some(sel!(fieldLeft:)));
+    }
+    if let Some(cell) = field.cell() {
+        cell.setScrollable(true);
+        cell.setWraps(false);
+    }
+}
+
+/// The set-up page. What does not change is made once: the introduction and the "Model" form, whose fields keep
+/// what the person types. The lines about permissions and the foot are made again whenever one of them changes.
 struct SetupPage {
     window: Retained<NSWindow>,
+    content: Retained<NSView>,
+    lines: Option<Retained<NSView>>,
+    /// what the lines and the foot show
     rows: Vec<SetupRow>,
+    foot: String,
+    choice: Retained<NSPopUpButton>,
+    address: Retained<NSTextField>,
+    model: Retained<NSTextField>,
+    key: Retained<NSSecureTextField>,
+    key_note: Retained<NSTextField>,
+    says: Retained<NSTextField>,
+    forget: Retained<NSButton>,
+    test: Retained<NSButton>,
+    /// what the form shows
+    form: Option<FormView>,
+}
+
+impl SetupPage {
+    /// The window with everything that does not change, for `rows` lines about permissions.
+    fn new(mtm: MainThreadMarker, controller: &Controller, rows: usize) -> SetupPage {
+        let page = setup_page(rows);
+        let (w, h) = (SETUP_W, page.h);
+        let style = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable;
+        // SAFETY: as for the pointer's window
+        let window = unsafe { NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), frame(0.0, 0.0, w, h), style, NSBackingStoreType::Buffered, false) };
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setTitle(&ns(words::SETUP_TITLE));
+        let content = NSView::initWithFrame(NSView::alloc(mtm), frame(0.0, 0.0, w, h));
+        let plain = NSFont::systemFontOfSize(NSFont::systemFontSize());
+        let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
+        let text = |at: NSRect, font: &NSFont, secondary: bool, lines: isize, words: &str| {
+            let label = label(mtm, at, font, secondary, lines);
+            label.setStringValue(&ns(words));
+            content.addSubview(&label);
+            label
+        };
+        text(frame(SIDE, page.intro_y, w - 2.0 * SIDE, SETUP_INTRO_H), &plain, false, 2, words::SETUP_INTRO);
+        // the form, from its top line down: whose model; the address and the name; the key; a line about the key;
+        // what came of the last press, next to the two buttons
+        let y = page.form_y;
+        text(frame(SIDE, y + 126.0, NAME_W, 18.0), &NSFont::boldSystemFontOfSize(NSFont::systemFontSize()), false, 1, words::MODEL);
+        let choice = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), frame(FIELD_X - 2.0, y + 122.0, 240.0, 26.0), false);
+        for choice_of in [Choice::Hosted, Choice::Own] {
+            choice.addItemWithTitle(&ns(choice_of.label()));
+        }
+        let target: &AnyObject = controller;
+        // SAFETY: the controller lives as long as the app and has a `chooseModel:` method
+        unsafe {
+            choice.setTarget(Some(target));
+            choice.setAction(Some(sel!(chooseModel:)));
+        }
+        let second = FIELD_X + FIELD_W + 14.0;
+        text(frame(SIDE, y + 94.0, NAME_W, 18.0), &plain, false, 1, words::ADDRESS);
+        let address = NSTextField::textFieldWithString(&ns(""), mtm);
+        entry(&address, controller, frame(FIELD_X, y + 92.0, FIELD_W, 22.0));
+        text(frame(second, y + 94.0, NAME_W, 18.0), &plain, false, 1, words::MODEL_NAME);
+        let model = NSTextField::textFieldWithString(&ns(""), mtm);
+        entry(&model, controller, frame(second + NAME_W + 4.0, y + 92.0, w - SIDE - second - NAME_W - 4.0, 22.0));
+        text(frame(SIDE, y + 64.0, NAME_W, 18.0), &plain, false, 1, words::KEY);
+        // what is typed here shows as dots; it has no action: the key leaves the field only with Save or Test
+        let key = NSSecureTextField::initWithFrame(NSSecureTextField::alloc(mtm), frame(FIELD_X, y + 62.0, FIELD_W, 22.0));
+        key.setFont(Some(&plain));
+        if let Some(cell) = key.cell() {
+            cell.setScrollable(true);
+            cell.setWraps(false);
+        }
+        let forget = button(mtm, words::FORGET_KEY, controller, sel!(forgetKey:), 0, frame(second - 4.0, y + 59.0, 110.0, 28.0));
+        let key_note = text(frame(FIELD_X, y + 44.0, w - SIDE - FIELD_X, 16.0), &small, true, 1, "");
+        let (button_w, gap) = (90.0, 8.0);
+        let says = text(frame(SIDE, y, w - 2.0 * SIDE - 2.0 * (button_w + gap), 42.0), &small, true, 3, "");
+        let test = button(mtm, words::TEST, controller, sel!(testModel:), 0, frame(w - SIDE - 2.0 * button_w - gap, y + 6.0, button_w, 28.0));
+        let save = button(mtm, words::SAVE, controller, sel!(saveModel:), 0, frame(w - SIDE - button_w, y + 6.0, button_w, 28.0));
+        for view in [&**choice as &NSView, &address, &model, &key, &forget, &test, &save] {
+            content.addSubview(view);
+        }
+        window.setContentView(Some(&content));
+        SetupPage { window, content, lines: None, rows: Vec::new(), foot: String::new(), choice, address, model, key, key_note, says, forget, test, form: None }
+    }
+
+    /// What the three fields hold. A field that is being typed into gives what is in it so far.
+    fn typed(&self) -> Typed {
+        Typed { endpoint: self.address.stringValue().to_string(), model: self.model.stringValue().to_string(), key: self.key.stringValue().to_string() }
+    }
+
+    /// Draw the form's view. Nothing is touched when it is what is drawn already.
+    fn draw_form(&mut self, view: FormView) {
+        if self.form.as_ref() == Some(&view) {
+            return;
+        }
+        self.choice.selectItemAtIndex(if view.choice == Choice::Hosted { 0 } else { 1 });
+        for field in [&self.address, &self.model] {
+            field.setEditable(view.editable);
+            field.setSelectable(true);
+            let colour = if view.editable { NSColor::labelColor() } else { NSColor::secondaryLabelColor() };
+            field.setTextColor(Some(&colour));
+        }
+        self.key.setEnabled(view.key_editable);
+        self.key.setPlaceholderString(Some(&ns(view.key_placeholder)));
+        self.key_note.setStringValue(&ns(&view.key_note));
+        self.forget.setEnabled(view.forget);
+        self.test.setEnabled(!view.testing);
+        self.says.setStringValue(&ns(&view.says));
+        let colour = if view.wrong { NSColor::systemRedColor() } else { NSColor::secondaryLabelColor() };
+        self.says.setTextColor(Some(&colour));
+        // the whole sentence, should it be longer than its place
+        self.says.setToolTip((!view.says.is_empty()).then(|| ns(&view.says)).as_deref());
+        self.form = Some(view);
+    }
+
+    /// Make the lines about permissions and the foot.
+    fn draw_lines(&mut self, mtm: MainThreadMarker, controller: &Controller, rows: Vec<SetupRow>, foot: String) {
+        let (page, w) = (setup_page(rows.len()), SETUP_W);
+        let lines = NSView::initWithFrame(NSView::alloc(mtm), frame(0.0, 0.0, w, page.row_y(0, rows.len().max(1)) + desksteer::screen::SETUP_ROW_H));
+        let plain = NSFont::systemFontOfSize(NSFont::systemFontSize());
+        let bold = NSFont::boldSystemFontOfSize(NSFont::systemFontSize());
+        let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
+        let text = |at: NSRect, font: &NSFont, secondary: bool, lines_of: isize, words: &str| {
+            let label = label(mtm, at, font, secondary, lines_of);
+            label.setStringValue(&ns(words));
+            lines.addSubview(&label);
+        };
+        for (i, row) in rows.iter().enumerate() {
+            let y = page.row_y(i, rows.len());
+            // the name and the state on one line, the note below them; the buttons at the right, and the note ends
+            // before them
+            let (open_w, allow_w, gap) = (170.0, 84.0, 8.0);
+            let mut left = w - SIDE;
+            if row.pane.is_some() {
+                left -= open_w;
+                lines.addSubview(&button(mtm, words::OPEN_SETTINGS, controller, sel!(openPane:), i as isize, frame(left, y + 14.0, open_w, 28.0)));
+            }
+            if row.allow {
+                left -= gap + allow_w;
+                lines.addSubview(&button(mtm, words::ALLOW, controller, sel!(allow:), i as isize, frame(left, y + 14.0, allow_w, 28.0)));
+            }
+            text(frame(SIDE, y + 36.0, 150.0, 18.0), &bold, false, 1, row.name);
+            text(frame(SIDE + 160.0, y + 36.0, 140.0, 18.0), &plain, !row.open, 1, &row.state);
+            text(frame(SIDE, y + 4.0, left - 16.0 - SIDE, 30.0), &small, true, 2, &row.note);
+        }
+        text(frame(SIDE, page.foot_y, w - 2.0 * SIDE - 140.0, SETUP_FOOT_H - 8.0), &small, true, 2, &foot);
+        lines.addSubview(&button(mtm, words::CHECK_AGAIN, controller, sel!(checkAgain:), 0, frame(w - SIDE - 130.0, page.foot_y + 4.0, 130.0, 28.0)));
+        if let Some(old) = self.lines.replace(lines) {
+            old.removeFromSuperview();
+        }
+        if let Some(lines) = &self.lines {
+            self.content.addSubview(lines);
+        }
+        (self.rows, self.foot) = (rows, foot);
+    }
 }
 
 struct App {
@@ -453,7 +665,9 @@ impl App {
         self.shortcut_taken = hotkey::register(self.shortcut.key_code(), self.shortcut.hot_key_modifiers(), || with_app(|app| app.intent(Input::ToggleWindow)));
         self.watch();
         self.look();
-        if self.session.settings().is_err() || self.tap.is_none() || !self.shortcut_taken {
+        // with the Driver inside the app, the two permissions of the desktop are the app's own to be given
+        let own_missing = self.session.driver() == Kind::Embedded && permit::state() != (Some(true), Some(true));
+        if self.session.settings().is_err() || self.tap.is_none() || !self.shortcut_taken || own_missing {
             self.show_setup();
         }
     }
@@ -539,7 +753,7 @@ impl App {
     fn look(&mut self) {
         let view = self.session.poll(self.session.now());
         self.render(view);
-        if self.setup.as_ref().is_some_and(|page| page.window.isVisible() && page.rows != self.session.setup(self.allowed())) {
+        if self.setup.as_ref().is_some_and(|page| page.window.isVisible()) {
             self.fill_setup();
         }
         self.listen();
@@ -752,61 +966,96 @@ impl App {
         self.shown = Some(view);
     }
 
-    /// The set-up page: made when it is first asked for, filled every time.
+    /// The set-up page: made when it is first asked for. Each time it opens it shows what is set and what is allowed
+    /// at that moment, and it is put where the small window does not lie over it.
     fn show_setup(&mut self) {
         if self.setup.is_none() {
-            let style = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable;
-            // SAFETY: as for the pointer's window
-            let window = unsafe { NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(self.mtm), frame(0.0, 0.0, SETUP_W, 300.0), style, NSBackingStoreType::Buffered, false) };
-            unsafe { window.setReleasedWhenClosed(false) };
-            window.setTitle(&ns(words::SETUP_TITLE));
-            self.setup = Some(SetupPage { window, rows: Vec::new() });
+            let rows = self.session.setup(self.allowed()).len();
+            self.setup = Some(SetupPage::new(self.mtm, &self.controller, rows));
+        }
+        let showing = self.setup.as_ref().is_some_and(|page| page.window.isVisible());
+        if !showing {
+            // what was typed and not saved went with the window
+            self.session.open_form();
+            self.session.check_permissions();
         }
         self.may_hear = (audio::microphone_allowed(), audio::speech_allowed());
         self.fill_setup();
+        // the small window (or the pill), and the display it is on without its menu bar and Dock; else the main one
+        let home: &NSWindow = if self.pill.isVisible() { &self.pill } else { &self.panel };
+        let visible = home.screen().or_else(|| NSScreen::screens(self.mtm).firstObject()).map(|s| rect(s.visibleFrame()));
+        let over = home.isVisible().then(|| rect(home.frame()));
         if let Some(page) = &self.setup {
-            page.window.center();
+            if let Some(visible) = visible.filter(|_| !showing) {
+                let size = page.window.frame().size;
+                let (x, y) = setup_place((size.width, size.height), visible, over);
+                page.window.setFrameOrigin(NSPoint::new(x, y));
+            }
             // an ordinary window of an app without a Dock icon comes to the front only if the app is made active
             #[allow(deprecated)]
             NSApplication::sharedApplication(self.mtm).activateIgnoringOtherApps(true);
             page.window.makeKeyAndOrderFront(None);
         }
+        self.schedule(); // what a Driver says about its permissions comes with a later look
     }
 
+    /// Bring the set-up page up to date: the form's fields where the form changed them, what else the form shows,
+    /// and the lines about permissions. Only what changed is touched, so what the person is typing stays.
     fn fill_setup(&mut self) {
+        if self.setup.is_none() {
+            return;
+        }
         let rows = self.session.setup(self.allowed());
+        let keys = self.shortcut.label();
+        let foot = if self.shortcut_taken { words::shortcut(&keys) } else { words::shortcut_taken(&keys) };
+        let (form, fill) = (self.session.form(), self.session.form_fill());
         let Some(page) = self.setup.as_mut() else { return };
-        let (mtm, w) = (self.mtm, SETUP_W);
-        let h = 70.0 + rows.len() as f64 * ROW_H + 80.0;
-        let content = NSView::initWithFrame(NSView::alloc(mtm), frame(0.0, 0.0, w, h));
-        let plain = NSFont::systemFontOfSize(NSFont::systemFontSize());
-        let bold = NSFont::boldSystemFontOfSize(NSFont::systemFontSize());
-        let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
-        let text = |at: NSRect, font: &NSFont, secondary: bool, lines: isize, words: &str| {
-            let label = label(mtm, at, font, secondary, lines);
-            label.setStringValue(&ns(words));
-            content.addSubview(&label);
-        };
-        text(frame(20.0, h - 56.0, w - 40.0, 36.0), &plain, false, 2, words::SETUP_INTRO);
-        for (i, row) in rows.iter().enumerate() {
-            let y = h - 70.0 - (i as f64 + 1.0) * ROW_H;
-            // from the left: name and note, then the state, then the button; no two of them share any width
-            let (button_w, state_w) = (170.0, 110.0);
-            let state_x = w - 20.0 - button_w - 10.0 - state_w;
-            text(frame(20.0, y + 44.0, 150.0, 18.0), &bold, false, 1, row.name);
-            text(frame(20.0, y, state_x - 30.0, 44.0), &small, true, 3, &row.note);
-            text(frame(state_x, y + 44.0, state_w, 18.0), &plain, !row.open, 1, &row.state);
-            if row.pane.is_some() {
-                content.addSubview(&button(mtm, words::OPEN_SETTINGS, &self.controller, sel!(openPane:), i as isize, frame(w - 20.0 - button_w, y + 36.0, button_w, 28.0)));
+        if let Some(fill) = fill {
+            if let Some((endpoint, model)) = &fill.fields {
+                page.address.setStringValue(&ns(endpoint));
+                page.model.setStringValue(&ns(model));
+            }
+            if fill.clear_key {
+                page.key.setStringValue(&ns(""));
             }
         }
-        let keys = self.shortcut.label();
-        let line = if self.shortcut_taken { words::shortcut(&keys) } else { words::shortcut_taken(&keys) };
-        text(frame(20.0, 16.0, w - 40.0 - 140.0, 36.0), &small, true, 2, &line);
-        content.addSubview(&button(mtm, words::CHECK_AGAIN, &self.controller, sel!(checkAgain:), 0, frame(w - 20.0 - 130.0, 20.0, 130.0, 28.0)));
-        page.window.setContentSize(NSSize::new(w, h));
-        page.window.setContentView(Some(&content));
-        page.rows = rows;
+        page.draw_form(form);
+        if page.lines.is_none() || page.rows != rows || page.foot != foot {
+            page.draw_lines(self.mtm, &self.controller, rows, foot);
+        }
+    }
+
+    /// Something was pressed or left in the "Model" form: the form is told, with what its fields hold.
+    fn form_input(&mut self, make: impl FnOnce(Typed) -> setup::Input) {
+        let Some(typed) = self.setup.as_ref().map(SetupPage::typed) else { return };
+        let view = self.session.form_intent(self.session.now(), make(typed));
+        self.render(view);
+        self.fill_setup();
+        self.schedule(); // the answer to a test comes with a later look
+    }
+
+    /// The pop-up of the "Model" form.
+    fn choose_model(&mut self) {
+        let choice = match self.setup.as_ref().map(|page| page.choice.indexOfSelectedItem()) {
+            Some(0) => Choice::Hosted,
+            Some(_) => Choice::Own,
+            None => return,
+        };
+        self.form_input(|typed| setup::Input::Choose(choice, typed));
+    }
+
+    /// "Allow" on a line of the set-up page: the system puts its own question to the person. This is the only
+    /// place that asks for Accessibility or Screen Recording, and it is reached only by that press.
+    fn allow(&mut self, tag: isize) {
+        let row = self.setup.as_ref().and_then(|page| page.rows.get(usize::try_from(tag).ok()?)).filter(|row| row.allow);
+        match row.and_then(|row| row.pane) {
+            Some(Pane::Accessibility) => drop(permit::ask_accessibility()),
+            Some(Pane::ScreenRecording) => drop(permit::ask_screen_recording()),
+            _ => return,
+        }
+        self.session.check_permissions();
+        self.fill_setup();
+        self.schedule();
     }
 
     /// The button of a line of the set-up page: the page of System Settings where the person can change it. For
@@ -827,8 +1076,8 @@ impl App {
         }
     }
 
-    /// Look at everything again: the settings file, the watch on the mouse and the keys, and (through the Driver,
-    /// which this starts) what the Driver may do.
+    /// Look at everything again: the settings file, the watch on the mouse and the keys, and the two permissions of
+    /// the desktop (the app's own, or through the Driver, which this starts, the Driver's).
     fn check_again(&mut self) {
         let view = self.session.reload(self.session.now());
         self.render(view);
@@ -856,12 +1105,32 @@ fn quit() {
     NSApplication::sharedApplication(mtm).terminate(None);
 }
 
+/// A main menu with the four commands of the text system. It is never seen (the app has no menu bar); it is there
+/// because Command-X, C, V and A reach a text field only through a menu that has them: without it a key could not
+/// be pasted into the set-up page.
+fn edit_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
+    let bar = NSMenu::initWithTitle(NSMenu::alloc(mtm), &ns(""));
+    let edit = NSMenu::initWithTitle(NSMenu::alloc(mtm), &ns(words::EDIT));
+    for (title, action, key) in [(words::CUT, sel!(cut:), "x"), (words::COPY, sel!(copy:), "c"), (words::PASTE, sel!(paste:), "v"), (words::SELECT_ALL, sel!(selectAll:), "a")] {
+        // SAFETY: the actions are the text system's own; without a target they go to the field that has the keys
+        let item = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &ns(title), Some(action), &ns(key)) };
+        edit.addItem(&item);
+    }
+    let holder = NSMenuItem::new(mtm);
+    holder.setSubmenu(Some(&edit));
+    bar.addItem(&holder);
+    bar
+}
+
 fn main() {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let app = NSApplication::sharedApplication(mtm);
     // no Dock icon, no menu bar of its own: the window is all there is
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-    let state = App::build(mtm, Session::new(Env::of_this_machine()));
+    app.setMainMenu(Some(&edit_menu(mtm)));
+    // keys go to the system's keychain, and what the app itself is allowed is the system's to say
+    let env = Env { keys: Box::new(keychain::Keychain), may: Box::new(permit::state), ..Env::of_this_machine() };
+    let state = App::build(mtm, Session::new(env));
     APP.with(|cell| *cell.borrow_mut() = Some(state));
     with_app(App::launch);
     app.run();

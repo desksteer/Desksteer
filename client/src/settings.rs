@@ -1,5 +1,7 @@
-//! The app's settings: one JSON file that the person writes. The app reads it and never writes it, and it holds no
-//! secret: a key is named by the file it is in or by an environment variable.
+//! The app's settings: one JSON file. A person may write it by hand; the set-up page writes two of its members,
+//! `endpoint` and `model`, and leaves every other member as it stands ([`save`]). The file holds no secret: a key
+//! is named by the file it is in or by an environment variable, and a key that is entered in the set-up page goes
+//! to the system's keychain ([`crate::keys`]), never into this file.
 //!
 //! ```json
 //! {
@@ -25,6 +27,9 @@ use crate::panel::{words, Speed};
 /// The folder of the settings file, under the home folder.
 pub const FOLDER: &str = "Library/Application Support/Desksteer";
 pub const FILE: &str = "settings.json";
+/// The hosted model: where it is served, and the name it is served under.
+pub const HOSTED_ENDPOINT: &str = "https://api.desksteer.com/v1";
+pub const HOSTED_MODEL: &str = "qwen/qwen4-35b-a3b";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -180,6 +185,149 @@ pub fn load(path: Option<&Path>) -> Result<Settings, String> {
     }
 }
 
+/// Where a string of JSON that starts at `at` (its opening quote) ends.
+fn string_end(text: &[u8], at: usize) -> Option<usize> {
+    let mut i = at + 1;
+    loop {
+        match text.get(i)? {
+            b'\\' => i += 2,
+            b'"' => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+}
+
+/// Where a value of JSON that starts at `at` ends.
+fn value_end(text: &[u8], at: usize) -> Option<usize> {
+    let mut i = at;
+    match text.get(at)? {
+        b'"' => string_end(text, at),
+        b'{' | b'[' => {
+            let mut depth = 0usize;
+            loop {
+                match text.get(i)? {
+                    b'"' => i = string_end(text, i)? - 1,
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => depth -= 1,
+                    _ => {}
+                }
+                i += 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+        }
+        _ => {
+            while text.get(i).is_some_and(|c| !matches!(c, b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r')) {
+                i += 1;
+            }
+            Some(i)
+        }
+    }
+}
+
+/// The members of the JSON object that `text` is, as they stand in the text: where the first one starts (or, in an
+/// object without members, where one would), and for every member its name and the place of its value.
+fn members(text: &str) -> Option<(usize, Vec<(String, std::ops::Range<usize>)>)> {
+    let bytes = text.as_bytes();
+    let skip = |mut i: usize| {
+        while bytes.get(i).is_some_and(|c| matches!(c, b' ' | b'\t' | b'\n' | b'\r')) {
+            i += 1;
+        }
+        i
+    };
+    let open = skip(0);
+    if bytes.get(open) != Some(&b'{') {
+        return None;
+    }
+    let first = skip(open + 1);
+    let (mut i, mut found) = (first, Vec::new());
+    if bytes.get(i) == Some(&b'}') {
+        return Some((open + 1, found));
+    }
+    loop {
+        let name_end = string_end(bytes, i).filter(|_| bytes.get(i) == Some(&b'"'))?;
+        let name = Json::parse(&text[i..name_end]).ok()?.as_str()?.to_string();
+        i = skip(name_end);
+        if bytes.get(i) != Some(&b':') {
+            return None;
+        }
+        i = skip(i + 1);
+        let end = value_end(bytes, i)?;
+        found.push((name, i..end));
+        i = skip(end);
+        match bytes.get(i)? {
+            b',' => i = skip(i + 1),
+            b'}' => return Some((first, found)),
+            _ => return None,
+        }
+    }
+}
+
+/// `text`, a settings file as a person wrote it, with `endpoint` and `model` set to these two values and nothing
+/// else touched: not another member, not the order, not the spacing. A member that is not there yet is put first,
+/// set apart the way the first member is. `None`: the text is not a JSON object.
+pub fn with_model(text: &str, endpoint: &str, model: &str) -> Option<String> {
+    let (first, found) = members(text)?;
+    // the space between the brace and the first member: what sets members apart in this file
+    let lead_from = text[..first].rfind('{').map_or(first, |brace| brace + 1);
+    let lead = if found.is_empty() { "" } else { &text[lead_from..first] };
+    let mut out = text.to_string();
+    let mut fresh = Vec::new();
+    // from the back, so that the places further up stay where they are
+    let mut places: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    for (name, value) in [("endpoint", endpoint), ("model", model)] {
+        let written = Json::from(value).dumps(false);
+        let at: Vec<_> = found.iter().filter(|(n, _)| n == name).map(|(_, place)| place.clone()).collect();
+        if at.is_empty() {
+            fresh.push(format!("\"{name}\": {written}"));
+        }
+        places.extend(at.into_iter().map(|place| (place, written.clone())));
+    }
+    places.sort_by_key(|(place, _)| std::cmp::Reverse(place.start));
+    for (place, written) in places {
+        out.replace_range(place, &written);
+    }
+    if !fresh.is_empty() {
+        let between = if lead.is_empty() { " " } else { lead };
+        let added = if found.is_empty() { fresh.join(", ") } else { fresh.iter().map(|member| format!("{member},{between}")).collect() };
+        out.insert_str(first, &added);
+    }
+    Some(out)
+}
+
+/// A settings file with these two members and nothing else, as the set-up page writes it when there is none.
+fn new_file(endpoint: &str, model: &str) -> String {
+    format!("{{\n  \"endpoint\": {},\n  \"model\": {}\n}}\n", Json::from(endpoint).dumps(false), Json::from(model).dumps(false))
+}
+
+/// Write `endpoint` and `model` to the settings file, for the set-up page. The folder and the file are made when
+/// they are missing. In a file that is there, every other member stays exactly as the person wrote it. A file that
+/// is there and cannot be used is not written to: the `Err` says so, in a sentence for the person.
+pub fn save(path: Option<&Path>, endpoint: &str, model: &str) -> Result<(), String> {
+    let path = path.ok_or(words::NO_HOME)?;
+    let name = shown(path);
+    let (endpoint, model) = (endpoint.trim(), model.trim());
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => {
+            parse(&text).map_err(|why| words::left_as_it_is(&name, &why))?;
+            with_model(&text, endpoint, model).ok_or_else(|| words::left_as_it_is(&name, words::NOT_AN_OBJECT))?
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => new_file(endpoint, model),
+        Err(_) => return Err(words::left_as_it_is(&name, words::NOT_READABLE)),
+    };
+    // what is about to be written is read once more: it must be a settings file with these two values, or the
+    // file stays as it is
+    let wanted = |value: &str| Some(value.to_string()).filter(|v| !v.is_empty());
+    if !parse(&text).is_ok_and(|s| s.endpoint == wanted(endpoint) && s.model == wanted(model)) {
+        return Err(words::not_written(&name));
+    }
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|_| words::not_written(&name))?;
+    }
+    std::fs::write(path, text).map_err(|_| words::not_written(&name))
+}
+
 impl Settings {
     /// The key the settings name (`None`: they name none). It is read when a task starts and kept nowhere.
     pub fn api_key(&self) -> Result<Option<String>, &'static str> {
@@ -246,7 +394,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("desksteer-test-settings-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (file, key) = (dir.join("settings.json"), dir.join("key"));
-        assert!(load(Some(&file)).unwrap_err().contains("with \"endpoint\" and \"model\""), "a file that is not there");
+        assert!(load(Some(&file)).unwrap_err().starts_with("No model is set yet. Fill in \u{201c}Model\u{201d} on the set-up page and press Save, or write "), "a file that is not there");
         assert_eq!(load(None).unwrap_err(), words::NOT_READABLE);
         std::fs::write(&file, "{\"speed\": 1}").unwrap();
         assert!(load(Some(&file)).unwrap_err().ends_with("cannot be used: \"speed\" is not a text"));
@@ -263,5 +411,67 @@ mod tests {
         if let Some(path) = default_path() {
             assert_eq!(shown(&path), format!("~/{FOLDER}/{FILE}"));
         }
+    }
+
+    /// The two members the set-up page sets, in a file as a person wrote it: nothing else changes.
+    #[test]
+    fn two_members_are_set_and_nothing_else_is_touched() {
+        let (e, m) = ("https://models.example.test/v1", "new");
+        // other members, their order and their spacing stay; a member further in that has one of the two names is not one of them
+        let own = "{\n    \"speed\": \"balanced\",\n    \"endpoint\" : \"http://127.0.0.1:1/v1\",\n    \"shortcut\":\"option+space\",\n    \"extra\": {\"model\": \"not this one\", \"list\": [\"}\", \"\\\"model\\\": \\\"nor this\\\"\"]},\n    \"model\": \"old\"\n}\n";
+        let written = with_model(own, e, "a \"new\" model").unwrap();
+        assert_eq!(written, own.replace("http://127.0.0.1:1/v1", e).replace("\"model\": \"old\"", "\"model\": \"a \\\"new\\\" model\""));
+        assert_eq!(parse(&written).map(|s| (s.endpoint, s.model, s.speed)), Ok((Some(e.to_string()), Some("a \"new\" model".to_string()), Speed::Balanced)));
+        // a member that is not there yet is put first, set apart the way the file sets its members apart
+        assert_eq!(with_model("{\n  \"speed\": \"fast\"\n}\n", e, m).unwrap(), format!("{{\n  \"endpoint\": \"{e}\",\n  \"model\": \"{m}\",\n  \"speed\": \"fast\"\n}}\n"));
+        assert_eq!(with_model(r#"{"speed": "fast", "model": "old"}"#, e, m).unwrap(), format!(r#"{{"endpoint": "{e}", "speed": "fast", "model": "{m}"}}"#));
+        assert_eq!(with_model("{}", e, m).unwrap(), format!(r#"{{"endpoint": "{e}", "model": "{m}"}}"#));
+        assert_eq!(with_model(" { } ", e, m).unwrap(), format!(r#" {{"endpoint": "{e}", "model": "{m}" }} "#));
+        // a value of another kind is replaced whole
+        assert_eq!(with_model(r#"{"model": null, "endpoint": {"a": [1, 2]}}"#, e, m).unwrap(), format!(r#"{{"model": "{m}", "endpoint": "{e}"}}"#));
+        // what is not a JSON object is not written into
+        for bad in ["", "[]", "\"model\"", "{", "{\"model\": \"m\"", "{\"model\" \"m\"}", "{model: \"m\"}", "{\"model\": \"m\",}", "{\"model\": \"m\" \"x\": 1}"] {
+            assert_eq!(with_model(bad, e, m), None, "{bad:?}");
+        }
+    }
+
+    /// Saving from the set-up page: the file and its folder are made when they are missing, a file that is there
+    /// keeps everything else, and a file that cannot be used is left as it is.
+    #[test]
+    fn saving_the_two_members() {
+        let dir = std::env::temp_dir().join(format!("desksteer-test-settings-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("a folder").join("settings.json");
+        let name = shown(&file);
+        assert_eq!(save(None, "http://127.0.0.1:8000/v1", "m"), Err(words::NO_HOME.to_string()));
+        // neither the folder nor the file is there
+        assert_eq!(save(Some(&file), " http://127.0.0.1:8000/v1 ", " m\n"), Ok(()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\n  \"endpoint\": \"http://127.0.0.1:8000/v1\",\n  \"model\": \"m\"\n}\n");
+        // a file with more in it: the rest stays, to the letter
+        let own = "{\"shortcut\": \"option+space\",\n \"model\": \"m\", \"api_key_env\":   \"INVENTED_KEY\", \"endpoint\": \"http://127.0.0.1:8000/v1\"}";
+        std::fs::write(&file, own).unwrap();
+        assert_eq!(save(Some(&file), "https://models.example.test/v1", "another"), Ok(()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), own.replace("\"m\"", "\"another\"").replace("http://127.0.0.1:8000/v1", "https://models.example.test/v1"));
+        let read = load(Some(&file)).unwrap();
+        assert_eq!((read.model.as_deref(), read.api_key_env.as_deref(), read.shortcut.label().as_str()), (Some("another"), Some("INVENTED_KEY"), "Option+Space"));
+        // a file that cannot be used is not written to, and the sentence says why and what to do
+        for (unusable, why) in [("{\"model\": \"m\", \"speed\": \"warp\"}", words::BAD_SPEED), ("[]", words::NOT_AN_OBJECT), ("{\"model\": 3}", "\"model\" is not a text")] {
+            std::fs::write(&file, unusable).unwrap();
+            let said = save(Some(&file), "http://127.0.0.1:8000/v1", "m").unwrap_err();
+            assert_eq!(said, format!("{name} was left as it is: {why}. Correct or remove the file, then press Save again."));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), unusable);
+        }
+        for not_json in ["", "{\"model\": \"m\"", "{\"model\": \"m\"} and more"] {
+            std::fs::write(&file, not_json).unwrap();
+            let said = save(Some(&file), "http://127.0.0.1:8000/v1", "m").unwrap_err();
+            assert!(said.starts_with(&format!("{name} was left as it is: ")) && said.ends_with(". Correct or remove the file, then press Save again."), "{not_json:?}: {said}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), not_json);
+        }
+        // what is there cannot be read as a file at all: a folder of that name
+        let folder = dir.join("settings.json");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(save(Some(&folder), "http://127.0.0.1:8000/v1", "m"), Err(format!("{} was left as it is: {}. Correct or remove the file, then press Save again.", shown(&folder), words::NOT_READABLE)));
+        assert!(folder.is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
