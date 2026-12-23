@@ -2,5 +2,9 @@ Desksteer
 Copyright 2026 The Desksteer Authors
 
 This product talks to Cua Driver (https://github.com/trycua/cua, libs/cua-driver), which is licensed under the MIT License,
-Copyright (c) 2025 Cua AI, Inc. Cua Driver is installed separately by the user. No Cua Driver code or binary is included
-in this repository.
+Copyright (c) 2025 Cua AI, Inc. No Cua Driver code or binary is included in this repository.
+
+A release bundle of the app (client/scripts/bundle-release.sh) can carry an unmodified copy of the Cua Driver app, with
+the signature it was released with. Such a bundle also carries Cua Driver's license and its third-party notices
+(client/licenses/), and the licenses of the Rust crates the programs are built from, in
+Desksteer.app/Contents/Resources/licenses/.
