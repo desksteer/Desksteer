@@ -6,7 +6,7 @@ use desksteer::agent_loop::target;
 use desksteer::driver::Win;
 use desksteer::grammar::{parse, Arg, Command, Kind, Parsed};
 use desksteer::json::Json;
-use desksteer::policy::{policy_for, says_consequences, Key, Policy, CONFIRM_PARTS, CONFIRM_WORDS};
+use desksteer::policy::{edit_combos, for_task, policy_for, says_consequences, Key, Limits, NoEntry, Policy, CONFIRM_PARTS, CONFIRM_WORDS};
 
 /// A window with a few invented elements; no Driver is involved.
 fn window() -> Win {
@@ -346,5 +346,61 @@ fn enter_counts_only_controls_that_send_or_pay() {
     }
     for name in ["Share", "Delete note\u{2026}", "Move to Trash", "Discard", "Remove", "Sign"] {
         assert!(says_consequences(name), "a click on {name} still asks");
+    }
+}
+
+/// The policy a task of the window gets, by the `limits` setting: a read-only app, a normal app and an app
+/// without a policy of its own.
+#[test]
+fn the_policy_for_a_task_under_both_settings() {
+    let win = window();
+    let (settings, calculator, other) = ("com.apple.systempreferences", "com.apple.calculator", "org.example.other");
+    assert_eq!(Limits::default(), Limits::Standard);
+    assert_eq!((Limits::parse("standard"), Limits::parse(" Relaxed "), Limits::parse("off"), Limits::parse("")), (Some(Limits::Standard), Some(Limits::Relaxed), None, None));
+    assert_eq!((Limits::Standard.name(), Limits::Relaxed.name()), ("standard", "relaxed"));
+
+    // standard: the app's own policy, and a consequential click waits for a yes
+    let policy = for_task(settings, Limits::Standard).unwrap();
+    assert!(policy.read_only && policy.confirm && !policy.blocked.is_empty() && !policy.nav_buttons.is_empty());
+    assert_eq!(policy.click(&win, win.el(14)), "read-only: checkbox controls cannot be clicked");
+    assert_eq!(policy.click(&win, win.el(11)), "this element is not available", "Wi-Fi is one of the blocked names");
+    assert_eq!(policy.click(&win, win.el(9)), "", "Back only navigates");
+    let policy = for_task(calculator, Limits::Standard).unwrap();
+    assert!(!policy.read_only && policy.confirm && policy.keys_as_text);
+    assert_eq!(policy.combos, policy_for(calculator).combos);
+    // standard: no policy of its own, no task
+    assert_eq!(for_task(other, Limits::Standard).err(), Some(NoEntry));
+    assert_eq!(for_task("", Limits::Standard).err(), Some(NoEntry));
+
+    // relaxed: a read-only app is not read-only, no name is blocked, nothing waits for a yes
+    let policy = for_task(settings, Limits::Relaxed).unwrap();
+    assert!(!policy.read_only && !policy.confirm && policy.blocked.is_empty() && policy.nav_buttons.is_empty());
+    assert_eq!(policy.combos, policy_for(settings).combos);
+    for i in [8, 9, 11, 14, 15, 16] {
+        assert_eq!(policy.click(&win, win.el(i)), "", "element {i}");
+    }
+    // relaxed: what makes an app work stays
+    let policy = for_task(calculator, Limits::Relaxed).unwrap();
+    assert!(policy.keys_as_text && !policy.read_only && !policy.confirm);
+    assert_eq!(policy.combos, policy_for(calculator).combos);
+    assert_eq!(policy.combos.iter().map(String::as_str).collect::<Vec<_>>(), ["cmd+c"]);
+    // relaxed: an app without a policy of its own gets the default one
+    for app in [other, ""] {
+        let policy = for_task(app, Limits::Relaxed).unwrap();
+        assert!(!policy.keys_as_text && !policy.read_only && !policy.confirm && policy.blocked.is_empty(), "{app:?}");
+        assert_eq!(policy.combos, edit_combos(), "{app:?}");
+    }
+
+    // relaxed or not, in every app: no title-bar button, no menu bar
+    for app in APPS {
+        for limits in [Limits::Standard, Limits::Relaxed] {
+            let Ok(policy) = for_task(app, limits) else { continue };
+            for i in 1..=4 {
+                assert_eq!(policy.click(&win, win.el(i)), TITLE_BAR, "{app} {limits:?}: element {i}");
+            }
+            for i in 5..=7 {
+                assert_eq!(policy.click(&win, win.el(i)), MENU_BAR, "{app} {limits:?}: element {i}");
+            }
+        }
     }
 }

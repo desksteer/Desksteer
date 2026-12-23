@@ -102,6 +102,73 @@ pub fn drop_place(window: Rect, display: Rect) -> (f64, f64) {
     (window.x + window.w / 2.0 - display.x, display.w)
 }
 
+/// The set-up page: its width, the space above and below what is in it, and the height of its parts.
+pub const SETUP_W: f64 = 760.0;
+pub const SETUP_PAD: f64 = 12.0;
+pub const SETUP_GAP: f64 = 8.0;
+pub const SETUP_INTRO_H: f64 = 34.0;
+pub const SETUP_FORM_H: f64 = 198.0;
+pub const SETUP_ROW_H: f64 = 54.0;
+pub const SETUP_FOOT_H: f64 = 40.0;
+/// The height of the title bar of an ordinary window: what a window is taller than its content.
+pub const TITLE_BAR: f64 = 28.0;
+
+/// The set-up page from top to bottom: the introduction, the "Model" form (with the switch for relaxed limits as
+/// its last line), one line per permission, and the foot
+/// (the shortcut, "Check again"). Each `_y` is the lower edge of that part, counted from the lower edge of the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SetupPage {
+    pub h: f64,
+    pub intro_y: f64,
+    pub form_y: f64,
+    /// the lower edge of the lowest line; the lines stand on each other from here
+    pub rows_y: f64,
+    pub foot_y: f64,
+}
+
+impl SetupPage {
+    /// The lower edge of line `i` of `rows`, the first line being the top one.
+    pub fn row_y(&self, i: usize, rows: usize) -> f64 {
+        self.rows_y + rows.saturating_sub(i + 1) as f64 * SETUP_ROW_H
+    }
+}
+
+/// The set-up page with `rows` lines about permissions.
+pub fn setup_page(rows: usize) -> SetupPage {
+    let foot_y = SETUP_PAD;
+    let rows_y = foot_y + SETUP_FOOT_H + SETUP_GAP;
+    let form_y = rows_y + rows as f64 * SETUP_ROW_H + SETUP_GAP;
+    let intro_y = form_y + SETUP_FORM_H + SETUP_GAP;
+    SetupPage { h: intro_y + SETUP_INTRO_H + SETUP_PAD, intro_y, form_y, rows_y, foot_y }
+}
+
+/// Where the set-up window goes, so that the small window does not lie over it. `size`: the set-up window with its
+/// title bar; `visible`: the display without its menu bar and Dock; `over`: the small window (or the pill it was
+/// put away as), which floats above every other window. The set-up window is centred below `over`; a display that
+/// is too low for that has it beside `over`; one that is too narrow for that as well has it at the lower edge,
+/// where the least of it is covered. -> its bottom-left corner.
+pub fn setup_place(size: (f64, f64), visible: Rect, over: Option<Rect>) -> (f64, f64) {
+    let (w, h) = size;
+    let centred = visible.x + (visible.w - w) / 2.0;
+    let top = visible.y + visible.h - MARGIN;
+    let Some(over) = over.filter(|o| o.x < centred + w && centred < o.x + o.w) else {
+        return (centred, (top - h).max(visible.y)); // nothing is in the way
+    };
+    let below = over.y - MARGIN - h;
+    if below >= visible.y {
+        return (centred, below);
+    }
+    let high = (top - h).max(visible.y);
+    let (left, right) = (over.x - MARGIN - w, over.x + over.w + MARGIN);
+    if left >= visible.x {
+        (left, high)
+    } else if right + w <= visible.x + visible.w {
+        (right, high)
+    } else {
+        (centred, visible.y)
+    }
+}
+
 /// An input event, for the question whether the person made it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Happened {
@@ -198,6 +265,56 @@ mod tests {
         // a drop is told to the panel in the display's own terms
         assert_eq!(drop_place(Rect { x: -1908.0, y: 923.0, w: 420.0, h: 120.0 }, left), (222.0, 1920.0));
         assert_eq!(drop_place(Rect { x: 510.0, y: 743.0, w: 420.0, h: 120.0 }, visible), (720.0, 1440.0));
+    }
+
+    #[test]
+    fn the_set_up_page_from_top_to_bottom() {
+        let page = setup_page(5);
+        // the parts stand on each other without sharing any height, from the foot to the introduction
+        assert_eq!((page.foot_y, page.rows_y, page.form_y, page.intro_y, page.h), (12.0, 60.0, 338.0, 544.0, 590.0));
+        assert_eq!((page.row_y(4, 5), page.row_y(0, 5)), (60.0, 276.0));
+        assert_eq!(page.row_y(0, 5) + SETUP_ROW_H + SETUP_GAP, page.form_y);
+        assert_eq!(page.form_y + SETUP_FORM_H + SETUP_GAP, page.intro_y);
+        assert_eq!(setup_page(6).h - page.h, SETUP_ROW_H);
+    }
+
+    #[test]
+    fn the_set_up_window_is_not_under_the_small_window() {
+        // a 13-inch display, 1440 by 900, with its menu bar and a Dock below; the small window at the top centre
+        let visible = Rect { x: 0.0, y: 80.0, w: 1440.0, h: 795.0 };
+        let small = (480.0, 150.0);
+        let (px, py) = panel_place(Corner::TopCentre, small, visible);
+        let over = Rect { x: px, y: py, w: small.0, h: small.1 };
+        let size = (SETUP_W, setup_page(5).h + TITLE_BAR);
+        let (x, y) = setup_place(size, visible, Some(over));
+        assert_eq!((x, y), (340.0, 83.0));
+        assert!(y >= visible.y && y + size.1 <= over.y - MARGIN, "all of it is on the display, and below the small window");
+        // wherever the small window was dragged to, and as the pill
+        for corner in [Corner::TopLeft, Corner::TopRight] {
+            let (px, py) = panel_place(corner, small, visible);
+            let (_, y) = setup_place(size, visible, Some(Rect { x: px, y: py, w: small.0, h: small.1 }));
+            assert!(y >= visible.y && y + size.1 <= py - MARGIN, "{corner:?}");
+        }
+        let (px, py) = panel_place(Corner::TopCentre, (132.0, 28.0), visible);
+        let (_, y) = setup_place(size, visible, Some(Rect { x: px, y: py, w: 132.0, h: 28.0 }));
+        assert_eq!(y + size.1, py - MARGIN, "right below the pill");
+        // nothing in the way: at the top
+        assert_eq!(setup_place(size, visible, None), (340.0, 245.0));
+        // a wide display with the small window in a corner: it is not in the way
+        let wide = Rect { x: 0.0, y: 0.0, w: 2560.0, h: 1415.0 };
+        let (px, py) = panel_place(Corner::TopLeft, small, wide);
+        assert_eq!(setup_place(size, wide, Some(Rect { x: px, y: py, w: small.0, h: small.1 })), (900.0, 785.0));
+        // a display too low to have it below: beside the small window, if there is room for that
+        let low = Rect { x: 0.0, y: 0.0, w: 2560.0, h: 700.0 };
+        let (px, py) = panel_place(Corner::TopCentre, small, low);
+        assert_eq!(setup_place(size, low, Some(Rect { x: px, y: py, w: small.0, h: small.1 })), (268.0, 70.0));
+        let low = Rect { x: 0.0, y: 0.0, w: 1400.0, h: 700.0 };
+        let (px, py) = panel_place(Corner::TopLeft, small, low);
+        assert_eq!(setup_place(size, low, Some(Rect { x: px, y: py, w: small.0, h: small.1 })), (504.0, 70.0));
+        // too low and too narrow: at the lower edge, on the display it was asked for
+        let small_display = Rect { x: -1366.0, y: 0.0, w: 1366.0, h: 690.0 };
+        let (px, py) = panel_place(Corner::TopCentre, small, small_display);
+        assert_eq!(setup_place(size, small_display, Some(Rect { x: px, y: py, w: small.0, h: small.1 })), (-1063.0, 0.0));
     }
 
     #[test]

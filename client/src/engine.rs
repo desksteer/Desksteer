@@ -16,13 +16,19 @@ use std::io::{BufRead, BufReader, Read};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
+use crate::driver::hide;
 use crate::json::Json;
-use crate::text::{b64_encode, round1, strip};
+use crate::panel::words;
+use crate::text::{b64_encode, head, is_space, round1, strip};
 
 pub const MAX_TOKENS: i64 = 300;
-const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:8000/v1";
+pub const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:8000/v1";
 /// the prototype's socket timeout: for connecting and for every single read or write
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// How long the test request of the set-up page may take, from the first byte sent to the answer's status.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+/// Characters of the server's own error message that a sentence about the test request carries.
+pub const EXCERPT_MAX: usize = 120;
 
 /// What a reply stream yields.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +66,28 @@ fn split_endpoint(endpoint: &str) -> Result<(bool, String, u16, String), String>
     Ok((tls, host.to_lowercase(), port, format!("{}/chat/completions", path.trim_end_matches('/'))))
 }
 
+/// The address a request goes to, from the parts of an endpoint URL.
+fn url_of(tls: bool, host: &str, port: u16, path: &str) -> String {
+    let bracketed = if host.contains(':') { format!("[{host}]") } else { host.to_string() };
+    format!("{}://{}:{}{}", if tls { "https" } else { "http" }, bracketed, port, path)
+}
+
+/// `address` can be an endpoint as a person enters it: an http or https URL with a host.
+pub fn is_endpoint(address: &str) -> bool {
+    let address = address.trim();
+    let web = address.split_once("://").is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"));
+    web && split_endpoint(address).is_ok()
+}
+
+/// `DESKSTEER_EXTRA_BODY`: the JSON object that is merged into every request (left out: an empty one).
+pub fn extra_body() -> Result<Json, String> {
+    match Json::parse(&std::env::var("DESKSTEER_EXTRA_BODY").unwrap_or_else(|_| "{}".to_string())) {
+        Ok(extra @ Json::Obj(_)) => Ok(extra),
+        Ok(_) => Err("DESKSTEER_EXTRA_BODY must be a JSON object".into()),
+        Err(e) => Err(format!("DESKSTEER_EXTRA_BODY is not valid JSON: {e}")),
+    }
+}
+
 pub struct Engine {
     pub tls: bool,
     pub host: String,
@@ -83,12 +111,7 @@ impl Engine {
             Some(v) if !v.is_empty() => v.to_string(),
             _ => std::env::var(var).unwrap_or_else(|_| default.to_string()),
         };
-        let extra = match Json::parse(&pick(None, "DESKSTEER_EXTRA_BODY", "{}")) {
-            Ok(extra @ Json::Obj(_)) => extra,
-            Ok(_) => return Err("DESKSTEER_EXTRA_BODY must be a JSON object".into()),
-            Err(e) => return Err(format!("DESKSTEER_EXTRA_BODY is not valid JSON: {e}")),
-        };
-        Engine::connect(&pick(endpoint, "DESKSTEER_ENDPOINT", DEFAULT_ENDPOINT), &pick(model, "DESKSTEER_MODEL", ""), &pick(api_key, "DESKSTEER_API_KEY", ""), extra)
+        Engine::connect(&pick(endpoint, "DESKSTEER_ENDPOINT", DEFAULT_ENDPOINT), &pick(model, "DESKSTEER_MODEL", ""), &pick(api_key, "DESKSTEER_API_KEY", ""), extra_body()?)
     }
 
     /// The same without the environment: every setting is given. `extra` is a JSON object merged into each request.
@@ -121,9 +144,8 @@ impl Engine {
             .timeout_per_read(Some(TIMEOUT))
             .timeout_per_write(Some(TIMEOUT))
             .build();
-        let bracketed = if host.contains(':') { format!("[{host}]") } else { host.clone() };
         Ok(Engine {
-            url: format!("{}://{}:{}{}", if tls { "https" } else { "http" }, bracketed, port, path),
+            url: url_of(tls, &host, port, &path),
             auth: if api_key.is_empty() { None } else { Some(format!("Bearer {api_key}")) },
             agent: ureq::Agent::new_with_config(config),
             tls,
@@ -195,6 +217,64 @@ impl Engine {
         self.drops += 1;
         drop(stream);
     }
+}
+
+/// The server's own error message in the body of an answer: `error.message`, `error`, `message` or `detail` of a
+/// JSON body when one of them is a text, else the body as it came. One line, without the key, cut to
+/// [`EXCERPT_MAX`] characters (the key goes before the cut: a cut may not leave half of it standing).
+fn excerpt(body: &str, key: &str) -> String {
+    let json = Json::parse(body).unwrap_or(Json::Null);
+    let said = [json.get("error").and_then(|e| e.get("message")), json.get("error"), json.get("message"), json.get("detail")];
+    let text = said.into_iter().flatten().find_map(Json::as_str).unwrap_or(body);
+    let line = text.split(is_space).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+    head(&hide(&line, &[key.to_string()]), EXCERPT_MAX).to_string()
+}
+
+/// The body of an answer says that the server does not know the model.
+fn model_unknown(body: &str) -> bool {
+    let body = body.to_lowercase();
+    body.contains("model_not_found") || (body.contains("model") && ["not found", "does not exist", "unknown", "no such", "not a valid", "invalid model"].iter().any(|said| body.contains(said)))
+}
+
+/// The test request of the set-up page: one small request that is not streamed, with the values as given and
+/// nothing from the environment. `Ok`: the server answered 200. `Err`: a sentence for the person that says what is
+/// in the way. The key is in no sentence.
+pub fn probe(endpoint: &str, model: &str, key: Option<&str>) -> Result<(), String> {
+    probe_within(endpoint, model, key, PROBE_TIMEOUT)
+}
+
+/// [`probe`] with the time the request may take.
+pub fn probe_within(endpoint: &str, model: &str, key: Option<&str>, timeout: Duration) -> Result<(), String> {
+    let (address, model, key) = (endpoint.trim(), model.trim(), key.map_or("", str::trim));
+    let (tls, host, port, path) = split_endpoint(address).ok().filter(|_| is_endpoint(address)).ok_or(words::BAD_ADDRESS)?;
+    if model.is_empty() {
+        return Err(words::NO_MODEL_NAME.to_string());
+    }
+    let shown = hide(address, &[key.to_string()]);
+    let config = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).proxy(None).timeout_global(Some(timeout)).build();
+    let message = Json::obj([("role", Json::from("user")), ("content", Json::from("Hi"))]);
+    let body = Json::obj([("model", Json::from(model)), ("messages", Json::arr([message])), ("max_tokens", Json::Int(1)), ("stream", Json::Bool(false))]);
+    let mut request = ureq::Agent::new_with_config(config).post(&url_of(tls, &host, port, &path)).header("Content-Type", "application/json");
+    if !key.is_empty() {
+        request = request.header("Authorization", &format!("Bearer {key}"));
+    }
+    let response = match request.send(body.dumps(true).as_bytes()) {
+        Ok(response) => response,
+        Err(ureq::Error::Timeout(_)) => return Err(words::no_answer_in_time(&shown, timeout.as_secs())),
+        Err(_) => return Err(words::cannot_reach(&shown)),
+    };
+    let status = response.status().as_u16();
+    if status == 200 {
+        return Ok(());
+    }
+    if status == 401 || status == 403 {
+        return Err(if key.is_empty() { words::KEY_NEEDED } else { words::KEY_NOT_ACCEPTED }.to_string());
+    }
+    let mut start = Vec::new();
+    let _ = response.into_body().into_reader().take(4000).read_to_end(&mut start);
+    let body = String::from_utf8_lossy(&start);
+    let said = excerpt(&body, key);
+    Err(if status == 404 || model_unknown(&body) { words::not_known_to_server(&said) } else { words::server_answered(status, &said) })
 }
 
 /// One reply as it arrives. Dropping the stream before [`Event::End`] closes the connection.

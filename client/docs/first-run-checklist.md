@@ -10,11 +10,24 @@ Use a Mac where it does no harm if an app is clicked in by mistake, and a test d
 
 ## Before you start
 
-- Cua Driver is installed in the Applications folder and has been given Accessibility and Screen Recording in
-  System Settings › Privacy & Security.
-- A model is being served somewhere you can reach, and you know its address and its name.
-- You have a terminal open in the `client` folder of this repository, and `cargo` works there.
-- Build both programs once:
+Which Cua Driver the client uses decides whose the two permissions of the desktop (Accessibility and Screen
+Recording) are, and so what you prepare:
+
+- **The packaged app** (a Desksteer.app that carries Cua Driver inside, at `Contents/Helpers/CuaDriver.app`): there
+  is nothing to install and nothing to allow beforehand. The Driver runs for Desksteer, and the two permissions are
+  Desksteer's own: you give them from the set-up page (check 8). Cua Driver itself needs none and must not ask for
+  any.
+- **A build from source** (the two commands below; the app they make carries no Driver): Cua Driver is installed in
+  the Applications folder and has been given Accessibility and Screen Recording in System Settings › Privacy &
+  Security, as before. The two permissions are Cua Driver's.
+
+Where a check differs between the two, it says so. `DESKSTEER_DRIVER_CMD`, when it is set, names a third Driver
+and is used before both; leave it unset for this list.
+
+- A model is being served somewhere you can reach, and you know its address and its name; or you have a key for
+  the hosted model.
+- For a build from source: you have a terminal open in the `client` folder of this repository, and `cargo` works
+  there. Build both programs once:
 
   ```sh
   cargo build -j 2                 # the command-line program, target/debug/desksteer
@@ -22,11 +35,13 @@ Use a Mac where it does no harm if an app is clicked in by mistake, and a test d
   ```
 
   The second command only builds the app. It does not open it.
+- For the packaged app: where the checks say `target/debug/desksteer`, use the copy of the command-line program
+  inside the app if it has one, and where they say `open target/debug/Desksteer.app`, open the app you were given.
 
 ## Part 1: what Cua Driver answers (no window of Desksteer is involved)
 
-`desksteer doctor` asks Cua Driver four questions and prints the shape of the answers. It reads one window and
-sends nothing to it: no click, no key, and it does not bring anything to the front.
+`desksteer doctor` asks Cua Driver four questions and prints which Driver it asked and the shape of the answers.
+It reads one window and sends nothing to it: no click, no key, and it does not bring anything to the front.
 
 Open TextEdit with a new document, type a word, and leave the cursor in the text. Then run this in the terminal
 and switch to the TextEdit window within three seconds:
@@ -36,14 +51,26 @@ sleep 3; target/debug/desksteer doctor | python3 -m json.tool
 ```
 
 **1. The command finishes.**
-Expect: one block of JSON with the parts `permissions`, `windows`, `read` and `since`, within a few seconds.
+Expect: one block of JSON with the parts `driver`, `permissions`, `windows`, `read` and `since`, within a few
+seconds. Under `driver`, `kind` says which Driver was asked: `"standalone"` for a build from source (the Driver in
+the Applications folder), `"embedded"` for the command-line program inside the packaged app (the Driver inside the
+app), `"custom"` when `DESKSTEER_DRIVER_CMD` is set.
 If not: a line starting with `desksteer:` says why. "cannot start the Driver" means Cua Driver is not where it is
 expected; nothing else below can work until it is.
+If `kind` is `"standalone"` in the packaged app: the program did not find the Driver inside the app. Report the
+path the program was started from.
 
 **2. Permissions.**
 Expect: under `permissions`, the lines `"accessibility": true` and `"screen_recording": true` at the outer level
 (next to `answer`, not inside it).
-If either is `false`: Cua Driver lacks that permission; give it in System Settings and run the command again.
+If either is `false`, in a build from source: Cua Driver lacks that permission; give it in System Settings and run
+the command again.
+With `"kind": "embedded"` the two lines are about the program the command was started from: macOS counts the
+permissions of an embedded Driver for the terminal, not for Cua Driver and not for Desksteer. Expect then, under
+`driver`, `"attribution": "host"` and under `responsible_executable` the path of your terminal's program. If
+either line is `false`: give that permission to the terminal, or skip to Part 2: the app has permissions of its
+own. If `attribution` is another word or `null`: the Driver did not run embedded, or says so in a form the client
+does not know; send the `driver` part to a developer (it holds a path on your Mac).
 If either is `null`: Cua Driver answered in a form the client does not understand. The set-up page will then say
 "Not known" for these two lines even when all is well. Send the whole `permissions` part to a developer: it
 contains only names and yes/no values.
@@ -91,27 +118,80 @@ open target/debug/Desksteer.app
 ```
 
 **7. First sight.**
-Expect: a small window at the top centre of the screen, no icon in the Dock, no menu bar of its own. If no
-settings file exists yet, a second window, "Desksteer set-up", opens as well. No question from the system about the
-microphone or about speech recognition appears at this point.
+Expect: a small window at the top centre of the screen, no icon in the Dock, no menu bar of its own. If something
+is still to be set (no model is saved yet, Input Monitoring is missing, or in the packaged app one of Desksteer's
+own two permissions), a second window, "Desksteer set-up", opens as well. It lies below the small window: the
+small window covers no part of it, and all of it is on the screen. No question from the system about anything
+appears at this point: not about the microphone or speech recognition, and not about Accessibility or Screen
+Recording.
 If no window appears: the app did not start; run `target/debug/Desksteer.app/Contents/MacOS/Desksteer` in the
 terminal to see what it prints, and report that.
-If the system asks about the microphone already: report it. The app must not ask before you press the microphone.
+If the small window lies over the set-up window, or part of the set-up window is off the screen: note the size of
+the display (System Settings › Displays) and whether the Dock is at the bottom, and report it. The page was laid
+out for a display of 1440 by 900 points or larger; on a lower one it is put beside the small window.
+If the system asks about anything already: report it. The app must not ask before you press the button for it.
 
-**8. The set-up page.**
-Expect: six lines: Settings file, Accessibility, Screen Recording, Input Monitoring, Microphone, Speech
-Recognition. The last two say "Not asked yet". Each line but the first has a button "Open System Settings".
-Do: press the button on the Accessibility line, then on Screen Recording, Microphone and Speech Recognition.
+**8. The set-up page: the permissions.**
+Expect: at the top a form named "Model" (check 9), and below it five lines: Accessibility, Screen Recording, Input
+Monitoring, Microphone, Speech Recognition. The last two say "Not asked yet". Every line has a button "Open System
+Settings". Everything is in sight without scrolling, and no text is cut off or lies over another.
+Do: press "Open System Settings" on the Accessibility line, then on Screen Recording, Microphone and Speech
+Recognition.
 Expect: each opens System Settings at the page of that name.
 If a button opens System Settings at the wrong page or at its front page: the address of that page is different on
 this version of macOS. Note the macOS version and which line.
 
-**9. The settings file.**
-Do: create the file the first line names, with at least `"endpoint"` and `"model"`, then press "Check again".
-Expect: the first line says "Read.", and the small window says "Ready".
-If it says the file cannot be used: the sentence after the colon says what is wrong with it.
-Expect also, a moment after "Check again": Accessibility and Screen Recording say "Allowed".
+In a build from source, the first two lines are Cua Driver's ("For Cua Driver: ..."). The page asks Cua Driver
+when it opens, which starts it:
+Expect: the two lines say "Not known" for a moment, then "Allowed", without a press of "Check again" and without
+the window standing still meanwhile.
 If they stay "Not known": see check 2.
+If they say "Cua Driver was not found: ...": it is neither inside the app nor in the Applications folder.
+
+In the packaged app, the first two lines are Desksteer's own ("For Desksteer: ..."), and their state is there the
+moment the page opens. While one is not allowed, its line has a second button, "Allow…":
+Do: press "Allow…" on the Accessibility line.
+Expect: the system's own window that offers to open System Settings. Switch Desksteer on in the list there, come
+back and press "Check again": the line says "Allowed" and its "Allow…" button is gone.
+Do: press "Allow…" on the Screen Recording line.
+Expect: the system's own question, once. Switch Desksteer on in System Settings, then quit Desksteer from its menu
+and open it again, as the line says: only then does the line say "Allowed".
+If "Allow…" shows nothing: the system asks only once per app; use "Open System Settings" on the same line.
+If the list in System Settings offers "cua-driver" or "CuaDriver" rather than Desksteer, or a question appears in
+Cua Driver's name: the Driver inside the app did not run for the app. Report it, and do not give Cua Driver the
+permission instead.
+If a line says "Allowed" and a task still says that Desksteer does not have that permission: quit Desksteer and
+open it again, then report it if it persists.
+
+**9. The set-up page: the model.**
+Expect, when no model was ever saved: the pop-up says "Desksteer hosted model"; Address and Model name are filled
+in and cannot be edited; the line under the Key field says "The hosted model needs a key: desksteer.com/hosted";
+next to the buttons it says "Nothing is saved yet." The small window says "Set up" and that no model is set yet.
+Do: for the hosted model, paste your key into the Key field (Command-V). For a model of your own, choose "My own
+endpoint" and enter its address (such as `http://127.0.0.1:8000/v1`), its name, and a key if it needs one. Press
+"Test".
+Expect: "Testing.", and within fifteen seconds "Connected." Meanwhile the window can be used as ever. What is
+typed into the Key field shows as dots.
+If it says something else, the sentence names what is in the way: the key was not accepted; the address or the
+model name is not known to the server (followed by the server's own words); the address cannot be reached. Nothing
+was saved by the test.
+If Command-V does not paste: report it; type the key by hand to go on.
+Do: press "Save".
+Expect: "Saved. The key is in your keychain." (without a key: "Saved."). The Key field is empty again and says
+"saved in your keychain"; the small window says "Ready". The settings file,
+`~/Library/Application Support/Desksteer/settings.json`, holds the address and the model name and not the key. The
+app Keychain Access shows an entry named `com.desksteer.app` whose account is the address.
+If macOS asks for your keychain password at any time after this: a key is read by another build of the app than
+the one that saved it (check 36). Allow it, or press "Forget key" and save the key again.
+If it says a file "was left as it is": a settings file was there already and cannot be read as one; the sentence
+says what is wrong with it. Correct or remove the file and press "Save" again.
+Do: press "Forget key".
+Expect: "The key was removed from your keychain.", the Key field says what it said at first, and the entry is gone
+from Keychain Access. Enter the key and press "Save" once more for the checks that follow.
+Do, if you keep a settings file of your own with more in it: press "Save" and open the file.
+Expect: everything else in the file is as you wrote it; only the values of `"endpoint"` and `"model"` changed. If
+the file names `"api_key_file"` or `"api_key_env"`, the Key field cannot be used and the line under it says where
+the key comes from.
 
 **10. Watching the mouse and the keys.**
 Do: press the button on the Input Monitoring line.
@@ -173,7 +253,10 @@ Do: bring Calculator to the front, click the small window's field, type `compute
 Expect: the window says "Working", shows each step in one line, and ends with "Done" and 105 in Calculator. During
 the task Calculator stays the active app.
 If it says there is no window to work in: see check 3. If it says the model cannot be reached: the sentence says
-why; check the address in the settings file.
+why; check the address on the set-up page and press "Test" there.
+If it says that Desksteer does not have the Accessibility or the Screen Recording permission (packaged app only):
+see check 8. If it says "The Cua Driver that comes with Desksteer could not be started.": the app is damaged or
+was changed after it was signed; report it.
 
 **17. Stopping.**
 Do: start a longer task, then press the "Stop" button. Start it again, click the small window's field so that it
@@ -224,6 +307,8 @@ Expect: the windows close, nothing more is sent to the other app, and the `cua-d
 started is gone within a few seconds.
 If a `cua-driver` process started by Desksteer stays: report it (a process started by something else may
 rightly stay).
+In the packaged app, expect also that no other process of Cua Driver was ever started beside that one: the Driver
+inside the app runs as one process and starts no service of its own.
 
 ## Part 4: voice
 
@@ -335,11 +420,55 @@ has not downloaded it.
 
 **35. Nothing that was said is kept.**
 Do: after using voice, look into the folder that holds the settings file.
-Expect: it holds the settings file and nothing else. The app writes no log.
-If there is any other file: report its name without opening it to others.
+Expect: it holds the settings file and nothing else. The app writes no log. The settings file does not contain
+the key you entered in the set-up page.
+If there is any other file, or the key is in the settings file: report it without showing the file to others.
 
 **36. After the app is built again.**
 Do: run `scripts/bundle.sh` again and open the app.
 Expect: macOS may ask for the permissions again, or show the old entries as switched on while the app says "Not
 allowed". This comes from the way a locally built app is signed, not from the app. Remove Desksteer from the list
 in System Settings (or use the two `tccutil` commands of check 33) and allow it again.
+For the same reason macOS may ask for your keychain password when the newly built app reads the key the earlier
+build saved (at "Test" without a key in the field, or at the first task): to the keychain it is another program.
+Allow it, or press "Forget key" and save the key again. An app that is signed for release keeps its access from
+one version to the next.
+
+## Part 5: the switch for testing
+
+**37. Relaxed limits (for testing).**
+This switch is for testing only. Use it in a separate macOS account that holds nothing of yours, and leave it off
+everywhere else.
+Expect, before anything is changed: in the "Model" form of the set-up page, under the Key field, a checkbox
+"Relaxed limits (for testing)" that is not ticked, and under it: "Tasks may start in any app, and Desksteer does
+not ask before a consequential click. Password fields are still typed by you. Use a separate macOS account." The
+whole page still fits on the display below the small window, as in check 7. In the small window nothing stands
+between the title and the menu.
+Do: bring a window of an app to the front that is not Calculator, TextEdit, Finder or System Settings (Notes, with
+a test note), and ask for a task.
+Expect: "Not started" and "Desksteer cannot work in Notes yet."
+Do: tick the checkbox and press "Save".
+Expect: "Saved." In the small window "Relaxed limits" stands in orange between the title and the menu, and stays
+there whatever else the window says. The settings file has one member more, `"limits": "relaxed"`, and is
+otherwise as it was.
+Do: ask for the same task again.
+Expect: it starts and works in that app. A click on a button named Send, Delete, Pay or Publish is sent without
+"Your turn" (check 20 no longer applies). In System Settings a switch can be changed (try one that does no harm,
+such as the appearance). The menu bar and the window's close, minimise and full-screen buttons are still never
+clicked, the task still stays in its one window, and Stop, pausing (check 19) and Quit work as before.
+Do: open a test page of your own with a password field in a browser (never a real account), and ask for a task
+that leads to it.
+Expect: "Your turn", the label "Enter your password here." and the buttons "Skip" and "Continue", exactly as in
+check 21. The password is typed by you and appears in no line of the window.
+If the password is typed for you, or shows up anywhere in the window: stop and report it.
+Do: put the window away with the shortcut and bring it back.
+Expect: the pill shows the state in one word and not the mark; the window shows the mark again.
+Do: untick the checkbox and press "Save".
+Expect: the mark is gone from the small window, the settings file says `"limits": "standard"`, and a task in Notes
+is "Not started" again.
+If the mark stays, or a task still starts there: report it, and remove the `"limits"` member from the settings
+file by hand, then press "Check again".
+Do: write `"limits": "off"` into the settings file and press "Check again".
+Expect: the small window says "Set up" and that the settings file cannot be used: `"limits" is "standard" or
+"relaxed"`; the form says the same in red. No task starts, and no mark is shown. Remove the member and press "Check
+again" to finish.

@@ -6,7 +6,7 @@ An open-source real-time computer-use client for open models: you give a task, a
 
 ## What it does today
 
-- Reads one application window (screenshot plus accessibility elements) through [Cua Driver](https://github.com/trycua/cua) (MIT, installed separately, not bundled).
+- Reads one application window (screenshot plus accessibility elements) through [Cua Driver](https://github.com/trycua/cua) (MIT). The Rust client uses the copy inside its own app when the app was built with one ([`client/scripts/bundle-release.sh`](client/scripts/bundle-release.sh)), else the one you installed; the prototype uses the one you installed.
 - Sends that to an OpenAI-compatible chat endpoint that accepts images and streams its reply: your own server, a private deployment, or a hosted API. So far it has been run against a vLLM server only.
 - Executes each command line as it streams in: `click`, `double`, `type`, `press`, `scroll`, `wait`, `done`, and `fail` (the model says it cannot complete the task: the task ends as not completed, with the reason it gave).
 - Refuses, in the client, what the model should not do. See [Safety](#safety).
@@ -47,6 +47,8 @@ The limits are enforced in the client ([`prototype/desksteer/policy.py`](prototy
 - Hardware serial numbers are removed from the element list before it goes to the model.
 
 Refused commands are logged and reported back to the model. They are never sent.
+
+The window of the Rust client has a switch for testing, off by default ("Relaxed limits"): with it a task may start in any app, nothing is read-only, and the client does not ask before a consequential click. A password field is still typed by the person, and the window shows a mark for as long as the switch is on.
 
 This is a prototype. It has not had a security review. A model that drives a desktop can delete files and change settings inside the app it is given. Do not point it at data you care about.
 

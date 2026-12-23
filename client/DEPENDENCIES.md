@@ -25,7 +25,7 @@ blocks some of their calls take:
 |---|---|---|---|
 | `objc2` | 0.6 | default | messages to the system's objects, and the app's two classes |
 | `objc2-foundation` | 0.3 | `std`, `NSArray`, `NSBundle`, `NSDate`, `NSError`, `NSGeometry`, `NSLocale`, `NSNotification`, `NSObjCRuntime`, `NSRunLoop`, `NSString`, `NSTimer`, `NSURL`, `objc2-core-foundation` | strings, rectangles, the timer; for voice: the language, the recogniser's errors, the app's own description |
-| `objc2-app-kit` | 0.3 | `std`, `NSActionCell`, `NSApplication`, `NSButton`, `NSButtonCell`, `NSCell`, `NSColor`, `NSControl`, `NSEvent`, `NSFont`, `NSFontDescriptor`, `NSGraphics`, `NSImage`, `NSMenu`, `NSMenuItem`, `NSPanel`, `NSParagraphStyle`, `NSPopUpButton`, `NSResponder`, `NSRunningApplication`, `NSScreen`, `NSText`, `NSTextField`, `NSView`, `NSVisualEffectView`, `NSWindow`, `NSWorkspace`, `objc2-core-foundation` | the windows and what is in them |
+| `objc2-app-kit` | 0.3 | `std`, `NSActionCell`, `NSApplication`, `NSButton`, `NSButtonCell`, `NSCell`, `NSColor`, `NSControl`, `NSEvent`, `NSFont`, `NSFontDescriptor`, `NSGraphics`, `NSImage`, `NSMenu`, `NSMenuItem`, `NSPanel`, `NSParagraphStyle`, `NSPopUpButton`, `NSResponder`, `NSRunningApplication`, `NSScreen`, `NSSecureTextField`, `NSText`, `NSTextField`, `NSView`, `NSVisualEffectView`, `NSWindow`, `NSWorkspace`, `objc2-core-foundation` | the windows and what is in them; `NSSecureTextField` is the key field of the set-up page |
 | `objc2-core-foundation` | 0.3 | `std`, `CFCGTypes`, `CFMachPort`, `CFRunLoop` | the run loop source of the event tap |
 | `objc2-core-graphics` | 0.3 | `std`, `CGEvent`, `CGEventTypes` | the listen-only event tap, and the system's question about it |
 | `objc2-speech` | 0.3 | `std`, `SFSpeechRecognitionRequest`, `SFSpeechRecognitionResult`, `SFSpeechRecognitionTask`, `SFSpeechRecognizer`, `SFTranscription`, `block2`, `objc2-avf-audio` | voice: the system's speech recognition, on the device only |
@@ -52,6 +52,23 @@ Where no crate above covers a call, the function is declared in the source as th
 | `GetApplicationEventTarget` | Carbon | `src/app/hotkey.rs` | where the app's hot key events arrive |
 | `InstallEventHandler` | Carbon | `src/app/hotkey.rs` | the function that is called when the hot key is pressed |
 | `RegisterEventHotKey` | Carbon | `src/app/hotkey.rs` | the shortcut that shows and hides the window from anywhere (needs no permission) |
+| `SecKeychainFindGenericPassword` | Security | `src/app/keychain.rs` | whether a key is kept for an endpoint, and reading it for a request |
+| `SecKeychainAddGenericPassword` | Security | `src/app/keychain.rs` | keeping a key that is entered in the set-up page |
+| `SecKeychainItemModifyAttributesAndData` | Security | `src/app/keychain.rs` | putting a new key in the place of the one that is kept |
+| `SecKeychainItemDelete` | Security | `src/app/keychain.rs` | "Forget key" |
+| `SecKeychainItemFreeContent` | Security | `src/app/keychain.rs` | giving back the copy of a key that the keychain handed over |
+| `CFRelease` | CoreFoundation | `src/app/keychain.rs`, `src/app/permit.rs` | giving back a keychain entry, and the dictionary below |
+| `AXIsProcessTrusted` | ApplicationServices | `src/app/permit.rs` | whether the app itself has Accessibility (asks nothing) |
+| `AXIsProcessTrustedWithOptions`, with the constant `kAXTrustedCheckOptionPrompt` | ApplicationServices | `src/app/permit.rs` | the system's question about Accessibility, only when the person presses "Allow…" |
+| `CGPreflightScreenCaptureAccess` | CoreGraphics | `src/app/permit.rs` | whether the app itself has Screen Recording (asks nothing) |
+| `CGRequestScreenCaptureAccess` | CoreGraphics | `src/app/permit.rs` | the system's question about Screen Recording, only when the person presses "Allow…" |
+| `CFDictionaryCreate`, with the constants `kCFBooleanTrue`, `kCFTypeDictionaryKeyCallBacks` and `kCFTypeDictionaryValueCallBacks` | CoreFoundation | `src/app/permit.rs` | the one-entry dictionary ("prompt: true") that `AXIsProcessTrustedWithOptions` takes |
+
+The five `SecKeychain…` functions are the older of the system's two keychain interfaces, marked as deprecated in its
+headers and still present. They are used because they need nothing but C types; the newer interface (`SecItem…`)
+takes dictionaries of system objects, which would mean a ninth crate or many more declarations by hand. The four
+functions about permissions exist in `objc2-core-graphics` and in a crate for ApplicationServices as well; declaring
+them by hand adds no feature and no crate.
 
 Three messages are sent without a typed binding, in `src/app/main.rs`: `layer` to a view, and `setCornerRadius:` and
 `setMasksToBounds:` to that layer (the round corners of the window). The typed binding would be a sixth crate

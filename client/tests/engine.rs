@@ -2,9 +2,12 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use common::{delta, engine, expected, sse_reply, Endpoint, Reply, DONE, USAGE};
-use desksteer::engine::{ask, Engine, Event, Line};
+use desksteer::engine::{ask, is_endpoint, probe, probe_within, Engine, Event, Line, EXCERPT_MAX, PROBE_TIMEOUT};
 use desksteer::json::Json;
+use desksteer::panel::words;
 
 fn deltas(events: &[Event]) -> String {
     events.iter().filter_map(|e| if let Event::Delta(t) = e { Some(t.as_str()) } else { None }).collect()
@@ -218,4 +221,77 @@ fn settings_are_checked_before_anything_is_sent() {
     let eng = Engine::connect(&endpoint.url(), "m", "", Json::empty()).unwrap();
     assert_eq!((eng.host.as_str(), eng.port, eng.path.as_str(), eng.tls), ("127.0.0.1", endpoint.port, "/v1/chat/completions", false));
     assert!(endpoint.requests().is_empty());
+}
+
+/// The test request of the set-up page: one small request that is not streamed, with the key that was given.
+#[test]
+fn the_test_request_is_one_small_request() {
+    let endpoint = Endpoint::serve(vec![Reply::Status(200, r#"{"choices": [{"message": {"role": "assistant", "content": "H"}}]}"#), Reply::Status(200, "{}")]);
+    assert_eq!(probe(&format!(" {}/ ", endpoint.url()), " test-model ", Some(" invented-key ")), Ok(()));
+    assert_eq!(probe(&endpoint.url(), "test-model", None), Ok(()));
+    let asked = endpoint.requests();
+    assert_eq!(asked.len(), 2);
+    assert!(asked[0].head.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"), "{}", asked[0].head);
+    assert!(asked[0].head.to_lowercase().contains("authorization: bearer invented-key\r\n"));
+    let body = Json::parse_bytes(&asked[0].body).unwrap();
+    assert_eq!(body.dumps(false), r#"{"model": "test-model", "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 1, "stream": false}"#);
+    // without a key no key is sent
+    assert!(!asked[1].head.to_lowercase().contains("authorization"));
+    assert_eq!(PROBE_TIMEOUT, Duration::from_secs(15));
+}
+
+/// What the test says when it does not connect: one sentence for each thing that can be in the way.
+#[test]
+fn the_test_request_says_what_is_in_the_way() {
+    let long = "x".repeat(300);
+    let long_body: &'static str = Box::leak(format!(r#"{{"message": "{long}"}}"#).into_boxed_str());
+    let endpoint = Endpoint::serve(vec![
+        Reply::Status(401, r#"{"error": {"message": "Incorrect API key provided: invented-key."}}"#),
+        Reply::Status(403, "Forbidden"),
+        Reply::Status(401, ""),
+        Reply::Status(404, r#"{"detail": "Not Found"}"#),
+        Reply::Status(404, ""),
+        Reply::Status(400, r#"{"error": {"message": "The model `test-model` does not exist.", "type": "invalid_request_error", "code": "model_not_found"}}"#),
+        Reply::Status(400, "{\"error\": \"the request named the key invented-key\\nand\\tfailed\"}"),
+        Reply::Status(503, "The engine is  loading.\n"),
+        Reply::Status(500, long_body),
+        Reply::Status(429, ""),
+    ]);
+    let url = endpoint.url();
+    let said = |key: Option<&str>| probe(&url, "test-model", key).unwrap_err();
+    assert_eq!(said(Some("invented-key")), "The key was not accepted.");
+    assert_eq!(said(Some("invented-key")), words::KEY_NOT_ACCEPTED);
+    assert_eq!(said(None), "The server asks for a key, and none was given.");
+    // the address or the model name: with what the server itself says, as far as it says anything
+    assert_eq!(said(None), "The address or the model name is not known to the server. It says: Not Found");
+    assert_eq!(said(None), "The address or the model name is not known to the server.");
+    assert_eq!(said(None), "The address or the model name is not known to the server. It says: The model `test-model` does not exist.");
+    // any other status, with the server's words on one line; a key that the server repeats is not shown
+    assert_eq!(said(Some("invented-key")), "The server answered 400. It says: the request named the key [hidden] and failed");
+    assert_eq!(said(None), "The server answered 503. It says: The engine is loading.");
+    let cut = said(None);
+    assert_eq!(cut, format!("The server answered 500. It says: {}", "x".repeat(EXCERPT_MAX)));
+    assert_eq!((EXCERPT_MAX, said(None).as_str()), (120, "The server answered 429."));
+    assert_eq!(endpoint.requests().len(), 10);
+
+    // nobody listens at the address
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let down = format!("http://127.0.0.1:{free}/v1");
+    assert_eq!(probe(&format!("  {down} "), "m", Some("invented-key")), Err(format!("Cannot reach {down}.")));
+    // somebody listens and never answers: the test ends by itself
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let quiet = format!("http://127.0.0.1:{}/v1", silent.local_addr().unwrap().port());
+    let begun = Instant::now();
+    assert_eq!(probe_within(&quiet, "m", None, Duration::from_millis(1200)), Err(format!("No answer from {quiet} within 1 seconds.")));
+    assert!(begun.elapsed() < Duration::from_secs(10));
+    drop(silent);
+
+    // what cannot be an address or a model name is said before anything is sent
+    let untouched = Endpoint::serve(vec![]);
+    for bad in ["", "127.0.0.1:8000/v1", "ftp://127.0.0.1/v1", "http://", "http://127.0.0.1:port/v1"] {
+        assert_eq!(probe(bad, "m", None), Err(words::BAD_ADDRESS.to_string()), "{bad:?}");
+        assert!(!is_endpoint(bad), "{bad:?}");
+    }
+    assert_eq!(probe(&untouched.url(), "  ", None), Err(words::NO_MODEL_NAME.to_string()));
+    assert!(is_endpoint(&untouched.url()) && is_endpoint(" HTTPS://models.example.test/v1 ") && untouched.requests().is_empty());
 }

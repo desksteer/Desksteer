@@ -3,9 +3,11 @@
 
 mod common;
 
-use common::{call_lines, expected, fake_driver, fake_driver_cmd, log_file, machine, secret};
+use std::path::Path;
+
+use common::{call_lines, expected, fake_driver, fake_driver_cmd, fake_found, log_file, machine, secret};
 use desksteer::agent_loop::execute;
-use desksteer::driver::{failed, hide, is_secure, kind_of, parse_machine_ids, Driver, Win};
+use desksteer::driver::{bundled_driver, child_env, failed, find_driver, hide, is_secure, kind_of, parse_machine_ids, Driver, Found, Win};
 use desksteer::grammar::{parse, Command, Kind, Parsed};
 use desksteer::json::Json;
 use desksteer::policy::policy_for;
@@ -308,6 +310,80 @@ fn a_driver_that_does_not_start_or_goes_away() {
     assert!(Driver::new(Some("python3 'unclosed")).is_err());
     let noise = Driver::new(Some("python3 -c \"print('this is not JSON', flush=True)\"")).err().unwrap();
     assert!(noise.starts_with("the Driver sent a line that is not JSON"), "{noise}");
+}
+
+/// Where the Driver is looked for: a named command, then the copy inside the app the program is in, then the one in
+/// the Applications folder. Every path here is made up, and nothing is started.
+#[test]
+fn where_the_driver_is_looked_for() {
+    use desksteer::driver::Kind;
+    let words = |all: &[&str]| all.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+    let all_there = |_: &Path| true;
+    let none_there = |_: &Path| false;
+    let app = Path::new("/Applications/Desksteer.app/Contents/MacOS/desksteer-app");
+    let inside = "/Applications/Desksteer.app/Contents/Helpers/CuaDriver.app/Contents/MacOS/cua-driver";
+    let installed = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver";
+    let embedded = |driver: &str| Found { kind: Kind::Embedded, args: words(&[driver, "mcp", "--direct", "--embedded", "--legacy-mcp", "--host-bundle-id", "com.desksteer.app"]), there: true };
+    let standalone = |there: bool| Found { kind: Kind::Standalone, args: words(&[installed, "mcp", "--legacy-mcp"]), there };
+
+    // a named command is used as it is, wherever the program runs: a whole command line, read as a shell reads it
+    let named = find_driver(Some("ssh 'test account@host.example.test' '/Applications/Cua Driver.app/Contents/MacOS/cua-driver' mcp"), Some(app), &all_there);
+    assert_eq!(named, Ok(Found { kind: Kind::Custom, args: words(&["ssh", "test account@host.example.test", "/Applications/Cua Driver.app/Contents/MacOS/cua-driver", "mcp"]), there: true }));
+    assert_eq!(find_driver(Some(""), Some(app), &all_there), Err("the Driver command is empty".to_string()));
+    assert_eq!(find_driver(Some("python3 'unclosed"), Some(app), &all_there), Err("cannot read the Driver command: no closing quotation".to_string()));
+
+    // the program is in an app that carries the Driver: that copy, embedded, for the window and for the command line
+    assert_eq!(find_driver(None, Some(app), &all_there), Ok(embedded(inside)));
+    assert_eq!(find_driver(None, Some(Path::new("/Applications/Desksteer.app/Contents/Helpers/desksteer")), &all_there), Ok(embedded(inside)));
+    // a path with spaces is one word of the command
+    let spaced = Path::new("/Volumes/My Disk/Desk steer.app/Contents/MacOS/desksteer-app");
+    let found = find_driver(None, Some(spaced), &all_there).unwrap();
+    assert_eq!(found, embedded("/Volumes/My Disk/Desk steer.app/Contents/Helpers/CuaDriver.app/Contents/MacOS/cua-driver"));
+    assert_eq!(found.args.len(), 7);
+    // only that file is asked for: the app's copy when it is there, whatever else is
+    let only_inside = |path: &Path| path == Path::new(inside);
+    assert_eq!(find_driver(None, Some(app), &only_inside), Ok(embedded(inside)));
+
+    // an app without the Driver inside, or a program that is in no app: the Driver in the Applications folder, as before
+    let only_installed = |path: &Path| path == Path::new(installed);
+    assert_eq!(find_driver(None, Some(app), &only_installed), Ok(standalone(true)));
+    for outside in ["/usr/local/bin/desksteer", "/work/client/target/debug/desksteer-app", "/work/Contents/MacOS/desksteer", "/work/Desksteer.app/Contents/Resources/desksteer", "/work/Desksteer.app/MacOS/desksteer", "desksteer"] {
+        assert_eq!(bundled_driver(Path::new(outside)), None, "{outside}");
+        assert_eq!(find_driver(None, Some(Path::new(outside)), &all_there), Ok(standalone(true)), "{outside}");
+    }
+    assert_eq!(find_driver(None, None, &all_there), Ok(standalone(true)));
+    // neither is there: the same command, and the word that it is missing
+    assert_eq!(find_driver(None, Some(app), &none_there), Ok(standalone(false)));
+    assert_eq!(bundled_driver(app).as_deref(), Some(Path::new(inside)));
+}
+
+/// What a Driver is started with besides its arguments: never telemetry or update checks, and for the one inside the
+/// app the word that it is embedded.
+#[test]
+fn the_environment_a_driver_is_started_with() {
+    use desksteer::driver::Kind;
+    let quiet = [("CUA_TELEMETRY_ENABLED", "0"), ("CUA_DRIVER_RS_TELEMETRY_ENABLED", "0"), ("CUA_DRIVER_RS_UPDATE_CHECK", "0")];
+    assert_eq!(child_env(Kind::Standalone), quiet);
+    assert_eq!(child_env(Kind::Custom), quiet);
+    let embedded = child_env(Kind::Embedded);
+    assert!(embedded.contains(&("CUA_DRIVER_EMBEDDED", "1")) && quiet.iter().all(|pair| embedded.contains(pair)) && embedded.len() == 4);
+    assert_eq!((Kind::Custom.name(), Kind::Embedded.name(), Kind::Standalone.name()), ("custom", "embedded", "standalone"));
+
+    // started as the embedded kind, the fake Driver finds that word in its environment and answers as an embedded
+    // Driver does; started as any other kind it does not
+    let log = log_file("driver-embedded");
+    let mut drv = Driver::start(&fake_found(&log, "", Kind::Embedded), machine()).unwrap();
+    let (answer, _, _) = drv.call("check_permissions", Json::empty()).unwrap();
+    assert_eq!(drv.kind, Kind::Embedded);
+    assert_eq!(answer.get("source").map(|source| (source.str_at("attribution"), source.get("embedded"))), Some((Some("host"), Some(&Json::Bool(true)))));
+    drv.close();
+    for kind in [Kind::Standalone, Kind::Custom] {
+        let mut drv = Driver::start(&fake_found(&log, "", kind), machine()).unwrap();
+        let (answer, _, _) = drv.call("check_permissions", Json::empty()).unwrap();
+        assert!(drv.kind == kind && answer.get("source").is_none(), "{kind:?}");
+        drv.close();
+    }
+    let _ = std::fs::remove_file(&log);
 }
 
 /// The Driver's word on where the cursor is: read from an answer to `since` as the prototype reads it, and never

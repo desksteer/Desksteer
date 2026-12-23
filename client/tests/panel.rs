@@ -662,6 +662,32 @@ fn where_the_window_sits_and_how_it_listens() {
     assert_eq!((panel.view().speed, panel.pace_ms()), (Speed::Deliberate, 1000));
 }
 
+/// Relaxed limits are said in the window for as long as they are, whatever else it shows; nothing else changes.
+#[test]
+fn the_mark_for_relaxed_limits() {
+    let mut panel = Panel::new();
+    assert_eq!(panel.view().mark, "", "not relaxed unless the window is told so");
+    let before = panel.view();
+    assert!(panel.step(0, Input::Limits { relaxed: true }).is_empty());
+    let view = panel.view();
+    assert_eq!((view.mark, view.kind, view.title.as_str(), view.note.as_str()), ("Relaxed limits", Kind::Idle, words::READY, ""));
+    assert_eq!(desksteer::panel::View { mark: "", ..view }, before, "the mark is all that changed");
+    // through a task, a question and the end of it
+    play(
+        "relaxed",
+        &mut panel,
+        vec![(10, submit("sign in"), "start(sign in)", Kind::Working, "*"), (20, ask_password(), "pointer(120 280 300 24)", Kind::YourTurn, "*"), (30, Input::Continue, "answer(proceed), no-pointer", Kind::Working, "*")],
+    );
+    assert_eq!(panel.view().mark, words::RELAXED_MARK);
+    panel.step(40, end("done", Some("signed in")));
+    assert_eq!((panel.view().kind, panel.view().mark), (Kind::Done, words::RELAXED_MARK));
+    // put away, the pill has the title only; the view still carries the mark
+    panel.step(50, Input::ToggleWindow);
+    assert_eq!((panel.view().kind, panel.view().mark), (Kind::Minimised, words::RELAXED_MARK));
+    assert!(panel.step(60, Input::Limits { relaxed: false }).is_empty());
+    assert_eq!(panel.view().mark, "");
+}
+
 #[test]
 fn a_task_this_window_did_not_start() {
     table("adopted", vec![(0, Input::Turn, "", Kind::Working, "Looking at the window."), (10, Input::Stop, "stop", Kind::Working, "*")]);

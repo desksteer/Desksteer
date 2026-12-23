@@ -10,9 +10,17 @@
 //! With `--events` every step is printed as one JSON object per line. SIGINT or SIGTERM stops the task: nothing more is
 //! sent to the desktop after the signal. Environment: see the `engine` and `driver` modules.
 //!
+//! The Driver is looked for as the app looks for it (see the `driver` module). A copy of this program inside
+//! Desksteer.app therefore starts the Driver that comes with the app, embedded, and the system then counts
+//! Accessibility and Screen Recording for the program this one was started from: the terminal.
+//!
 //! Some steps are the user's: entering a password, and (unless `--no-confirm` is given) allowing a click that sends,
 //! deletes, pays or publishes, or a key that may press such a control. `run` then prints one line on stderr and reads one line from stdin: empty or `y` = go
 //! on, `n` = no, `q` = stop the task. When stdin is not a terminal nobody can answer, and the answer is no.
+//!
+//! This program does not read the settings file, so the window's `limits` setting does not reach it. It works in the
+//! window it is given, whatever the app (an app without a policy of its own gets the default one), and keeps every
+//! app's own policy; `--no-confirm` is its only switch.
 //!
 //! Port of `prototype/desksteer/__main__.py`, except `doctor`, which the prototype does not have.
 
@@ -23,7 +31,7 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use crate::agent_loop::{run_task, Answer, Need};
-use crate::driver::{hide, is_secure, Driver, Win};
+use crate::driver::{hide, is_secure, Driver, Kind, Win};
 use crate::engine::Engine;
 use crate::json::{first_truthy, py_eq, Json};
 use crate::policy::{policy_for, Policy};
@@ -48,9 +56,15 @@ run       run one task on one app window
   --events               print one JSON object per step
   --no-confirm           do not ask before a click or a key that sends, deletes, pays or publishes
 
-doctor    print, as JSON, the shape of what the Driver answers: its permissions, the window in front, one read of
-          that window and what changed since. Nothing is sent to any window, and no value of a password field,
-          serial number or hardware UUID is printed.";
+doctor    print, as JSON, which Driver is used and the shape of what it answers: its permissions, the window in
+          front, one read of that window and what changed since. Nothing is sent to any window, and no value of a
+          password field, serial number or hardware UUID is printed.
+
+Inside Desksteer.app this program uses the Cua Driver that comes with the app, and macOS then counts Accessibility
+and Screen Recording for the terminal it is started from.
+
+The settings file of the window is not read here: its \"limits\" setting changes nothing for this program, which
+works in the app it is given under that app's own policy.";
 
 /// Set by SIGINT and SIGTERM; the loop asks for it before every turn and every command.
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -386,6 +400,9 @@ fn keys(answer: &Json) -> Json {
 /// the permissions, the list of windows, one read of the window in front (elements, no picture) and what changed
 /// since that read. `own_pid`: the process whose windows are not candidates.
 ///
+///   * `driver`: which Driver this is ("custom", "embedded" or "standalone"); for an embedded one also whom the
+///     system counts its permissions for, as the Driver says it (`source.attribution` and
+///     `source.responsible_executable` of the same answer);
 ///   * `permissions`: the answer as received, in shape, and what the client makes of it;
 ///   * `windows`: how many normal windows are listed, the stacking fields of each, and of the one in front its
 ///     keys, its stacking fields and its app;
@@ -400,6 +417,19 @@ pub fn doctor(drv: &mut Driver, own_pid: i64) -> Result<Json, String> {
     let mut report = Json::empty();
     let (answer, _, _) = drv.call("check_permissions", Json::empty())?;
     let may = |word: &str| granted(&answer, word).map_or(Json::Null, Json::Bool);
+    let mut driver = Json::obj([("kind", Json::from(drv.kind.name()))]);
+    if drv.kind == Kind::Embedded {
+        // a program's name and path, not a text of any window: printed as they are, but for what is hidden everywhere
+        for key in ["attribution", "responsible_executable"] {
+            let said = match answer.get("source").and_then(|source| source.get(key)) {
+                Some(Json::Str(text)) => Json::from(hide(text, &drv.hidden)),
+                Some(other) => shape(other, &drv.hidden),
+                None => Json::Null,
+            };
+            driver.set(key, said);
+        }
+    }
+    report.set("driver", driver);
     report.set("permissions", Json::obj([("answer", shape(&answer, &drv.hidden)), ("accessibility", may("accessib")), ("screen_recording", may("screen"))]));
 
     let windows = drv.windows()?;

@@ -1,8 +1,14 @@
 //! Cua Driver (https://github.com/trycua/cua, MIT) over MCP on stdio: window reads, element rows for the model, hit testing.
 //!
-//! Cua Driver is installed separately and is not bundled. By default the local app is used; `DESKSTEER_DRIVER_CMD`
-//! overrides the command (for example an ssh prefix to reach a test account). Telemetry and update checks of the Driver
-//! are switched off for the processes started here.
+//! Where the Driver is looked for ([`find_driver`]): `DESKSTEER_DRIVER_CMD` when it is set (a whole command, for example
+//! with an ssh prefix to reach a test account); else the copy inside the app the running program is in (release builds
+//! carry an unmodified Cua Driver at `Contents/Helpers/CuaDriver.app`); else the app in the Applications folder.
+//!
+//! The copy inside the app is started embedded: it runs in the one process started here, without a service of its own,
+//! it never asks for a permission itself, and macOS counts Accessibility and Screen Recording for the program that
+//! started it. The two permissions are then the app's own. The Driver in the Applications folder has them itself.
+//!
+//! Telemetry and update checks of the Driver are switched off for the processes started here.
 //!
 //! The machine's hardware serial number and hardware UUID are read once when the Driver is started (`ioreg`, read-only)
 //! and replaced by "[hidden]" in every text made here for the model: element rows, names, values, window changes.
@@ -14,6 +20,7 @@
 //! Port of `prototype/desksteer/driver.py`: the same tool calls with the same arguments, the same element rows.
 
 use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -21,7 +28,18 @@ use crate::compare::Node;
 use crate::json::{first_truthy, py_eq, Json};
 use crate::text::{b64_decode, digit, head, is_space, is_word, lstrip, round, round1, strip};
 
-pub const DEFAULT_CMD: &str = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver mcp --legacy-mcp";
+/// The Driver's program in the Applications folder.
+pub const INSTALLED: &str = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver";
+/// The Driver's program inside an app that carries it, from that app's `Contents` folder.
+pub const BUNDLED: &str = "Helpers/CuaDriver.app/Contents/MacOS/cua-driver";
+/// What the installed Driver is started with to speak MCP on stdio.
+pub const STANDALONE_ARGS: [&str; 2] = ["mcp", "--legacy-mcp"];
+/// What the Driver inside the app is started with: the same conversation, in this one process, for the app as host.
+pub const EMBEDDED_ARGS: [&str; 6] = ["mcp", "--direct", "--embedded", "--legacy-mcp", "--host-bundle-id", HOST_BUNDLE_ID];
+/// The app's bundle id: the host an embedded Driver is told it works for.
+pub const HOST_BUNDLE_ID: &str = "com.desksteer.app";
+/// What tells the Driver, besides its arguments, that it is embedded.
+const EMBEDDED_ENV: (&str, &str) = ("CUA_DRIVER_EMBEDDED", "1");
 const QUIET: [(&str, &str); 3] = [("CUA_TELEMETRY_ENABLED", "0"), ("CUA_DRIVER_RS_TELEMETRY_ENABLED", "0"), ("CUA_DRIVER_RS_UPDATE_CHECK", "0")];
 pub const MAX_ROWS: usize = 150;
 /// title-bar buttons: unnamed in the tree, never offered
@@ -170,6 +188,87 @@ pub fn hide(s: &str, hidden: &[String]) -> String {
     s
 }
 
+/// Which Driver is used, and so whose the two permissions are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// a command that was named (`DESKSTEER_DRIVER_CMD`, or by the caller): it may reach anywhere
+    Custom,
+    /// the Driver inside the app, in the one process started here: the permissions are those of the program that
+    /// started it
+    Embedded,
+    /// the Driver in the Applications folder: the permissions are its own
+    Standalone,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Custom => "custom",
+            Kind::Embedded => "embedded",
+            Kind::Standalone => "standalone",
+        }
+    }
+}
+
+/// The Driver that was found: how it is started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub kind: Kind,
+    /// the command, word by word: the program, then its arguments. A path is one word, with its spaces.
+    pub args: Vec<String>,
+    /// the program is there (a named command is not looked at: it counts as there)
+    pub there: bool,
+}
+
+/// The Driver inside the app that `program` is in: for `<X>.app/Contents/MacOS/<name>` and
+/// `<X>.app/Contents/Helpers/<name>` it is `<X>.app/Contents/Helpers/CuaDriver.app/Contents/MacOS/cua-driver`.
+/// `None`: the program is not in an app.
+pub fn bundled_driver(program: &Path) -> Option<PathBuf> {
+    let folder = program.parent()?;
+    let contents = folder.parent()?;
+    let app = contents.parent()?;
+    let named = |path: &Path, name: &str| path.file_name().is_some_and(|n| n == name);
+    let in_app = (named(folder, "MacOS") || named(folder, "Helpers")) && named(contents, "Contents") && app.extension().is_some_and(|e| e == "app");
+    in_app.then(|| contents.join(BUNDLED))
+}
+
+/// Where the Driver is, from what is given and nothing else: `named` is the value of `DESKSTEER_DRIVER_CMD` when it is
+/// set (read as a shell reads a command line), `program` the path of the running program, `exists` says whether a
+/// file is there. The order: the named command; the Driver inside the app the program is in, when it is there; the
+/// Driver in the Applications folder, there or not.
+pub fn find_driver(named: Option<&str>, program: Option<&Path>, exists: &dyn Fn(&Path) -> bool) -> Result<Found, String> {
+    let words = |program: &Path, args: &[&str]| std::iter::once(program.display().to_string()).chain(args.iter().map(|arg| arg.to_string())).collect();
+    if let Some(cmd) = named {
+        let args = shell_split(cmd).map_err(|e| format!("cannot read the Driver command: {e}"))?;
+        return if args.is_empty() { Err("the Driver command is empty".to_string()) } else { Ok(Found { kind: Kind::Custom, args, there: true }) };
+    }
+    Ok(match program.and_then(bundled_driver).filter(|inside| exists(inside)) {
+        Some(inside) => Found { kind: Kind::Embedded, args: words(&inside, &EMBEDDED_ARGS), there: true },
+        None => Found { kind: Kind::Standalone, args: words(Path::new(INSTALLED), &STANDALONE_ARGS), there: exists(Path::new(INSTALLED)) },
+    })
+}
+
+/// [`find_driver`] for this process: `cmd` (when it is not empty) stands for `DESKSTEER_DRIVER_CMD`.
+pub fn driver_here(cmd: Option<&str>) -> Result<Found, String> {
+    let named = match cmd {
+        Some(c) if !c.is_empty() => Some(c.to_string()),
+        _ => std::env::var("DESKSTEER_DRIVER_CMD").ok(),
+    };
+    // the program as the system knows it, with links followed: a link to the program elsewhere still finds its app
+    let program = std::env::current_exe().ok().map(|p| p.canonicalize().unwrap_or(p));
+    find_driver(named.as_deref(), program.as_deref(), &|path| path.is_file())
+}
+
+/// What is set in the environment of a Driver of this kind, on top of what the process started here inherits:
+/// telemetry and update checks off for every kind, and for the embedded one the word that it is embedded.
+pub fn child_env(kind: Kind) -> Vec<(&'static str, &'static str)> {
+    let mut env = QUIET.to_vec();
+    if kind == Kind::Embedded {
+        env.push(EMBEDDED_ENV);
+    }
+    env
+}
+
 /// The Driver process and the JSON-RPC conversation with it.
 pub struct Driver {
     child: Child,
@@ -178,33 +277,35 @@ pub struct Driver {
     n: i64,
     /// strings that never go to the model: this machine's hardware serial number and hardware UUID
     pub hidden: Vec<String>,
+    /// which Driver this is
+    pub kind: Kind,
 }
 
 impl Driver {
-    /// Start the Driver. `cmd` overrides `DESKSTEER_DRIVER_CMD`, which overrides the installed app. The machine's
-    /// serial number and hardware UUID are read here, once.
+    /// Start the Driver. `cmd` overrides `DESKSTEER_DRIVER_CMD`, which overrides the Driver inside the app and the
+    /// installed one ([`driver_here`]). The machine's serial number and hardware UUID are read here, once.
     pub fn new(cmd: Option<&str>) -> Result<Driver, String> {
         Driver::with_hidden(cmd, machine_ids())
     }
 
     /// [`Driver::new`] with the strings to hide given instead of read from the machine.
     pub fn with_hidden(cmd: Option<&str>, hidden: Vec<String>) -> Result<Driver, String> {
-        let cmd = match cmd {
-            Some(c) if !c.is_empty() => c.to_string(),
-            _ => std::env::var("DESKSTEER_DRIVER_CMD").unwrap_or_else(|_| DEFAULT_CMD.to_string()),
-        };
-        let words = shell_split(&cmd).map_err(|e| format!("cannot read the Driver command: {e}"))?;
-        let (program, args) = words.split_first().ok_or("the Driver command is empty")?;
+        Driver::start(&driver_here(cmd)?, hidden)
+    }
+
+    /// Start the Driver that was found, with the environment of its kind ([`child_env`]).
+    pub fn start(found: &Found, hidden: Vec<String>) -> Result<Driver, String> {
+        let (program, args) = found.args.split_first().ok_or("the Driver command is empty")?;
         let mut child = Command::new(program)
             .args(args)
-            .envs(QUIET)
+            .envs(child_env(found.kind))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("cannot start the Driver ({program}): {e}"))?;
         let (stdin, stdout) = (child.stdin.take(), child.stdout.take().map(BufReader::new));
-        let mut drv = Driver { child, stdin, stdout: stdout.ok_or("the Driver has no output")?, n: 0, hidden };
+        let mut drv = Driver { child, stdin, stdout: stdout.ok_or("the Driver has no output")?, n: 0, hidden, kind: found.kind };
         let client = Json::obj([("name", Json::from("desksteer")), ("version", Json::from("0"))]);
         drv.rpc("initialize", Json::obj([("protocolVersion", Json::from("2025-06-18")), ("capabilities", Json::empty()), ("clientInfo", client)]))?;
         drv.send(&Json::obj([("jsonrpc", Json::from("2.0")), ("method", Json::from("notifications/initialized")), ("params", Json::empty())]))?;
