@@ -179,6 +179,11 @@ pub fn machine_ids_from(program: &str) -> Vec<String> {
     }
 }
 
+/// How the error of a window read that got an answer, but no read, begins; and how it goes on when the answer was
+/// the Driver's own sentence about a window whose controls it could not read.
+pub const READ_FAILED: &str = "window read failed: ";
+pub const DEGRADED: &str = "degraded: ";
+
 /// `s` with every exact occurrence of a hidden string replaced: these strings never go to the model.
 pub fn hide(s: &str, hidden: &[String]) -> String {
     let mut s = s.to_string();
@@ -572,7 +577,14 @@ impl Win {
             _ => Vec::new(),
         };
         let Some(sid) = sc.get("snapshot_id") else {
-            return Err(format!("window read failed: {}", head(&sc.dumps(false), 200)));
+            // a Driver that could not read the window's controls says why in a sentence of its own
+            // ("degraded_reason"), which names no text of the window: the person can be told it. Any other answer
+            // is kept as it came, for the record only.
+            let why = match sc.str_at("degraded_reason").filter(|why| !why.trim().is_empty()) {
+                Some(why) => format!("{DEGRADED}{}", hide(why, &self.hidden)),
+                None => sc.dumps(false),
+            };
+            return Err(format!("{READ_FAILED}{}", head(&why, 240)));
         };
         self.sid = sid.clone();
         self.els = first_truthy(&[sc.get("elements")]).map(Json::items).unwrap_or_default().to_vec();

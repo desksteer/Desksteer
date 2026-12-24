@@ -422,6 +422,14 @@ impl Session {
         self.out()
     }
 
+    /// The language voice listens for, chosen in the small window's menu: it is written to the settings file
+    /// (nothing else in the file changes) and the file is read again. `Err`: a sentence that says why it was not
+    /// written; the file is as it was.
+    pub fn set_voice_language(&mut self, at: Ms, language: &str) -> Result<View, String> {
+        settings::save_voice_language(self.env.settings.as_deref(), language)?;
+        Ok(self.reload(at))
+    }
+
     fn read_settings(&mut self, at: Ms) {
         self.settings = settings::load(self.env.settings.as_deref());
         self.told = None;

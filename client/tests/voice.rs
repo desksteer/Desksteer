@@ -15,6 +15,7 @@ fn show(out: &Out) -> String {
         Out::Audio(Audio::Start { take }) => format!("start({take})"),
         Out::Audio(Audio::Stop) => "off".to_string(),
         Out::Field(text) => format!("field({text})"),
+        Out::Send => "send".to_string(),
     }
 }
 
@@ -73,17 +74,17 @@ fn working(name: &str) -> Voice {
 }
 
 /// Rule 1: an utterance ends at the recogniser's last word on it, or after a while without new words. Then it is the
-/// text the person would have typed.
+/// text the person would have typed, and it waits in the field: it is not sent.
 #[test]
 fn an_utterance_is_a_text() {
-    // ended by the recogniser: a task; the next take begins at once
+    // ended by the recogniser: the words stay in the field; the next take begins at once
     table(
         "final",
         vec![
             (0, Event::Unmute, "start(1)", true, words::LISTENING),
             (500, partial(1, "add"), "field(add)", true, "*"),
             (800, partial(1, "add seven and"), "field(add seven and)", true, "*"),
-            (1500, last(1, "Add seven and eight."), "submit(Add seven and eight.), field(), start(2)", true, words::LISTENING),
+            (1500, last(1, "Add seven and eight."), "field(Add seven and eight.), start(2)", true, words::LISTENING),
         ],
     );
     // ended by time: counted from the last new words, and the same words again are not new words
@@ -99,18 +100,18 @@ fn an_utterance_is_a_text() {
         ],
     );
     assert_eq!(voice.deadline(), Some(900 + GAP));
-    play("gap", &mut voice, vec![(900 + GAP, Event::Tick, "submit(add seven and eight), field(), start(2)", true, words::LISTENING)]);
+    play("gap", &mut voice, vec![(900 + GAP, Event::Tick, "field(add seven and eight), start(2)", true, words::LISTENING)]);
     assert_eq!(voice.deadline(), None);
     // what the take that was cut still reports is not heard twice
     play("gap", &mut voice, vec![(2200, last(1, "add seven and eight"), "", true, "*"), (2300, partial(1, "add seven and eight nine"), "", true, "*")]);
 
-    // while a task runs it is an instruction for the task: the same input, the window knows what it is
+    // while a task runs it is an instruction for the task, and it waits in the field in the same way
     let mut voice = working("instruction");
-    play("instruction", &mut voice, vec![(700, partial(1, "use the other one"), "field(use the other one)", true, "*"), (900, last(1, "use the other one"), "submit(use the other one), field(), start(2)", true, "*")]);
+    play("instruction", &mut voice, vec![(700, partial(1, "use the other one"), "field(use the other one)", true, "*"), (900, last(1, "use the other one"), "field(use the other one), start(2)", true, "*")]);
     // also while the task holds still, and while the window is put away
     for now in [Scene::Paused, Scene::Minimised { busy: true }] {
         let mut voice = working("instruction, elsewhere");
-        play("instruction, elsewhere", &mut voice, vec![(100, scene(now), "", true, "*"), (900, last(1, "not that one"), "submit(not that one), field(), start(2)", true, "*")]);
+        play("instruction, elsewhere", &mut voice, vec![(100, scene(now), "", true, "*"), (900, last(1, "not that one"), "field(not that one), start(2)", true, "*")]);
     }
     // a take that ends without a word, by its end or by silence: the next take, and the field is left alone
     let mut voice = listening("nothing said");
@@ -121,7 +122,7 @@ fn an_utterance_is_a_text() {
     );
     assert_eq!(voice.deadline(), None);
     // silence ends an utterance that was being heard
-    play("silence", &mut voice, vec![(10_000, partial(3, "press five"), "field(press five)", true, "*"), (10_400, heard(3, Heard::Silence), "submit(press five), field(), start(4)", true, "*")]);
+    play("silence", &mut voice, vec![(10_000, partial(3, "press five"), "field(press five)", true, "*"), (10_400, heard(3, Heard::Silence), "field(press five), start(4)", true, "*")]);
 }
 
 /// Rule 2: while a click or a key waits for a yes, only the fixed phrases count: the whole utterance, begun after the
@@ -226,7 +227,7 @@ fn stop_on_its_own_stops_the_task() {
     }
     // only on its own; inside a sentence it is part of the instruction
     let mut voice = working("stop in a sentence");
-    play("stop in a sentence", &mut voice, vec![(900, last(1, "stop at the third row"), "submit(stop at the third row), field(), start(2)", true, "*")]);
+    play("stop in a sentence", &mut voice, vec![(900, last(1, "stop at the third row"), "field(stop at the third row), start(2)", true, "*")]);
     // said to a question that appeared while it was being said: a stop all the same
     let mut voice = working("stop, then a question");
     play("stop, then a question", &mut voice, vec![(900, partial(1, "stop"), "field(stop)", true, "*"), (1000, scene(CLICK), "", true, "*"), (1200, last(1, "stop"), "stop, field(), start(2)", true, "*")]);
@@ -341,7 +342,7 @@ fn voice_that_cannot_be_had() {
     play(
         "asking",
         &mut voice,
-        vec![(10, heard(1, Heard::Asking), "", true, words::VOICE_ASKING), (4000, partial(1, "add"), "field(add)", true, "*"), (4100, last(1, "add two"), "submit(add two), field(), start(2)", true, words::LISTENING)],
+        vec![(10, heard(1, Heard::Asking), "", true, words::VOICE_ASKING), (4000, partial(1, "add"), "field(add)", true, "*"), (4100, last(1, "add two"), "field(add two), start(2)", true, words::LISTENING)],
     );
     let mut voice = listening("asking, no");
     play("asking, no", &mut voice, vec![(10, heard(1, Heard::Asking), "", true, words::VOICE_ASKING), (4000, heard(1, Heard::Unavailable(Unavailable::MicrophoneDenied)), "off", false, words::VOICE_MICROPHONE_DENIED)]);
@@ -369,7 +370,7 @@ fn an_error_and_the_recovery() {
             (800 + RETRY_MS, Event::Tick, "start(2)", true, words::VOICE_AGAIN),
             // heard again: all is well, and nothing of the half-heard words comes back
             (3000, partial(2, "add seven and eight"), "field(add seven and eight)", true, words::LISTENING),
-            (3500, last(2, "add seven and eight"), "submit(add seven and eight), field(), start(3)", true, words::LISTENING),
+            (3500, last(2, "add seven and eight"), "field(add seven and eight), start(3)", true, words::LISTENING),
         ],
     );
     // failures in a row: after the last one it stays off, with no timer left running
@@ -396,8 +397,8 @@ fn an_error_and_the_recovery() {
     play("error, then a password", &mut voice, vec![(5000, scene(Scene::Working), "start(2)", true, "*")]);
 }
 
-/// A task never starts by itself: what was said to a task that ended meanwhile goes into the field, and the person
-/// decides.
+/// A task never starts by itself: what was said to a task that ended meanwhile waits in the field like everything
+/// else that is heard, and the person decides.
 #[test]
 fn said_to_a_task_that_has_ended() {
     let mut voice = working("ended");
@@ -408,29 +409,52 @@ fn said_to_a_task_that_has_ended() {
             (900, partial(1, "then close"), "field(then close)", true, "*"),
             (1000, scene(Scene::Idle), "", true, "*"),
             (1400, last(1, "then close the window"), "field(then close the window), start(2)", true, words::LISTENING),
-            // the next utterance, begun with no task, is a task
-            (3000, partial(2, "add two and two"), "field(add two and two)", true, words::LISTENING),
-            (3400, last(2, "add two and two"), "submit(add two and two), field(), start(3)", true, "*"),
+            // the next utterance takes its place in the field once it is over, not while it is being said
+            (3000, partial(2, "add two and two"), "", true, words::LISTENING),
+            (3400, last(2, "add two and two"), "field(add two and two), start(3)", true, "*"),
         ],
     );
     // "stop" to a task that has ended is nothing
     let mut voice = working("ended, stop");
     play("ended, stop", &mut voice, vec![(900, partial(1, "stop"), "field(stop)", true, "*"), (1000, scene(Scene::Idle), "", true, "*"), (1400, last(1, "stop"), "field(), start(2)", true, words::LISTENING)]);
-    // begun with no task, ended in one (the person typed a task meanwhile): an instruction for it
+    // begun with no task, ended in one (the person typed a task meanwhile): it waits, and would be an instruction
     let mut voice = listening("begun idle");
-    play("begun idle", &mut voice, vec![(900, partial(1, "use tabs"), "field(use tabs)", true, "*"), (1000, scene(Scene::Working), "", true, "*"), (1400, last(1, "use tabs"), "submit(use tabs), field(), start(2)", true, "*")]);
+    play("begun idle", &mut voice, vec![(900, partial(1, "use tabs"), "field(use tabs)", true, "*"), (1000, scene(Scene::Working), "", true, "*"), (1400, last(1, "use tabs"), "field(use tabs), start(2)", true, "*")]);
 }
 
 /// The phrases are in one table, by language; what is compared is the utterance in lower case without punctuation
 /// around it.
 #[test]
 fn the_phrases() {
-    assert_eq!(PHRASES.len(), 1);
+    assert_eq!(PHRASES.len(), 2);
     let english = phrases_for(Some("en-GB"));
     assert_eq!((english.stop, english.approve, english.dismiss), (&["stop"][..], &["approve", "yes", "confirm", "go ahead"][..], &["dismiss", "no", "cancel"][..]));
-    // English is all there is for now, whatever the language
+    assert_eq!(english.go, &["go", "send", "start", "do it"][..]);
+    // a language without phrases of its own gets the English ones
     for tag in [None, Some("en"), Some("EN_us"), Some("de-DE"), Some("")] {
         assert_eq!(phrases_for(tag), english);
+    }
+    // Chinese has its own, and the English ones count there too: a recogniser writes an English word as it was said
+    let chinese = phrases_for(Some("zh-CN"));
+    assert_eq!(phrases_for(Some("zh_TW")), chinese);
+    assert!(chinese != english);
+    for (list, own) in [(chinese.stop, "停止"), (chinese.approve, "确认"), (chinese.dismiss, "取消"), (chinese.go, "开始")] {
+        assert!(list.contains(&own), "{own}");
+    }
+    for (ours, theirs) in [(chinese.stop, english.stop), (chinese.approve, english.approve), (chinese.dismiss, english.dismiss), (chinese.go, english.go)] {
+        assert!(theirs.iter().all(|word| ours.contains(word)), "{theirs:?}");
+    }
+    // no word means two things
+    for phrases in [english, chinese] {
+        let all: Vec<&str> = [phrases.stop, phrases.approve, phrases.dismiss, phrases.go].concat();
+        let mut once = all.clone();
+        once.sort_unstable();
+        once.dedup();
+        assert_eq!(once.len(), all.len(), "{all:?}");
+    }
+    // Chinese punctuation around a phrase does not count
+    for (said, is) in [("停止。", "停止"), ("“开始”！", "开始"), ("取消，", "取消")] {
+        assert_eq!(normalise(said), is);
     }
     for (said, is) in [("Yes.", "yes"), ("  GO   ahead!! ", "go ahead"), ("\u{201c}Stop\u{201d}", "stop"), ("no, thanks", "no, thanks"), ("...", ""), ("d\u{e9}j\u{e0} vu?", "d\u{e9}j\u{e0} vu")] {
         assert_eq!(normalise(said), is);
@@ -458,11 +482,95 @@ fn the_scene_of_a_view() {
     assert_eq!((panel.view().kind, Scene::of(&panel.view())), (Kind::Paused, Scene::Paused));
     panel.step(60, Input::ToggleWindow);
     assert_eq!(Scene::of(&panel.view()), Scene::Minimised { busy: true });
-    panel.step(70, Input::End { stop: "done".into(), done_said: None, fail_said: None });
+    panel.step(70, Input::End { stop: "done".into(), done_said: None, fail_said: None, error: None });
     assert_eq!(Scene::of(&panel.view()), Scene::Minimised { busy: false });
     panel.step(80, Input::ToggleWindow);
     assert_eq!((panel.view().kind, Scene::of(&panel.view())), (Kind::Done, Scene::Idle));
     let mut panel = Panel::new();
     panel.step(0, Input::Setup(Some("set this".into())));
     assert_eq!(Scene::of(&panel.view()), Scene::Setup);
+}
+
+/// What is heard is never sent by itself (the first people who tried voice said a sentence in Chinese to a
+/// recogniser that listened for English: it heard other words, and a task started with them). The words wait in the
+/// field. "go" or Return sends them, saying it again replaces them, "cancel" drops them.
+#[test]
+fn heard_words_wait_for_a_yes() {
+    let waiting = phrases_for(None).waiting;
+    assert!(waiting.contains("Return") && waiting.contains("\u{201c}go\u{201d}") && waiting.contains("\u{201c}cancel\u{201d}"));
+    // the words wait, and the line above the field says how to send them
+    let mut voice = listening("go");
+    assert_eq!(voice.shown().hint, "");
+    play("go", &mut voice, vec![(500, partial(1, "I went down"), "field(I went down)", true, "*"), (900, last(1, "I went down Junction"), "field(I went down Junction), start(2)", true, "*")]);
+    assert_eq!(voice.shown().hint, waiting);
+    // said again: heard in the line above while it is said (the field may hold the person's corrections), then in
+    // the field in place of what waited
+    play("go", &mut voice, vec![(2000, partial(2, "type hello"), "", true, "*")]);
+    assert_eq!(voice.shown().hint, "Heard: type hello");
+    play("go", &mut voice, vec![(2400, last(2, "type hello in the document"), "field(type hello in the document), start(3)", true, "*")]);
+    assert_eq!(voice.shown().hint, waiting);
+    // "go": what the field holds is sent, as Return would send it; the field is the window's to empty
+    play("go", &mut voice, vec![(4000, partial(3, "Go"), "", true, "*"), (4300, last(3, "Go."), "send, start(4)", true, words::LISTENING)]);
+    assert_eq!(voice.shown().hint, "");
+    // with nothing waiting, "go" is a word of command with nothing to command: dropped, like "stop" with no task
+    play("go", &mut voice, vec![(6000, last(4, "go"), "field(), start(5)", true, words::LISTENING)]);
+
+    // "cancel" drops what waits
+    let mut voice = listening("cancel");
+    play("cancel", &mut voice, vec![(900, last(1, "I went down Junction"), "field(I went down Junction), start(2)", true, "*"), (2500, last(2, "Cancel."), "field(), start(3)", true, words::LISTENING)]);
+    assert_eq!(voice.shown().hint, "");
+    // Return: the window says that the words were taken, and nothing waits any more
+    let mut voice = listening("return");
+    play("return", &mut voice, vec![(900, last(1, "add two"), "field(add two), start(2)", true, "*"), (1500, Event::Taken, "", true, "*")]);
+    assert_eq!(voice.shown().hint, "");
+    play("return", &mut voice, vec![(1600, scene(Scene::Working), "", true, "*"), (3000, partial(2, "use tabs"), "field(use tabs)", true, "*")]);
+
+    // an instruction for a running task waits in the same way, and "go" sends it
+    let mut voice = working("instruction");
+    play("instruction", &mut voice, vec![(900, last(1, "use the other one"), "field(use the other one), start(2)", true, "*"), (2000, last(2, "go"), "send, start(3)", true, "*")]);
+    // "stop" stops the task at once, waiting words or not, and leaves them where they are
+    let mut voice = working("stop while waiting");
+    play("stop while waiting", &mut voice, vec![(900, last(1, "use the other one"), "field(use the other one), start(2)", true, "*"), (2000, partial(2, "stop"), "", true, "*"), (2200, last(2, "Stop."), "stop, start(3)", true, "*")]);
+    assert_eq!(voice.shown().hint, waiting);
+    // at a question "go" is no answer: it neither approves nor dismisses, and it sends nothing
+    let mut voice = working("go at a question");
+    play(
+        "go at a question",
+        &mut voice,
+        vec![(900, last(1, "use the other one"), "field(use the other one), start(2)", true, "*"), (1000, scene(CLICK), "start(3)", true, "*"), (1000 + LEAD, partial(3, "go"), "", true, "*"), (1900, last(3, "go"), "start(4)", true, words::VOICE_IGNORED)],
+    );
+    // the microphone switched off: the words stay in the field, the line above is the window's own again
+    let mut voice = listening("muted");
+    play("muted", &mut voice, vec![(900, last(1, "add two"), "field(add two), start(2)", true, "*"), (1500, partial(2, "and"), "", true, "*"), (1600, Event::Mute, "off", false, "")]);
+    assert_eq!(voice.shown().hint, "");
+}
+
+/// The same with a recogniser that listens for Chinese: its own words for go, cancel and stop, and the English ones.
+#[test]
+fn chinese_words_of_command() {
+    let unmuted = |name: &str, working: bool| {
+        let mut voice = Voice::new(Some("zh-CN"));
+        let before = if working { vec![(0, scene(Scene::Working), "", false, "")] } else { Vec::new() };
+        play(name, &mut voice, before);
+        play(name, &mut voice, vec![(0, Event::Unmute, "start(1)", true, words::LISTENING)]);
+        voice
+    };
+    let mut voice = unmuted("zh", false);
+    play("zh", &mut voice, vec![(900, last(1, "在文档里输入 Desksteer test"), "field(在文档里输入 Desksteer test), start(2)", true, "*")]);
+    assert!(voice.shown().hint.contains("\u{201c}开始\u{201d}") && voice.shown().hint.contains("\u{201c}取消\u{201d}"));
+    play("zh", &mut voice, vec![(2000, last(2, "开始。"), "send, start(3)", true, "*")]);
+    let mut voice = unmuted("zh cancel", false);
+    play("zh cancel", &mut voice, vec![(900, last(1, "打开计算器"), "field(打开计算器), start(2)", true, "*"), (2000, last(2, "取消"), "field(), start(3)", true, "*")]);
+    let mut voice = unmuted("zh, english go", false);
+    play("zh, english go", &mut voice, vec![(900, last(1, "打开计算器"), "field(打开计算器), start(2)", true, "*"), (2000, last(2, "Go"), "send, start(3)", true, "*")]);
+    for said in ["停止。", "停", "stop"] {
+        let mut voice = unmuted("zh stop", true);
+        play("zh stop", &mut voice, vec![(900, last(1, said), "stop, field(), start(2)", true, "*")]);
+    }
+    // a question: "确认" approves, "取消" dismisses
+    for (said, answer) in [("确认", "approve"), ("好的。", "approve"), ("取消", "dismiss"), ("不要", "dismiss")] {
+        let mut voice = unmuted("zh question", true);
+        let outs: &'static str = Box::leak(format!("{answer}, field(), start(3)").into_boxed_str());
+        play("zh question", &mut voice, vec![(1000, scene(CLICK), "start(2)", true, "*"), (1000 + LEAD, partial(2, said), Box::leak(format!("field({said})").into_boxed_str()), true, "*"), (1900, last(2, said), outs, true, "*")]);
+    }
 }

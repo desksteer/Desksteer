@@ -72,6 +72,9 @@ const SPEEDS: [Speed; 3] = [Speed::Deliberate, Speed::Balanced, Speed::Fast];
 const TAG_HIDE: isize = 9;
 const TAG_SETUP: isize = 10;
 const TAG_QUIT: isize = 11;
+/// The languages voice can be told to listen for in the menu: the menu item's tag, its words, the language tag that
+/// goes into the settings file. Any other language is written into the file by hand.
+const VOICE_LANGUAGES: [(isize, &str, &str); 2] = [(12, words::VOICE_ENGLISH, "en-US"), (13, words::VOICE_CHINESE, "zh-CN")];
 
 thread_local! {
     /// The app's state. Only the main thread has one.
@@ -139,7 +142,9 @@ define_class!(
                 TAG_HIDE => with_app(|app| app.intent(Input::Close)),
                 TAG_SETUP => with_app(App::show_setup),
                 tag => with_app(|app| {
-                    if let Some(speed) = usize::try_from(tag - 1).ok().and_then(|i| SPEEDS.get(i)) {
+                    if let Some((_, _, language)) = VOICE_LANGUAGES.iter().find(|(t, _, _)| *t == tag) {
+                        app.choose_language(language);
+                    } else if let Some(speed) = usize::try_from(tag - 1).ok().and_then(|i| SPEEDS.get(i)) {
                         app.intent(Input::Speed(*speed));
                     }
                 }),
@@ -549,6 +554,10 @@ struct App {
     voice_on: bool,
     /// what the empty text field says
     placeholder: String,
+    /// what voice has the line above the text field say, in place of the window's own words ("": nothing)
+    hint: String,
+    /// the person sent the text field's words with Return: voice is told at its next look
+    taken: bool,
     /// the person lets the app use the microphone, and speech recognition (`None` each: not asked yet)
     may_hear: (Option<bool>, Option<bool>),
     /// the system's question about watching the mouse and the keys was put to the person
@@ -602,6 +611,7 @@ impl App {
         menu.setFont(Some(&small));
         let mut entries = vec![(words::SPEED, 0)];
         entries.extend(SPEEDS.iter().enumerate().map(|(i, speed)| (speed.label(), i as isize + 1)));
+        entries.extend(VOICE_LANGUAGES.iter().map(|(tag, text, _)| (*text, *tag)));
         entries.extend([(words::HIDE, TAG_HIDE), (words::SHOW_SETUP, TAG_SETUP), (words::QUIT, TAG_QUIT)]);
         for (i, (text, tag)) in entries.iter().enumerate() {
             menu.addItemWithTitle(&ns(text));
@@ -681,6 +691,8 @@ impl App {
             language,
             voice_on: false,
             placeholder: String::new(),
+            hint: String::new(),
+            taken: false,
             may_hear: (None, None),
             asked_to_watch: false,
         }
@@ -691,6 +703,7 @@ impl App {
     fn launch(&mut self) {
         self.shortcut_taken = hotkey::register(self.shortcut.key_code(), self.shortcut.hot_key_modifiers(), || with_app(|app| app.intent(Input::ToggleWindow)));
         self.watch();
+        self.follow_language(); // the menu shows the language voice listens for
         self.look();
         // with the Driver inside the app, the two permissions of the desktop are the app's own to be given
         let own_missing = self.session.driver() == Kind::Embedded && permit::state() != (Some(true), Some(true));
@@ -735,6 +748,9 @@ impl App {
     fn listen(&mut self) {
         let now = self.session.now();
         let mut queue: VecDeque<(Ms, Event)> = self.heard().into();
+        if std::mem::take(&mut self.taken) {
+            queue.push_front((now, Event::Taken));
+        }
         queue.extend(self.of_view(now));
         queue.push_back((now, Event::Tick));
         let mut settled = false;
@@ -749,6 +765,15 @@ impl App {
                     }
                     Out::Audio(Audio::Stop) => self.ear.stop(),
                     Out::Field(text) => self.field.setStringValue(&ns(&text)),
+                    Out::Send => {
+                        // the words that waited in the field, as the person left them: what Return does
+                        if let Some(text) = self.take_field() {
+                            let at = self.session.now();
+                            let view = self.session.intent(at, Input::Submit(text));
+                            self.render(view);
+                            queue.extend(self.of_view(at));
+                        }
+                    }
                     Out::Intent(input) => {
                         let at = self.session.now();
                         let view = self.session.intent(at, input);
@@ -759,10 +784,17 @@ impl App {
             }
         }
         if let Some(view) = &self.shown {
-            let says = if view.mode == Mode::Voice { self.voice.shown().note } else { view.placeholder };
+            let voice = self.voice.shown();
+            let says = if view.mode == Mode::Voice { voice.note } else { view.placeholder };
             if self.placeholder != says {
                 self.placeholder = says.to_string();
                 self.field.setPlaceholderString(Some(&ns(says)));
+            }
+            // while heard words wait in the field, the line above says how to send them
+            let hint = if view.mode == Mode::Voice { voice.hint } else { String::new() };
+            if self.hint != hint {
+                self.note.setStringValue(&ns(if hint.is_empty() { &view.note } else { &hint }));
+                self.hint = hint;
             }
         }
         if settled && self.setup.as_ref().is_some_and(|page| page.window.isVisible()) {
@@ -817,16 +849,54 @@ impl App {
 
     /// Return in the text field.
     fn submit(&mut self) {
+        if let Some(text) = self.take_field() {
+            self.taken = true;
+            self.intent(Input::Submit(text));
+        }
+    }
+
+    /// What the text field holds, taken out of it to be sent (`None`: it holds nothing).
+    fn take_field(&mut self) -> Option<String> {
         let text = self.field.stringValue().to_string();
         if text.trim().is_empty() {
-            return;
+            return None;
         }
         self.field.setStringValue(&ns(""));
         // the keys go back to the app the task works in: the window lets go of them and stays in sight
         self.panel.makeFirstResponder(None);
         self.panel.orderOut(None);
         self.panel.orderFrontRegardless();
-        self.intent(Input::Submit(text));
+        Some(text)
+    }
+
+    /// A language for voice was chosen in the menu: it goes into the settings file, and voice begins again with it.
+    fn choose_language(&mut self, language: &str) {
+        match self.session.set_voice_language(self.session.now(), language) {
+            Ok(view) => {
+                self.render(view);
+                self.follow_language();
+                self.listen();
+                self.fill_setup();
+                self.schedule();
+            }
+            // the file is as it was; the line above the field says why, until the window says something else
+            Err(why) => self.note.setStringValue(&ns(&why)),
+        }
+    }
+
+    /// Another language to listen for in the settings: voice begins again with it. The menu shows which one it is.
+    fn follow_language(&mut self) {
+        let language = self.session.settings().as_ref().ok().and_then(|s| s.voice_language.clone());
+        if language != self.language {
+            self.ear = audio::Ear::new(language.clone(), self.session.epoch());
+            (self.voice, self.voice_on, self.language) = (Voice::new(language.as_deref()), false, language);
+        }
+        for (tag, _, tagged) in VOICE_LANGUAGES {
+            let index = self.menu.indexOfItemWithTag(tag);
+            if let Some(item) = self.menu.itemAtIndex(index) {
+                item.setState(if self.language.as_deref() == Some(tagged) { NSControlStateValueOn } else { NSControlStateValueOff });
+            }
+        }
     }
 
     fn esc(&mut self) {
@@ -913,7 +983,7 @@ impl App {
             self.pill.orderOut(None);
             self.title.setStringValue(&ns(&view.title));
             self.mark.setStringValue(&ns(view.mark));
-            self.note.setStringValue(&ns(&view.note));
+            self.note.setStringValue(&ns(if self.hint.is_empty() { &view.note } else { &self.hint }));
             self.detail.setStringValue(&ns(view.detail.as_deref().unwrap_or("")));
             // what the empty field says is set where voice is looked at: it depends on what is heard as well
             self.mic.setState(if view.mode == Mode::Voice { NSControlStateValueOn } else { NSControlStateValueOff });
@@ -1114,12 +1184,7 @@ impl App {
         self.render(view);
         self.watch();
         self.session.check_permissions();
-        // another language to listen for: voice begins again with it
-        let language = self.session.settings().as_ref().ok().and_then(|s| s.voice_language.clone());
-        if language != self.language {
-            self.ear = audio::Ear::new(language.clone(), self.session.epoch());
-            (self.voice, self.voice_on, self.language) = (Voice::new(language.as_deref()), false, language);
-        }
+        self.follow_language();
         self.may_hear = (audio::microphone_allowed(), audio::speech_allowed());
         self.listen();
         self.fill_setup();

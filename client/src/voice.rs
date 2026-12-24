@@ -11,8 +11,11 @@
 //! The rules:
 //!
 //!   1. An utterance ends when the recogniser says it is final, or [`UTTERANCE_GAP_MS`] after the last new words.
-//!      Then it is the text the person would have typed: a task when none runs, an instruction for the task that
-//!      does.
+//!      Then it is the text the person would have typed, and it waits in the text field: nothing that was heard is
+//!      sent by itself, because what was heard may not be what was said. The person sends it with Return or with a
+//!      word of [`Phrases::go`] ("go"), replaces it by saying it again, or drops it with a word of
+//!      [`Phrases::dismiss`] ("cancel"). While words wait, what is heard next is not written into the field (the
+//!      person may have corrected the words there): it shows in the line above, until it is known what it is.
 //!   2. While a click or a key waits for a yes, only the fixed phrases of [`Phrases`] count: one of them, and
 //!      nothing else, in an utterance that began after the question had been showing for [`QUESTION_LEAD_MS`].
 //!      Words spoken before the question appeared cannot answer it. Anything else is ignored, and the field says so.
@@ -24,11 +27,9 @@
 //!   7. Recognition is on the device or not at all: when the system cannot do that for the language, voice stays
 //!      off and the field says why.
 //!
-//! Two things follow from "a task never starts by itself" and are decided here as well. An utterance that began
-//! while a task ran and ended after it finished is left in the text field, as a draft, instead of being started as a
-//! new task: the person presses Return, or does not.
-//! And a single word of command ("stop", "yes", "cancel" ...) is never a task or an instruction: outside the
-//! moments it has a meaning it is dropped.
+//! One thing follows from "a task never starts by itself" and is decided here as well: a single word of command
+//! ("stop", "yes", "cancel", "go" ...) is never a task or an instruction: outside the moments it has a meaning it
+//! is dropped.
 //!
 //! Every recognition runs in a take, numbered by [`Audio::Start`]. What the recogniser reports comes with the number
 //! of its take, and what belongs to an older take is dropped: a result that arrives late cannot be taken twice.
@@ -53,13 +54,40 @@ pub struct Phrases {
     pub stop: &'static [&'static str],
     pub approve: &'static [&'static str],
     pub dismiss: &'static [&'static str],
+    /// sends the words that wait in the text field
+    pub go: &'static [&'static str],
+    /// what the window says while words wait in the text field
+    pub waiting: &'static str,
 }
 
-/// The fixed phrases by language (the first part of a language tag). Other languages are added here.
-pub const PHRASES: [(&str, Phrases); 1] = [("en", Phrases { stop: &["stop"], approve: &["approve", "yes", "confirm", "go ahead"], dismiss: &["dismiss", "no", "cancel"] })];
+/// The fixed phrases by language (the first part of a language tag). Other languages are added here. A recogniser
+/// for another language than English writes an English word now and then as it was said, so the English phrases
+/// count in every language.
+pub const PHRASES: [(&str, Phrases); 2] = [
+    (
+        "en",
+        Phrases {
+            stop: &["stop"],
+            approve: &["approve", "yes", "confirm", "go ahead"],
+            dismiss: &["dismiss", "no", "cancel"],
+            go: &["go", "send", "start", "do it"],
+            waiting: "Return or \u{201c}go\u{201d} sends it. Say it again to replace it, \u{201c}cancel\u{201d} to drop it.",
+        },
+    ),
+    (
+        "zh",
+        Phrases {
+            stop: &["停", "停止", "停下", "停一下", "stop"],
+            approve: &["确认", "同意", "可以", "好的", "是的", "approve", "yes", "confirm", "go ahead"],
+            dismiss: &["取消", "不要", "不行", "不", "dismiss", "no", "cancel"],
+            go: &["开始", "执行", "发送", "开始吧", "go", "send", "start", "do it"],
+            waiting: "Return or \u{201c}开始\u{201d} sends it. Say it again to replace it, \u{201c}取消\u{201d} to drop it.",
+        },
+    ),
+];
 
-/// The phrases for a language tag like "en-US". There are only English ones for now, and they are what every other
-/// language gets as well.
+/// The phrases for a language tag like "en-US" or "zh-CN". A language without phrases of its own gets the English
+/// ones.
 pub fn phrases_for(language: Option<&str>) -> Phrases {
     let wanted = language.and_then(|tag| tag.split(['-', '_']).next()).unwrap_or("en").to_lowercase();
     PHRASES.iter().find(|(tag, _)| *tag == wanted).unwrap_or(&PHRASES[0]).1
@@ -77,6 +105,7 @@ enum Command {
     Stop,
     Approve,
     Dismiss,
+    Go,
 }
 
 impl Phrases {
@@ -87,6 +116,7 @@ impl Phrases {
             _ if among(self.stop) => Some(Command::Stop),
             _ if among(self.approve) => Some(Command::Approve),
             _ if among(self.dismiss) => Some(Command::Dismiss),
+            _ if among(self.go) => Some(Command::Go),
             _ => None,
         }
     }
@@ -197,6 +227,8 @@ pub enum Event {
     Unmute,
     /// from the take with this number
     Heard { take: u32, heard: Heard },
+    /// the person sent what the text field held (Return): no words wait there any more
+    Taken,
     /// nothing happened: time passed
     Tick,
 }
@@ -216,8 +248,10 @@ pub enum Out {
     /// what the person said, as the input the window takes: `Submit`, `Stop`, `Approve` or `Dismiss`
     Intent(Input),
     Audio(Audio),
-    /// the text of the text field from now on: the words as they are heard, nothing once they were taken
+    /// the text of the text field from now on: the words as they are heard, nothing once they were dropped
     Field(String),
+    /// send what the text field holds now, as Return does: the words that waited there, as the person left them
+    Send,
 }
 
 /// What the window shows of voice.
@@ -227,6 +261,9 @@ pub struct Shown {
     pub listening: bool,
     /// what the empty text field says ("" while muted: the window's own words apply)
     pub note: &'static str,
+    /// what the line above the text field says while words wait in the field ("": the window's own words apply):
+    /// how to send them, or what is being heard meanwhile
+    pub hint: String,
 }
 
 struct Utterance {
@@ -252,6 +289,8 @@ pub struct Voice {
     /// the moment the take began in
     take_moment: Moment,
     utterance: Option<Utterance>,
+    /// words that were heard wait in the text field for the person's yes
+    waiting: bool,
     off: Option<Unavailable>,
     errors: u32,
     retry_at: Option<Ms>,
@@ -273,6 +312,7 @@ impl Voice {
             take_began: 0,
             take_moment: Moment::Free,
             utterance: None,
+            waiting: false,
             off: None,
             errors: 0,
             retry_at: None,
@@ -301,7 +341,12 @@ impl Voice {
                 None => "",
             },
         };
-        Shown { listening: self.audio, note }
+        let hint = match (&self.utterance, self.waiting && !self.muted) {
+            (_, false) => String::new(),
+            (Some(utterance), true) => words::heard_meanwhile(&utterance.text),
+            (None, true) => self.phrases.waiting.to_string(),
+        };
+        Shown { listening: self.audio, note, hint }
     }
 
     /// The microphone should be on.
@@ -315,9 +360,10 @@ impl Voice {
         out.push(Out::Audio(Audio::Start { take: self.take }));
     }
 
-    /// What was being said is not wanted any more: it is dropped, and the field shows nothing of it.
+    /// What was being said is not wanted any more: it is dropped, and the field shows nothing of it. Words that
+    /// wait in the field stay there: they were not being said.
     fn forget(&mut self, out: &mut Vec<Out>) {
-        if self.utterance.take().is_some() {
+        if self.utterance.take().is_some() && !self.waiting {
             out.push(Out::Field(String::new()));
         }
     }
@@ -328,27 +374,41 @@ impl Voice {
         if said.is_empty() {
             return; // a take that ended without a word
         }
-        let mut field = String::new();
+        // what the field holds afterwards: `None` leaves it as it is (words wait there, or it was just sent)
+        let mut field = if self.waiting { None } else { Some(String::new()) };
         self.note = None;
-        {
-            let command = self.phrases.command(&said);
-            match (utterance.moment, self.scene.moment(), command) {
-                // rule 3: on its own, whenever a task runs
-                (_, Moment::Task | Moment::Question(_), Some(Command::Stop)) => out.push(Out::Intent(Input::Stop)),
-                // rule 2: a phrase, the whole utterance, begun after the question had been showing for a while
-                (Moment::Question(began), Moment::Question(now), Some(command)) if began == now && utterance.began >= self.asked_at + QUESTION_LEAD_MS => {
-                    out.push(Out::Intent(if command == Command::Approve { Input::Approve } else { Input::Dismiss }));
-                }
-                (_, Moment::Question(_), _) => self.note = Some(words::VOICE_IGNORED),
-                // meant for a question that is gone, or a word of command with nothing to command
-                (Moment::Question(_), _, _) | (_, _, Some(_)) => {}
-                // rule 1
-                (Moment::Free | Moment::Task, Moment::Task, None) | (Moment::Free, Moment::Free, None) => out.push(Out::Intent(Input::Submit(said))),
-                // said to a task that has ended meanwhile: the person decides whether it is the next task
-                (Moment::Task, Moment::Free, None) => field = said,
+        let command = self.phrases.command(&said);
+        match (utterance.moment, self.scene.moment(), command) {
+            // rule 3: on its own, whenever a task runs
+            (_, Moment::Task | Moment::Question(_), Some(Command::Stop)) => out.push(Out::Intent(Input::Stop)),
+            // rule 2: a phrase, the whole utterance, begun after the question had been showing for a while
+            (Moment::Question(began), Moment::Question(now), Some(command @ (Command::Approve | Command::Dismiss))) if began == now && utterance.began >= self.asked_at + QUESTION_LEAD_MS => {
+                out.push(Out::Intent(if command == Command::Approve { Input::Approve } else { Input::Dismiss }));
+            }
+            (_, Moment::Question(_), _) => self.note = Some(words::VOICE_IGNORED),
+            // rule 1, the yes: the words that wait are sent as they stand in the field
+            (_, Moment::Free | Moment::Task, Some(Command::Go)) if self.waiting => {
+                self.waiting = false;
+                out.push(Out::Send);
+                field = None;
+            }
+            // rule 1, the no: the words that wait are dropped
+            (_, Moment::Free | Moment::Task, Some(Command::Dismiss)) if self.waiting => {
+                self.waiting = false;
+                field = Some(String::new());
+            }
+            // meant for a question that is gone, or a word of command with nothing to command
+            (Moment::Question(_), _, _) | (_, _, Some(_)) => {}
+            // rule 1: a task or an instruction for the task, as the person would have typed it. It waits in the field
+            // (in place of what waited there before): nothing that was heard is sent by itself
+            (Moment::Free | Moment::Task, Moment::Free | Moment::Task, None) => {
+                self.waiting = true;
+                field = Some(said);
             }
         }
-        out.push(Out::Field(field));
+        if let Some(field) = field {
+            out.push(Out::Field(field));
+        }
     }
 
     /// Take one event that happened at `at`; do what comes back, in its order.
@@ -357,6 +417,7 @@ impl Voice {
         let mut again = false; // the take is over, or cut: the next one begins if the microphone stays on
         match event {
             Event::Tick => {}
+            Event::Taken => self.waiting = false,
             Event::Mute => self.muted = true,
             Event::Unmute => {
                 // the person asks for voice: whatever kept it off is tried again
@@ -391,7 +452,10 @@ impl Voice {
                                         self.utterance = Some(Utterance { began: at, moment: self.scene.moment(), last: at, text: text.clone() });
                                     }
                                 }
-                                out.push(Out::Field(text));
+                                // while words wait in the field they stay as they are: these show in the line above
+                                if !self.waiting {
+                                    out.push(Out::Field(text));
+                                }
                             }
                         }
                         Heard::Final(text) => {

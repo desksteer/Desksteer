@@ -1,6 +1,6 @@
 [package]
 name = "desksteer"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2021"
 license = "Apache-2.0"
 description = "A real-time computer-use client for open models"

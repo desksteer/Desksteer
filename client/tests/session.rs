@@ -166,6 +166,54 @@ fn a_task_the_model_gave_up_on_through_the_window() {
     assert!(!world.prompt(1).contains("Since the start of the task: no"));
 }
 
+/// A text-only model behind the endpoint (what happened with the first build people ran: "Connected.", then a task
+/// that ended with "The model or the desktop could not be reached."). The test request finds it out, and a task
+/// that is started anyway says which side refused, in the server's own words, and sends nothing to the desktop.
+#[test]
+fn a_model_that_takes_no_pictures() {
+    let refusal = r#"{"error": {"message": "At most 0 image(s) may be provided in one prompt.", "type": "BadRequestError", "param": null, "code": 400}}"#;
+    let world = World::new("no-pictures", vec![Reply::Status(400, refusal), Reply::Status(200, "{}"), Reply::Status(400, refusal)]);
+    let mut s = world.session("", "com.apple.TextEdit");
+    let url = world.endpoint.url();
+    let told = format!("{} It says: At most 0 image(s) may be provided in one prompt.", words::NO_PICTURES);
+
+    s.form_intent(s.now(), setup::Input::Test(typed(&url, "test-model", "")));
+    assert_eq!((tested(&mut s), s.form().wrong), (told.clone(), true));
+    let asked = world.endpoint.requests();
+    assert_eq!(asked.iter().map(|r| String::from_utf8_lossy(&r.body).contains("image_url")).collect::<Vec<_>>(), [true, false]);
+
+    let mut drafts = Vec::new();
+    s.intent(s.now(), Input::Submit("reply with one word and do nothing else".into()));
+    let end = until(&mut s, &mut drafts, "the end of the task", |v| !v.busy);
+    assert_eq!((end.kind, end.title.as_str(), end.note.as_str()), (Kind::Failed, words::FAILED, told.as_str()));
+    assert!(world.acted().is_empty(), "nothing was sent to the desktop: {:?}", world.acted());
+    // the window was read before the request went out: the desktop side worked
+    assert!(world.tools().iter().any(|t| t == "get_window_state"));
+    assert!(String::from_utf8_lossy(&world.endpoint.requests()[2].body).contains("data:image/jpeg;base64,"));
+}
+
+/// The language voice listens for, chosen in the menu: it goes into the settings file, the file is read again, and
+/// everything else in it is as it was.
+#[test]
+fn the_voice_language_from_the_menu() {
+    let world = World::new("voice-language", vec![]);
+    let mut s = world.session("", "com.apple.calculator");
+    let before = std::fs::read_to_string(world.settings()).unwrap();
+    let settings = s.settings().clone().unwrap();
+    assert_eq!(settings.voice_language, None);
+    let view = s.set_voice_language(s.now(), "zh-CN").unwrap();
+    assert_eq!(view.kind, Kind::Idle, "the window is as ready as before");
+    assert_eq!(s.settings().clone().unwrap(), desksteer::settings::Settings { voice_language: Some("zh-CN".to_string()), ..settings });
+    let after = std::fs::read_to_string(world.settings()).unwrap();
+    let squeezed = |text: &str| text.split_whitespace().collect::<String>();
+    assert_eq!(squeezed(&after.replacen("\"voice_language\": \"zh-CN\",", "", 1)), squeezed(&before), "only the one member was added: {after}");
+    // a file that cannot be used is left as it is, and the sentence says so
+    std::fs::write(world.settings(), "[]").unwrap();
+    assert!(s.set_voice_language(s.now(), "en-US").unwrap_err().contains("was left as it is"));
+    assert_eq!(std::fs::read_to_string(world.settings()).unwrap(), "[]");
+    assert!(world.endpoint.requests().is_empty() && world.tools().is_empty(), "choosing a language sends nothing anywhere");
+}
+
 /// A whole task, from the text the person enters to "Done", through intents and polls only.
 #[test]
 fn a_whole_task_through_the_window() {

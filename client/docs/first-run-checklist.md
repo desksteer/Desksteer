@@ -171,10 +171,12 @@ Do: for the hosted model, paste your key into the Key field (Command-V). For a m
 endpoint" and enter its address (such as `http://127.0.0.1:8000/v1`), its name, and a key if it needs one. Press
 "Test".
 Expect: "Testing.", and within fifteen seconds "Connected." Meanwhile the window can be used as ever. What is
-typed into the Key field shows as dots.
+typed into the Key field shows as dots. The test sends one small request with a small picture in it, because every
+request of a task carries a picture of the window.
 If it says something else, the sentence names what is in the way: the key was not accepted; the address or the
-model name is not known to the server (followed by the server's own words); the address cannot be reached. Nothing
-was saved by the test.
+model name is not known to the server (followed by the server's own words); the address cannot be reached; the
+model does not take pictures (the server refused the request with the picture and answered the same request
+without it: choose a model that takes images). Nothing was saved by the test.
 If Command-V does not paste: report it; type the key by hand to go on.
 Do: press "Save".
 Expect: "Saved. The key is in your keychain." (without a key: "Saved."). The Key field is empty again and says
@@ -254,6 +256,15 @@ Expect: the window says "Working", shows each step in one line, and ends with "D
 the task Calculator stays the active app.
 If it says there is no window to work in: see check 3. If it says the model cannot be reached: the sentence says
 why; check the address on the set-up page and press "Test" there.
+If it stops after "Looking at the window." with "Could not finish": the window was read, so the permissions and
+Cua Driver are in order, and the sentence under it names the side that failed. "The model endpoint answered ..."
+with the server's own words, "This model does not take pictures ..." and "The connection to the model endpoint was
+lost." are the model's side: press "Test" on the set-up page. "Cua Driver stopped answering ..." is the desktop's
+side: report it.
+If it stops at once with "The window is there, but Desksteer could not read what is in it ...": Cua Driver saw the
+window and could not get at its controls, and the sentence ends with Cua Driver's own words. This is what an app
+gives that macOS does not let Desksteer control, or a window on a locked or another screen; the task was tried
+three times before it gave up. "The window is gone." is only said when the window is not there any more.
 If it says that Desksteer does not have the Accessibility or the Screen Recording permission (packaged app only):
 see check 8. If it says "The Cua Driver that comes with Desksteer could not be started.": the app is damaged or
 was changed after it was signed; report it.
@@ -342,19 +353,30 @@ voice until it is fixed.
 
 **26. Saying a task.**
 Do: with Calculator in front and no task running, say "compute twelve times twelve" and stop speaking.
-Expect: the words appear in the field while you speak; a little more than a second after you stop, the field
-empties and the task starts.
+Expect: the words appear in the field while you speak; a little more than a second after you stop they are still
+there, nothing has started, and the line above the field says: Return or "go" sends it. Say it again to replace
+it, "cancel" to drop it. What is heard is never sent by itself: it may not be what you said.
+Do: say "go" and nothing else (or press Return).
+Expect: the field empties and the task starts.
+Do: say a sentence, wait for it to stand in the field, and say another one.
+Expect: while you say the second one it shows in the line above ("Heard: ..."), and then it stands in the field in
+place of the first. Say "cancel": the field empties and nothing starts.
+Do: say a sentence, correct a word of it in the field with the keyboard, and say "go".
+Expect: the corrected text is what the task gets.
+If the words in the field are not what you said, in another language than you spoke: voice listens for the wrong
+language. Choose yours in the small window's menu ("Voice: English", "Voice: 中文（普通话）"), or see check 34.
 Judge the pause: if it cuts you off in the middle of a sentence when you hesitate, the pause is too short; if the
 wait after you finish feels long, it is too long. Note which. It is one number in the program.
 
 **27. Saying an instruction, and "stop".**
-Do: during a task, say a short instruction, for example "use the other button".
-Expect: the task takes it up at its next step, exactly as if typed (check 18).
+Do: during a task, say a short instruction, for example "use the other button", then "go".
+Expect: the instruction waits in the field until "go" (or Return); then the task takes it up at its next step,
+exactly as if typed (check 18).
 Do: during a task, say "stop" and nothing else.
 Expect: the task stops as with the Stop button.
 Do: during a task, say a sentence that contains the word, for example "stop at the third row".
-Expect: that is taken as an instruction; the task does not stop.
-Do: with no task running, say "stop", then "yes".
+Expect: that is taken as an instruction and waits in the field; the task does not stop.
+Do: with no task running and the field empty, say "stop", then "yes", then "go".
 Expect: nothing starts; the field empties.
 
 **28. Answering a question by voice.**
@@ -412,9 +434,13 @@ Expect: the same with the microphone's sentence and line.
 Do: reset both once more and allow both, so that voice works again.
 
 **34. Another language.**
-Do: add `"voice_language": "de-DE"` (or another language you speak) to the settings file, press "Check again" on
-the set-up page, switch voice on and say a sentence in that language.
-Expect: it is recognised in that language. "stop", "approve" and the other fixed words are still the English ones.
+Do: choose "Voice: 中文（普通话）" in the small window's menu, switch voice on and say a sentence in Chinese.
+Expect: the menu item has a check mark, the settings file has `"voice_language": "zh-CN"` and is otherwise as it
+was, and the sentence is recognised in Chinese. The fixed words are 停止, 开始, 取消, 确认 (and the English ones
+still count). Without a choice, voice listens for the language of the system.
+Do: for a language the menu does not have, add `"voice_language": "de-DE"` (or another language you speak) to the
+settings file, press "Check again" on the set-up page, switch voice on and say a sentence in that language.
+Expect: it is recognised in that language. "stop", "go", "approve" and the other fixed words are the English ones.
 If the field says the language is not available, or not on the device: that is the correct answer on a Mac that
 has not downloaded it.
 

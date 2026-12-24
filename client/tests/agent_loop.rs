@@ -514,12 +514,61 @@ fn an_endpoint_error_ends_the_task() {
     let mut drv = common::fake_driver(&log);
     let mut win = desksteer::driver::Win::new(&drv.windows().unwrap()[0], &drv.hidden).unwrap();
     let mut eng = common::engine(&endpoint);
-    let mut kinds = Vec::new();
-    let out = desksteer::agent_loop::run_task(&mut eng, &mut drv, &mut win, &desksteer::policy::policy_for(""), "press 7", None, &mut |kind, _| kinds.push(kind.to_string()), &|| false, None).unwrap();
+    let (mut kinds, mut ended) = (Vec::new(), None);
+    let mut on_event = |kind: &str, data: &desksteer::json::Json| {
+        kinds.push(kind.to_string());
+        if kind == "end" {
+            ended = Some(data.clone());
+        }
+    };
+    let out = desksteer::agent_loop::run_task(&mut eng, &mut drv, &mut win, &desksteer::policy::policy_for(""), "press 7", None, &mut on_event, &|| false, None).unwrap();
     assert_eq!(kinds, ["turn", "command", "reply", "turn", "end"]);
+    // the end event says what went wrong, so that the window can tell the person which side it was
+    let ended = ended.unwrap();
+    assert_eq!((ended.str_at("stop"), ended.str_at("error")), (Some("error"), Some("endpoint HTTP 500: out of memory")));
     assert_eq!((out.stop.as_str(), out.n_turns, out.actions), ("error", 2, 1));
     assert_eq!(out.turns[1].dumps(false), r#"{"turn": 2, "error": "endpoint HTTP 500: out of memory"}"#);
     let _ = std::fs::remove_file(&log);
+}
+
+/// A window that is there and that the Driver cannot read (a browser whose window macOS does not let the app
+/// control answered like this): the read is tried again, and then the task ends saying so, with the Driver's own
+/// sentence. It used to end as "the window is gone", which it was not.
+#[test]
+fn a_window_that_cannot_be_read() {
+    use desksteer::agent_loop::{run_task, READS};
+    let run = |test: &str, unreadable: usize, replies: Vec<common::Reply>| {
+        let log = common::log_file(test);
+        let endpoint = common::Endpoint::serve(replies);
+        let cmd = format!("{} --unreadable {unreadable}", common::fake_driver_cmd(&log));
+        let mut drv = desksteer::driver::Driver::with_hidden(Some(&cmd), common::machine()).unwrap();
+        let mut win = desksteer::driver::Win::new(&drv.windows().unwrap()[0], &drv.hidden).unwrap();
+        let mut eng = common::engine(&endpoint);
+        let (mut kinds, mut ended) = (Vec::new(), None);
+        let mut on_event = |kind: &str, data: &desksteer::json::Json| {
+            kinds.push(kind.to_string());
+            if kind == "end" {
+                ended = Some(data.clone());
+            }
+        };
+        let out = run_task(&mut eng, &mut drv, &mut win, &desksteer::policy::policy_for(""), "press 7", None, &mut on_event, &|| false, None).unwrap();
+        let reads = common::calls(&log).iter().filter(|c| c.str_at("tool") == Some("get_window_state")).count();
+        let _ = std::fs::remove_file(&log);
+        (out, kinds, ended.unwrap(), reads, endpoint.requests().len())
+    };
+    // never readable: as many reads as there are tries, nothing is sent to the model or to the desktop
+    let (out, kinds, ended, reads, requests) = run("unreadable", 99, vec![]);
+    assert_eq!((out.stop.as_str(), out.n_turns, out.actions), ("unreadable", 0, 0));
+    assert_eq!((kinds, reads, requests), (vec!["end".to_string()], READS, 0));
+    let said = ended.str_at("error").unwrap();
+    assert!(said.starts_with("ax_window_unresolved: window_id 77 exists") && !said.contains("Calculator"), "{said}");
+    // and the window's sentence is the one for this, not the one for a window that is gone
+    let shown = desksteer::panel::words::failed(ended.str_at("stop").unwrap(), ended.str_at("error"));
+    assert!(shown.starts_with("The window is there, but Desksteer could not read what is in it") && shown.contains("Cua Driver says: ax_window_unresolved"), "{shown}");
+    // readable at the second try (an app that was just brought forward): the task goes on as if nothing had been
+    let (out, kinds, ended, reads, requests) = run("unreadable-once", 1, vec![common::sse_reply("done \"nothing to do\"\n", 5)]);
+    assert_eq!((out.stop.as_str(), out.n_turns, requests), ("done", 1, 1), "{kinds:?}");
+    assert!(reads >= 2 && ended.get("error").is_none());
 }
 
 /// The check after every turn: a window of another app, or the task window gone or showing another title, ends the

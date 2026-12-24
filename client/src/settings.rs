@@ -362,6 +362,33 @@ pub fn save(path: Option<&Path>, endpoint: &str, model: &str, limits: Limits) ->
     std::fs::write(path, text).map_err(|_| words::not_written(&name))
 }
 
+/// Write `voice_language` to the settings file, for the small window's menu, and touch nothing else in it
+/// ([`with_values`]). The folder and the file are made when they are missing: a file with this one member, which
+/// names no model yet. A file that is there and cannot be used is not written to.
+pub fn save_voice_language(path: Option<&Path>, language: &str) -> Result<(), String> {
+    let path = path.ok_or(words::NO_HOME)?;
+    let name = shown(path);
+    let (text, before) = match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let before = parse(&text).map_err(|why| words::left_as_it_is(&name, &why))?;
+            (with_values(&text, &[("voice_language", language)]).ok_or_else(|| words::left_as_it_is(&name, words::NOT_AN_OBJECT))?, Some(before))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (format!("{{\n  \"voice_language\": {}\n}}\n", Json::from(language).dumps(false)), None),
+        Err(_) => return Err(words::left_as_it_is(&name, words::NOT_READABLE)),
+    };
+    // what is about to be written is read once more: the settings as they were, with this language, or nothing
+    let wanted = before.map(|settings| Settings { voice_language: Some(language.to_string()), ..settings });
+    match (parse(&text), wanted) {
+        (Ok(after), Some(wanted)) if after == wanted => {}
+        (Ok(after), None) if after.voice_language.as_deref() == Some(language) => {}
+        _ => return Err(words::not_written(&name)),
+    }
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|_| words::not_written(&name))?;
+    }
+    std::fs::write(path, text).map_err(|_| words::not_written(&name))
+}
+
 impl Settings {
     /// The key the settings name (`None`: they name none). It is read when a task starts and kept nowhere.
     pub fn api_key(&self) -> Result<Option<String>, &'static str> {
@@ -556,6 +583,40 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         assert_eq!(save(Some(&folder), "http://127.0.0.1:8000/v1", "m", Limits::Standard), Err(format!("{} was left as it is: {}. Correct or remove the file, then press Save again.", shown(&folder), words::NOT_READABLE)));
         assert!(folder.is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The language voice listens for, as the menu writes it: this one member, and nothing else in the file changes.
+    #[test]
+    fn saving_the_voice_language() {
+        let dir = std::env::temp_dir().join(format!("desksteer-test-settings-voice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("a folder").join("settings.json");
+        assert_eq!(save_voice_language(None, "zh-CN"), Err(words::NO_HOME.to_string()));
+        // no file yet: one with this member; it names no model, which the window says as before
+        assert_eq!(save_voice_language(Some(&file), "zh-CN"), Ok(()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\n  \"voice_language\": \"zh-CN\"\n}\n");
+        assert_eq!(load(Some(&file)).unwrap(), Settings { voice_language: Some("zh-CN".into()), ..parse("{}").unwrap() });
+        // the member is there: its value changes, in place
+        assert_eq!(save_voice_language(Some(&file), "en-US"), Ok(()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\n  \"voice_language\": \"en-US\"\n}\n");
+        // a file a person wrote, without the member: it is added, and every other character stays
+        let written = "{ \"endpoint\": \"http://127.0.0.1:8000/v1\",   \"model\": \"m\", \"limits\": \"relaxed\", \"speed\": \"fast\",\n \"api_key_file\": \"~/k\" }\n";
+        std::fs::write(&file, written).unwrap();
+        let before = parse(written).unwrap();
+        assert_eq!(save_voice_language(Some(&file), "zh-CN"), Ok(()));
+        let after = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(after, written.replacen("{ ", "{ \"voice_language\": \"zh-CN\", ", 1));
+        assert_eq!(parse(&after).unwrap(), Settings { voice_language: Some("zh-CN".into()), ..before });
+        // a file that cannot be used is left as it is, and so is one that would not hold the language afterwards
+        for unusable in ["[]", "{\"model\": 3}", "", "{\"voice_language\": \"en-US\", \"voice_language\": 4}"] {
+            std::fs::write(&file, unusable).unwrap();
+            assert!(save_voice_language(Some(&file), "zh-CN").is_err(), "{unusable:?}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), unusable);
+        }
+        std::fs::write(&file, "{}").unwrap();
+        assert!(save_voice_language(Some(&file), "not a tag!").is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
