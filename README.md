@@ -9,6 +9,7 @@ An open-source real-time computer-use client for open models: you give a task, a
 - Reads one application window (screenshot plus accessibility elements) through [Cua Driver](https://github.com/trycua/cua) (MIT). The Rust client uses the copy inside its own app when the app was built with one ([`client/scripts/bundle-release.sh`](client/scripts/bundle-release.sh)), else the one you installed; the prototype uses the one you installed.
 - Sends that to an OpenAI-compatible chat endpoint that accepts images and streams its reply: your own server, a private deployment, or a hosted API. So far it has been run against a vLLM server only.
 - Executes each command line as it streams in: `click`, `double`, `type`, `press`, `scroll`, `wait`, `done`, and `fail` (the model says it cannot complete the task: the task ends as not completed, with the reason it gave).
+- Does a request that is exactly one command without asking the model (the window of the Rust client; in the source, not yet in the 0.0.3 build): "scroll down", "press cmd+c", `type "hello"`, and the same in Chinese ([`client/src/instant.rs`](client/src/instant.rs) has the list). The command goes through the same refusals and questions as a command of the model. Anything else goes to the model.
 - Refuses, in the client, what the model should not do. See [Safety](#safety).
 
 Four things the loop does beyond "screenshot in, click out":
