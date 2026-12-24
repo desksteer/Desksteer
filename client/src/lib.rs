@@ -13,7 +13,8 @@
 //! without a window; [`session`] joins it to the loop on a worker thread; [`settings`] reads the app's settings file
 //! and writes the two members the set-up page sets; [`setup`] is the logic of that page's "Model" form; [`keys`] is
 //! where a key is kept and which one a request is sent with; [`screen`] is the arithmetic of places on the screen;
-//! [`voice`] is what speech becomes, without a microphone. The window itself is the `desksteer-app` binary, built only
+//! [`voice`] is what speech becomes, without a microphone; [`instant`] is the short list of requests that are one command
+//! and need no model. The window itself is the `desksteer-app` binary, built only
 //! with the `app` feature.
 
 pub mod agent_loop;
@@ -22,6 +23,7 @@ pub mod compare;
 pub mod driver;
 pub mod engine;
 pub mod grammar;
+pub mod instant;
 pub mod json;
 pub mod keys;
 pub mod panel;

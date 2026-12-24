@@ -253,6 +253,23 @@ fn a_whole_task_through_the_window() {
     assert_eq!((view.kind, s.deadline()), (Kind::Idle, None));
 }
 
+/// A request that says exactly one command is done without the model: the endpoint is never asked, and the window
+/// says "Done" as for any task.
+#[test]
+fn a_request_that_is_one_command_is_not_sent_to_the_model() {
+    let world = World::new("instant", Vec::new());
+    let mut s = world.session("", "com.apple.calculator");
+    let mut drafts = Vec::new();
+    let at = s.now();
+    let view = s.intent(at, Input::Submit("Scroll down a little.".into()));
+    assert_eq!((view.kind, view.busy), (Kind::Working, true));
+    let done = until(&mut s, &mut drafts, "the end of the instant task", |v| v.kind == Kind::Done);
+    assert_eq!((done.title.as_str(), done.note.as_str(), done.busy), (words::DONE, words::FINISHED, false));
+    assert_eq!(world.acted(), ["scroll"]);
+    assert_eq!(world.endpoint.requests().len(), 0, "the model was asked for a request that is one command");
+
+}
+
 /// A password is the person's to enter: the window asks, points at the field, and Continue lets the task go on.
 /// The text is never typed for them.
 #[test]
@@ -401,7 +418,7 @@ fn stop_during_a_question() {
     drop(s);
     let world = World::new("stop-then-go", vec![slow("click #af\n", 60), sse_reply("done\n", 9), sse_reply("click #ag\n", 9), sse_reply("done \"again\"\n", 9)]);
     let mut s = world.session("", "com.apple.calculator");
-    s.intent(s.now(), Input::Submit("press 7".into()));
+    s.intent(s.now(), Input::Submit("press the 7 button".into()));
     until(&mut s, &mut drafts, "the first turn", |v| v.note == words::LOOKING);
     // Esc twice, in the window: the same stop
     s.intent(s.now(), Input::Esc { field_has_text: false });
@@ -410,7 +427,7 @@ fn stop_during_a_question() {
     until(&mut s, &mut drafts, "the stop", |v| v.kind == Kind::Stopped);
     assert!(world.acted().is_empty(), "the reply was cut before its command: {:?}", world.acted());
     let asked = world.endpoint.requests().len();
-    s.intent(s.now(), Input::Submit("press 8".into()));
+    s.intent(s.now(), Input::Submit("press the 8 button".into()));
     let done = until(&mut s, &mut drafts, "the second task", |v| v.kind == Kind::Done);
     assert!(world.endpoint.requests().len() > asked && !done.busy);
 }
@@ -422,7 +439,7 @@ fn an_instruction_during_a_task() {
     let world = World::new("said", vec![slow("click #af\n", 80), sse_reply("click #ag\n", 9), sse_reply("done \"5\"\n", 9)]);
     let mut s = world.session("", "com.apple.calculator");
     let mut drafts = Vec::new();
-    s.intent(s.now(), Input::Submit("press 7".into()));
+    s.intent(s.now(), Input::Submit("press the 7 button".into()));
     until(&mut s, &mut drafts, "the first turn", |v| v.note == words::LOOKING);
     let view = s.intent(s.now(), Input::Submit("  now press 8 as well ".into()));
     assert_eq!((view.waiting, view.kind, view.placeholder), (1, Kind::Working, words::ADD));
@@ -442,7 +459,7 @@ fn an_instruction_during_a_task() {
     drop(s);
     let world = World::new("said-late", vec![slow("done \"first\"\n", 80), sse_reply("done \"second\"\n", 9)]);
     let mut s = world.session("", "com.apple.calculator");
-    s.intent(s.now(), Input::Submit("press 7".into()));
+    s.intent(s.now(), Input::Submit("press the 7 button".into()));
     until(&mut s, &mut drafts, "the first turn", |v| v.note == words::LOOKING);
     s.intent(s.now(), Input::Submit("then press 8".into()));
     let done = until(&mut s, &mut drafts, "the end of the first task", |v| v.kind == Kind::Done);
@@ -462,7 +479,7 @@ fn a_hold_from_activity() {
     let mut s = world.session("", "com.apple.calculator");
     s.tells_input_apart(true);
     let mut drafts = Vec::new();
-    s.intent(s.now(), Input::Submit("press 7".into()));
+    s.intent(s.now(), Input::Submit("press the 7 button".into()));
     until(&mut s, &mut drafts, "the first turn", |v| v.note == words::LOOKING);
     let moved = s.now();
     let view = s.intent(moved, Input::Activity);
@@ -715,7 +732,7 @@ fn the_apps_own_permissions() {
     assert!(!world.log.exists());
 
     // a task without them is not started: the window names Desksteer and the set-up page, and the text is kept
-    s.intent(s.now(), Input::Submit("press 7".into()));
+    s.intent(s.now(), Input::Submit("press the 7 button".into()));
     let view = until(&mut s, &mut drafts, "the refusal", |v| !v.busy);
     assert_eq!((view.kind, view.note.as_str()), (Kind::Setup, "Desksteer does not have the Accessibility permission yet. Allow it on the set-up page."));
     *may.lock().unwrap() = (Some(true), Some(false));

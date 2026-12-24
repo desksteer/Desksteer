@@ -123,6 +123,11 @@ fn reject(why: impl Into<String>) -> Option<Parsed> {
     Some(Parsed::Reject(why.into()))
 }
 
+/// Whether the command language has a name for this key or modifier (lower case): "enter", "cmd", "pagedown".
+pub fn is_key(name: &str) -> bool {
+    key_name(name).is_some()
+}
+
 /// Key names the model may write (lower case) and the names the policy works with.
 fn key_name(k: &str) -> Option<&'static str> {
     Some(match k {

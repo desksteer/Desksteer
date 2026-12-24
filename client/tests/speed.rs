@@ -36,3 +36,30 @@ fn the_loops_own_time() {
     println!("task {:.0} | first action {:.0}", median(&mut wall), median(&mut first));
     println!("per turn: read {:.0} | first token {:.0} | reply with its actions {:.0} | between turns {:.0}", median(&mut read), median(&mut token), median(&mut reply), median(&mut between));
 }
+
+/// The same clock for a request that is one command ([`desksteer::instant`]): one read, the command, no request.
+#[test]
+#[ignore]
+fn an_instant_commands_own_time() {
+    use desksteer::agent_loop::{run_task_with, Hooks};
+    const RUNS: usize = 20;
+    let policy = desksteer::policy::policy_for("com.apple.calculator");
+    let line = desksteer::instant::line("scroll down", &policy).unwrap();
+    let (mut wall, mut first) = (Vec::new(), Vec::new());
+    for _ in 0..RUNS {
+        let log = common::log_file("speed-instant");
+        let endpoint = common::Endpoint::serve(Vec::new());
+        let mut drv = common::fake_driver(&log);
+        let mut win = common::window_of(&mut drv, None);
+        let mut eng = common::engine(&endpoint);
+        let hooks = Hooks { instant: Some(line.clone()), ..Hooks::default() };
+        let r = run_task_with(&mut eng, &mut drv, &mut win, &policy, "scroll down", None, &mut |_, _| {}, &|| false, None, hooks).unwrap();
+        drv.close();
+        let _ = std::fs::remove_file(&log);
+        assert_eq!((r.stop.as_str(), r.n_turns, endpoint.requests().len()), ("done", 1, 0));
+        wall.push(r.wall_ms);
+        first.push(r.first_action_ms.unwrap());
+    }
+    println!("runs {RUNS}, instant \"scroll down\" (1 turn, no request), medians in ms");
+    println!("task {:.1} | first action {:.1}", median(&mut wall), median(&mut first));
+}
