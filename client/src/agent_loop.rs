@@ -79,6 +79,8 @@ pub struct TaskResult {
     pub held_ms: Option<f64>,
     /// the time spent in the pauses of `pace_ms` (`None`: there was no pause); not in `wall_ms`
     pub paced_ms: Option<f64>,
+    /// the task was one command the client wrote itself ([`Hooks::instant`]): no request was sent
+    pub instant: bool,
 }
 
 /// What a window on the desktop adds to a run. `Hooks::default()` changes nothing.
@@ -96,6 +98,12 @@ pub struct Hooks<'a> {
     /// A pause after every action that was sent, in ms. Like a hold it is off the task's clock: it counts neither
     /// against the time limit nor in the time to the first action ("paced_ms").
     pub pace_ms: u64,
+    /// A command line the client wrote itself, for a request that says exactly one command ([`crate::instant`]).
+    /// The first turn is this line instead of a reply: the window is read, the line goes the way a line of the
+    /// model goes (the policy, the steps that are the user's, a hold, stop), no request is sent, and the task ends
+    /// after it. It ends as "done" when the command was sent and as "refused" when nothing was; the end event and
+    /// the result say that it was an instant one.
+    pub instant: Option<String>,
 }
 
 /// The user's answer to a need.
@@ -1062,6 +1070,9 @@ pub fn run_task_with(
     // what went wrong when the task ends on an error: for the end event, so that the person can be told which side it was
     let mut broke: Option<String> = None;
     let mut n = 0;
+    // the task is one command of the client's own: its only turn sends no request
+    let mut instant = hooks.instant.take();
+    let was_instant = instant.is_some();
     // a task that is held again and again ends by the stop flag or the time limit only
     while n - task.free < TURNS {
         n += 1;
@@ -1158,13 +1169,26 @@ pub fn run_task_with(
             hold: hooks.hold,
             pace_ms: hooks.pace_ms,
         };
-        // a need ends the reading of this reply, and so does a hold
-        let mut on_line = |line: &str, ms: &dyn Fn() -> f64| turn.on_line(line, ms).map(|counted| if turn.cut() { Line::Cut } else { Line::from(counted) });
-        let asked = ask(eng, &body, PER_TURN, &mut on_line).and_then(|mut rec| {
-            if turn.tc.is_some() && turn.task.done.is_none() && turn.task.fail.is_none() && !turn.cut() {
-                let end_ms = rec.num_at("end_ms").unwrap_or(0.0);
-                turn.flush_tc(&|| end_ms)?;
+        let asked = match instant.take() {
+            // the client's own line: it is handled where a line of the model is, and nothing is asked
+            Some(line) => {
+                let t = Instant::now();
+                let ms = move || round1(t.elapsed().as_secs_f64() * 1000.0);
+                turn.on_line(&line, &ms).map(|_| Json::obj([("raw", Json::from(line.as_str())), ("instant", Json::Bool(true)), ("end_ms", Json::from(ms()))]))
             }
+            None => {
+                // a need ends the reading of this reply, and so does a hold
+                let mut on_line = |line: &str, ms: &dyn Fn() -> f64| turn.on_line(line, ms).map(|counted| if turn.cut() { Line::Cut } else { Line::from(counted) });
+                ask(eng, &body, PER_TURN, &mut on_line).and_then(|rec| {
+                    if turn.tc.is_some() && turn.task.done.is_none() && turn.task.fail.is_none() && !turn.cut() {
+                        let end_ms = rec.num_at("end_ms").unwrap_or(0.0);
+                        turn.flush_tc(&|| end_ms)?;
+                    }
+                    Ok(rec)
+                })
+            }
+        };
+        let asked = asked.and_then(|mut rec| {
             if turn.hide_raw {
                 rec.set("raw", Json::from(HIDDEN)); // the reply holds what the model wanted to enter: it is not kept
             }
@@ -1199,6 +1223,11 @@ pub fn run_task_with(
         }
         turns.push(rec);
         on_event("reply", &reply);
+        if was_instant {
+            // the request was this one command: sent, it is done; not sent (refused, or the user said no), nothing is
+            stop = if should_stop() || task.quit { "stopped" } else if task.actions > 0 { "done" } else { "refused" }.into();
+            break;
+        }
         if task.done.is_some() || task.fail.is_some() {
             stop = if task.fail.is_none() { "done" } else { "fail" }.into();
             break;
@@ -1227,6 +1256,9 @@ pub fn run_task_with(
         ("first_action_ms", Json::from(task.first)),
         ("wall_ms", Json::from(wall_ms)),
     ]);
+    if was_instant {
+        end.set("instant", Json::Bool(true)); // only for a task that was one command of the client's own
+    }
     if let Some(broke) = &broke {
         end.set("error", Json::from(broke.as_str())); // only when the task ended on an error
     }
@@ -1253,6 +1285,7 @@ pub fn run_task_with(
         waited_ms: task.waited,
         held_ms: task.held,
         paced_ms: task.paced,
+        instant: was_instant,
     })
 }
 

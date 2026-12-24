@@ -349,6 +349,7 @@ pub mod words {
     pub fn failed(stop: &str, error: Option<&str>) -> String {
         match stop.split(':').next().unwrap_or("") {
             "turns" => "The task was not finished within its turns.".to_string(),
+            "refused" => "Nothing was sent.".to_string(),
             "time" => "The task was not finished within its time.".to_string(),
             "error" => super::broke(error.or_else(|| stop.split_once(':').map(|(_, why)| why)).unwrap_or("").trim()),
             "window_gone" => "The window is gone.".to_string(),

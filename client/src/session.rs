@@ -37,6 +37,7 @@ use crate::agent_loop::{run_task_with, Answer, Hooks, Need};
 use crate::cli::{bundle_of, front};
 use crate::driver::{driver_here, machine_ids, Driver, Found, Kind, Win};
 use crate::engine::{self, Engine};
+use crate::instant;
 use crate::json::{first_truthy, py_eq, Json};
 use crate::keys::{account_of, kept_key, key_for, KeyStore, NoKey, NoKeys};
 use crate::panel::{self, words, Effect, Input, Ms, Panel};
@@ -782,7 +783,9 @@ fn task(env: &Env, desk: &mut Desk, instruction: &str, pace_ms: u64, shared: &Sh
             Err(_) => break Answer::Stop, // stopped, or the window is gone
         }
     };
-    let hooks = Hooks { hold: Some(&hold), inbox: Some(&mut inbox), pace_ms };
+    // a request that says exactly one command is not sent to the model: the loop gets the command itself
+    let instant = instant::line(instruction, &policy);
+    let hooks = Hooks { hold: Some(&hold), inbox: Some(&mut inbox), pace_ms, instant };
     if let Err(why) = run_task_with(&mut eng, d, &mut win, &policy, instruction, None, &mut on_event, &should_stop, Some(&mut on_need), hooks) {
         // the conversation with the Driver broke: the next task starts a new one
         emit("end", &Json::obj([("stop", Json::from(format!("error: {why}")))]));
