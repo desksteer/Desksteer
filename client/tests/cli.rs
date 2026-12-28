@@ -461,7 +461,7 @@ fn doctor_shows_the_drivers_answers_in_shape() {
     // the read that follows at once: nothing changed, and the Driver says where the cursor is
     assert_eq!(
         part("since"),
-        r#"{"keys": ["since_status", "tree_diff", "focused_element"], "since_status": "no_change", "focused_element": "[3] AXTextField \"Passcode\"", "focused": {"index": 3, "role": "AXTextField", "password": true}, "tree_diff": "no change since s1; focused element is [3] AXTextField \"Passcode\""}"#
+        r#"{"keys": ["since_status", "tree_diff", "focused_element", "snapshot_id"], "since_status": "no_change", "focused_element": "[3] AXTextField \"Passcode\"", "focused": {"index": 3, "role": "AXTextField", "password": true}, "tree_diff": "no change since s1; focused element is [3] AXTextField \"Passcode\""}"#
     );
     // four calls, none of which acts on a window or brings one to the front; both reads are without a picture
     let sent = common::calls(&log);
@@ -480,7 +480,7 @@ fn doctor_shows_the_drivers_answers_in_shape() {
     let report = desksteer::cli::doctor(&mut drv, 7001).unwrap();
     drv.close();
     assert_eq!(report.get("windows").unwrap().get("front").unwrap().str_at("app"), Some("Notes"));
-    assert_eq!(report.get("since").unwrap().dumps(false), r#"{"keys": ["since_status", "tree_diff"], "since_status": "diff", "focused_element": null, "focused": null, "tree_diff": ""}"#);
+    assert_eq!(report.get("since").unwrap().dumps(false), r#"{"keys": ["since_status", "tree_diff", "snapshot_id"], "since_status": "diff", "focused_element": null, "focused": null, "tree_diff": ""}"#);
     // nothing of what the window's password fields hold, in a report that names the fields' keys
     let all = report.dumps(false);
     assert!(all.contains("\"value\"") && !all.contains(&common::password()) && !common::secret().iter().any(|s| all.contains(s.as_str())));

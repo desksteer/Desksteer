@@ -20,6 +20,12 @@
 //! app and without the app's own limits. The window says so for as long as it holds (the panel's `mark`), and the
 //! `start` event names the limits the task runs under.
 //!
+//! With `"voice_start": "early"` the shell hands on what [`crate::voice`] finds in words that are still being said, and
+//! only while no task runs: [`Session::ready`] starts what a task needs, [`Session::early`] takes a step that can be
+//! taken back, [`Session::ahead`] asks the model about words that wait for the person's yes. The worker keeps that
+//! reply; the task that is started with the same words, in the same window, begins with it
+//! ([`crate::agent_loop::Hooks::ahead`]), and any other task drops it.
+//!
 //! The set-up page is served from here as well: its "Model" form ([`crate::setup`], through [`Session::form`] and
 //! [`Session::form_intent`]) and its lines about permissions ([`Session::setup`]). Whose the two permissions of the
 //! desktop are depends on the Driver that is used ([`crate::driver::Kind`]): with the Driver inside the app they
@@ -27,26 +33,30 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::agent_loop::{run_task_with, Answer, Hooks, Need};
+use crate::agent_loop::{execute, read_ahead, run_task_with, Ahead, Answer, Hooks, Need};
 use crate::cli::{bundle_of, front};
+use crate::early::{squeeze, Step};
 use crate::driver::{driver_here, machine_ids, Driver, Found, Kind, Win};
 use crate::engine::{self, Engine};
+use crate::grammar::{self, Parsed};
 use crate::instant;
 use crate::json::{first_truthy, py_eq, Json};
 use crate::keys::{account_of, kept_key, key_for, KeyStore, NoKey, NoKeys};
 use crate::panel::{self, words, Effect, Input, Ms, Panel};
-use crate::policy::{self, Limits};
+use crate::policy::{self, Limits, Policy};
 use crate::settings::{self, Settings};
 use crate::setup::{self, Fill, Form, FormView, Start};
 
 /// While a task runs, the loop's events are collected at least this often.
 pub const POLL_MS: Ms = 30;
+/// A reply that was asked for ahead is used for this long, and so is an engine that was made ready.
+pub const KEPT_FOR: Duration = Duration::from_secs(20);
 /// How often a wait for the person's answer looks at the stop flag.
 const ANSWER_POLL: Duration = Duration::from_millis(50);
 
@@ -202,6 +212,21 @@ pub fn pick_window(windows: &[Json], own_pid: i64) -> Option<&Json> {
     found.into_iter().filter(|w| z(w).is_some()).max_by_key(z)
 }
 
+/// The window that "switch to `name`" means: of the ordinary windows on the screen that belong to an app of this name,
+/// the one that is nearest the front. Capitals and spaces do not count ("text edit" is TextEdit). The window list has
+/// an app's name in the system's language; people also say the other one, which is the last part of the app's bundle id
+/// ("calculator" of com.apple.calculator): `bundle_of` gives the id for a process.
+pub fn window_of<'a>(windows: &'a [Json], own_pid: i64, name: &str, bundle_of: &dyn Fn(i64) -> String) -> Option<&'a Json> {
+    let name = squeeze(name);
+    let named = |w: &&Json| {
+        let bundle = || w.get("pid").and_then(Json::as_i64).map(bundle_of).unwrap_or_default();
+        !name.is_empty() && (w.str_at("app_name").is_some_and(|app| squeeze(app) == name) || bundle().rsplit('.').next().is_some_and(|last| squeeze(last) == name))
+    };
+    let of_app: Vec<Json> = windows.iter().filter(named).cloned().collect();
+    let id = pick_window(&of_app, own_pid)?.get("window_id").cloned();
+    windows.iter().find(|w| w.get("window_id") == id.as_ref())
+}
+
 /// What the app itself is allowed, as far as the shell knows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Allowed {
@@ -270,6 +295,12 @@ pub fn granted(answer: &Json, word: &str) -> Option<bool> {
 enum Job {
     Task { instruction: String, pace_ms: u64 },
     Permissions,
+    /// the person began to speak: make ready what a task needs
+    Ready,
+    /// a step that can be taken back, while the person is still speaking
+    Early { n: u64, step: Step },
+    /// ask the model about words that wait for a yes, unless `number` is no longer the one that is wanted
+    Ahead { number: u64, instruction: String },
     Quit,
 }
 
@@ -286,6 +317,8 @@ struct Shared {
     hold: AtomicBool,
     /// instructions given during the task, until it takes them
     inbox: Mutex<VecDeque<String>>,
+    /// the number of the words that wait for a yes: a reply to any others is not wanted any more
+    ahead: AtomicU64,
 }
 
 /// Why a task was not started.
@@ -309,10 +342,27 @@ struct Refusal {
 struct Desk {
     drv: Option<Driver>,
     may: Own,
+    /// the engine that was made ready, and when
+    engine: Option<(Engine, Instant)>,
+    /// the first reply for a task that may be started
+    ahead: Option<Asked>,
+}
+
+/// A first reply that was asked for ahead, and what it was asked about.
+struct Asked {
+    /// the number of the words, as [`Shared::ahead`] had it
+    number: u64,
+    instruction: String,
+    at: Instant,
+    limits: Limits,
+    bundle: String,
+    win: Win,
+    reply: Ahead,
 }
 
 impl Desk {
     fn close(&mut self) {
+        self.ahead = None; // it was read through this Driver
         if let Some(mut drv) = self.drv.take() {
             drv.close();
         }
@@ -332,6 +382,10 @@ pub struct Session {
     /// the latest time the panel was given: its time never runs backwards
     last: Ms,
     draft: Option<String>,
+    /// the words the model was asked about ahead
+    ahead: Option<String>,
+    /// what became of early steps, until the shell takes it
+    steps: Vec<(u64, bool)>,
     settings: Result<Settings, String>,
     /// what the last task that was asked for found wrong with the settings
     told: Option<String>,
@@ -382,6 +436,8 @@ impl Session {
             epoch,
             last: 0,
             draft: None,
+            ahead: None,
+            steps: Vec::new(),
             settings,
             told: None,
             form: Form::new(),
@@ -429,6 +485,46 @@ impl Session {
     pub fn set_voice_language(&mut self, at: Ms, language: &str) -> Result<View, String> {
         settings::save_voice_language(self.env.settings.as_deref(), language)?;
         Ok(self.reload(at))
+    }
+
+    /// Whether voice begins while the person speaks, chosen in the small window's menu: like the language.
+    pub fn set_voice_early(&mut self, at: Ms, early: bool) -> Result<View, String> {
+        settings::save_voice_early(self.env.settings.as_deref(), early)?;
+        Ok(self.reload(at))
+    }
+
+    /// The person began to say something that may be a task: the Driver is started and the endpoint is reached now.
+    /// Nothing is read and nothing is sent. What is in the way is said when a task is asked for, not here.
+    pub fn ready(&mut self) {
+        if !self.panel.busy() {
+            let _ = self.jobs.send(Job::Ready);
+        }
+    }
+
+    /// Take a step that can be taken back, while the person is still speaking. What became of it comes with a later
+    /// `poll`: [`Session::steps`].
+    pub fn early(&mut self, n: u64, step: Step) {
+        if !self.panel.busy() && self.jobs.send(Job::Early { n, step }).is_ok() {
+            self.asked += 1;
+        } else {
+            self.steps.push((n, false));
+        }
+    }
+
+    /// The early steps that have reported back since this was last called: the number, and whether it was taken.
+    pub fn steps(&mut self) -> Vec<(u64, bool)> {
+        std::mem::take(&mut self.steps)
+    }
+
+    /// These words wait for the person's yes (`None`: they were dropped): the window in front is read and the model is
+    /// asked about them. What it says is kept for the task that is started with these words; nothing is carried out.
+    pub fn ahead(&mut self, instruction: Option<String>) {
+        let instruction = instruction.map(|text| text.trim().to_string()).filter(|text| !text.is_empty() && !self.panel.busy());
+        let number = self.shared.ahead.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some(instruction) = &instruction {
+            let _ = self.jobs.send(Job::Ahead { number, instruction: instruction.clone() });
+        }
+        self.ahead = instruction;
     }
 
     fn read_settings(&mut self, at: Ms) {
@@ -589,6 +685,11 @@ impl Session {
                     };
                     self.driver_may = (may("accessibility"), may("screen_recording"));
                 }
+                "early" => {
+                    self.asked = self.asked.saturating_sub(1);
+                    let n = event.data.get("n").and_then(Json::as_i64).unwrap_or(0) as u64;
+                    self.steps.push((n, event.data.get("ok") == Some(&Json::Bool(true))));
+                }
                 "tested" => {
                     self.asked = self.asked.saturating_sub(1);
                     let result = if event.data.get("ok") == Some(&Json::Bool(true)) { Ok(()) } else { Err(text("said")) };
@@ -654,6 +755,9 @@ impl Session {
         self.shared.stop.store(false, Ordering::SeqCst);
         self.shared.inbox.lock().unwrap().clear();
         self.target = None;
+        if self.ahead.take().is_some_and(|words| words != instruction.trim()) {
+            self.shared.ahead.fetch_add(1, Ordering::SeqCst); // the task is another one: that reply is not wanted
+        }
         let _ = self.jobs.send(Job::Task { instruction, pace_ms: self.panel.pace_ms() });
     }
 }
@@ -662,6 +766,7 @@ impl Drop for Session {
     /// Stop the task, let the worker close the Driver, and wait for it.
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
+        self.shared.ahead.fetch_add(1, Ordering::SeqCst);
         let _ = self.jobs.send(Job::Quit);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -689,6 +794,23 @@ fn work(env: &Env, jobs: &Receiver<Job>, events: &Sender<Event>, answers: &Recei
                 let answer = driver(env, &mut desk).ok().and_then(|d| d.call("check_permissions", Json::empty()).ok()).map(|(answer, _, _)| answer).unwrap_or(Json::Null);
                 let may = |word: &str| granted(&answer, word).map_or(Json::Null, Json::Bool);
                 emit("permissions", &Json::obj([("accessibility", may("accessib")), ("screen_recording", may("screen"))]));
+            }
+            Job::Ready => {
+                // whatever is in the way here is found again, and said, when a task is asked for
+                if let Ok(settings) = settings::load(env.settings.as_deref()) {
+                    let engine = engine(env, &mut desk, &settings);
+                    desk.engine = engine.ok().map(|eng| (eng, Instant::now()));
+                    let _ = own_permissions(env, &mut desk).map(|()| driver(env, &mut desk).is_ok());
+                }
+            }
+            Job::Early { n, step } => {
+                desk.ahead = None; // the window is about to be another one, or to look different
+                let ok = early(env, &mut desk, &step).unwrap_or(false);
+                emit("early", &Json::obj([("n", Json::Int(n as i64)), ("ok", Json::Bool(ok))]));
+            }
+            Job::Ahead { number, instruction } => {
+                let wanted = || shared.ahead.load(Ordering::SeqCst) == number;
+                desk.ahead = if wanted() { ahead(env, &mut desk, number, &instruction, &wanted) } else { None };
             }
             Job::Task { instruction, pace_ms } => {
                 if let Err(no) = task(env, &mut desk, &instruction, pace_ms, shared, answers, &mut emit) {
@@ -730,38 +852,122 @@ fn own_permissions(env: &Env, desk: &mut Desk) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// One task from its instruction to its "end" event. `Err`: it was not started, and nothing was sent to the desktop.
-fn task(env: &Env, desk: &mut Desk, instruction: &str, pace_ms: u64, shared: &Shared, answers: &Receiver<Answer>, emit: &mut dyn FnMut(&str, &Json)) -> Result<(), Refusal> {
-    let setup = |text: String| Refusal { text, why: Why::Settings };
-    let plain = |text: &str| Refusal { text: text.to_string(), why: Why::Other };
-    let file = env.settings.as_deref().map(settings::shown).unwrap_or_default();
-    // the settings first: an endpoint that is down is reported before anything touches the desktop
-    let settings = settings::load(env.settings.as_deref()).map_err(setup)?;
-    let model = settings.model.clone().or_else(|| env.set("DESKSTEER_MODEL")).ok_or_else(|| setup(words::no_settings(&file)))?;
-    let endpoint = env.endpoint(&settings);
-    let key = key_for(&settings, env.set("DESKSTEER_API_KEY").as_deref(), &endpoint, &*env.keys).map_err(|why| setup(env.no_key(why)))?;
-    let connected = engine::extra_body().and_then(|extra| Engine::connect(&endpoint, &model, key.as_deref().unwrap_or(""), extra));
-    let mut eng = connected.map_err(|why| plain(&words::no_engine(&why)))?;
+fn plain(text: &str) -> Refusal {
+    Refusal { text: text.to_string(), why: Why::Other }
+}
 
+/// The engine the settings name: the one that was made ready a moment ago, else a new one.
+fn engine(env: &Env, desk: &mut Desk, settings: &Settings) -> Result<Engine, Refusal> {
+    let setup = |text: String| Refusal { text, why: Why::Settings };
+    let file = env.settings.as_deref().map(settings::shown).unwrap_or_default();
+    let model = settings.model.clone().or_else(|| env.set("DESKSTEER_MODEL")).ok_or_else(|| setup(words::no_settings(&file)))?;
+    let endpoint = env.endpoint(settings);
+    let key = key_for(settings, env.set("DESKSTEER_API_KEY").as_deref(), &endpoint, &*env.keys).map_err(|why| setup(env.no_key(why)))?;
+    let key = key.as_deref().unwrap_or("");
+    if let Some((eng, _)) = desk.engine.take().filter(|(eng, at)| at.elapsed() < KEPT_FOR && eng.is_for(&endpoint, &model, key)) {
+        return Ok(eng);
+    }
+    desk.ahead = None; // that reply came from another engine, or too long ago
+    engine::extra_body().and_then(|extra| Engine::connect(&endpoint, &model, key, extra)).map_err(|why| plain(&words::no_engine(&why)))
+}
+
+/// The window a task would work in now, and what may be done in it.
+struct Aim {
+    win: Win,
+    policy: Policy,
+    app: String,
+    bundle: String,
+}
+
+/// The windows on the screen, from a Driver that is started if it is not running, and the strings to hide.
+fn windows(env: &Env, desk: &mut Desk) -> Result<(Vec<Json>, Vec<String>), Refusal> {
     own_permissions(env, desk)?;
-    let no_driver = if env.found().map(|found| found.kind) == Ok(Kind::Embedded) { words::NO_OWN_DRIVER } else { words::NO_DRIVER };
-    let started = driver(env, desk).and_then(|d| Ok((d.windows()?, d.hidden.clone())));
-    let Ok((windows, hidden)) = started else {
-        desk.drv = None;
-        return Err(plain(no_driver));
-    };
-    let target = pick_window(&windows, env.own_pid).ok_or_else(|| plain(words::NO_WINDOW))?;
+    match driver(env, desk).and_then(|d| Ok((d.windows()?, d.hidden.clone()))) {
+        Ok(found) => Ok(found),
+        Err(_) => {
+            desk.drv = None;
+            Err(no_driver(env))
+        }
+    }
+}
+
+fn no_driver(env: &Env) -> Refusal {
+    plain(if env.found().map(|found| found.kind) == Ok(Kind::Embedded) { words::NO_OWN_DRIVER } else { words::NO_DRIVER })
+}
+
+/// What a task may do in this window, by the limits the settings name.
+fn aim(env: &Env, settings: &Settings, target: &Json, hidden: &[String]) -> Result<Aim, Refusal> {
     let app = first_truthy(&[target.get("app_name")]).map(Json::py_str).unwrap_or_default();
     let pid = target.get("pid").and_then(Json::as_i64).unwrap_or(0);
     let bundle = (env.bundle_of)(pid);
     // which apps, and whether a click or a key that may send, delete or pay is the person's to allow: by the
     // limits the settings name, as they stand in the file at this moment
     let policy = policy::for_task(&bundle, settings.limits).map_err(|_| plain(&words::cannot_work_in(&app)))?;
-    let win = Win::new(target, &hidden).map_err(|_| plain(words::NO_WINDOW))?;
+    let win = Win::new(target, hidden).map_err(|_| plain(words::NO_WINDOW))?;
+    Ok(Aim { win, policy, app, bundle })
+}
+
+/// Take a step that can be taken back, in an app a task may work in. -> it was taken.
+fn early(env: &Env, desk: &mut Desk, step: &Step) -> Result<bool, Refusal> {
+    let settings = settings::load(env.settings.as_deref()).map_err(|text| Refusal { text, why: Why::Settings })?;
+    let (windows, hidden) = windows(env, desk)?;
+    let target = match step {
+        Step::Scroll(_) => pick_window(&windows, env.own_pid),
+        Step::Switch(name) => window_of(&windows, env.own_pid, name, &*env.bundle_of),
+    };
+    let Aim { mut win, policy, .. } = aim(env, &settings, target.ok_or_else(|| plain(words::NO_WINDOW))?, &hidden)?;
+    let d = desk.drv.as_mut().expect("started above");
+    let done = match step {
+        Step::Scroll(line) => match grammar::parse(line) {
+            Some(Parsed::Command(c)) if c.kind == grammar::Kind::Scroll => win.observe(d, true).and_then(|(_, w, h, _)| {
+                let (w, h) = (w.as_f64().unwrap_or(0.0), h.as_f64().unwrap_or(0.0));
+                execute(d, &win, &policy, &c, w, h, None).map(|(why, _)| why.is_empty())
+            }),
+            _ => Ok(false),
+        },
+        Step::Switch(_) => front(d, win).map(|_| true),
+    };
+    Ok(done.unwrap_or(false))
+}
+
+/// Ask the model about words that wait for a yes, in the window that is in front. `None`: there is nothing to keep;
+/// what was in the way is found again, and said, when the task is asked for.
+fn ahead(env: &Env, desk: &mut Desk, number: u64, instruction: &str, wanted: &dyn Fn() -> bool) -> Option<Asked> {
+    let settings = settings::load(env.settings.as_deref()).ok()?;
+    let mut eng = engine(env, desk, &settings).ok()?;
+    let (windows, hidden) = windows(env, desk).ok()?;
+    let Aim { mut win, policy, bundle, .. } = aim(env, &settings, pick_window(&windows, env.own_pid)?, &hidden).ok()?;
+    // a request that says exactly one command needs no reply
+    let needs = instant::line(instruction, &policy).is_none() && !asks_short(env);
+    let reply = needs.then(|| read_ahead(&mut eng, desk.drv.as_mut()?, &mut win, instruction, wanted)).flatten();
+    desk.engine = Some((eng, Instant::now()));
+    Some(Asked { number, instruction: instruction.to_string(), at: Instant::now(), limits: settings.limits, bundle, win, reply: reply? })
+}
+
+fn asks_short(env: &Env) -> bool {
+    env.set("DESKSTEER_SHORT").as_deref() == Some("1")
+}
+
+/// One task from its instruction to its "end" event. `Err`: it was not started, and nothing was sent to the desktop.
+fn task(env: &Env, desk: &mut Desk, instruction: &str, pace_ms: u64, shared: &Shared, answers: &Receiver<Answer>, emit: &mut dyn FnMut(&str, &Json)) -> Result<(), Refusal> {
+    // the settings first: an endpoint that is down is reported before anything touches the desktop
+    let settings = settings::load(env.settings.as_deref()).map_err(|text| Refusal { text, why: Why::Settings })?;
+    let mut eng = engine(env, desk, &settings)?;
+    let (windows, hidden) = windows(env, desk)?;
+    let target = pick_window(&windows, env.own_pid).ok_or_else(|| plain(words::NO_WINDOW))?;
+    let Aim { mut win, policy, app, bundle } = aim(env, &settings, target, &hidden)?;
+    // the first reply, when it was asked for with these words, in this window, under these limits
+    let kept = desk.ahead.take().filter(|a| {
+        a.number == shared.ahead.load(Ordering::SeqCst) && a.instruction == instruction.trim() && a.at.elapsed() < KEPT_FOR && a.limits == settings.limits && a.bundle == bundle && py_eq(Some(&a.win.wid), Some(&win.wid)) && py_eq(Some(&a.win.pid), Some(&win.pid))
+    });
+    let ahead = kept.map(|a| {
+        win = a.win;
+        a.reply
+    });
     let d = desk.drv.as_mut().expect("started above");
     let Ok(mut win) = front(d, win) else {
         desk.drv = None;
-        return Err(plain(no_driver));
+        return Err(no_driver(env));
     };
     let limits = Json::from(settings.limits.name());
     emit("start", &Json::obj([("app", Json::from(app)), ("bundle", Json::from(bundle)), ("pid", win.pid.clone()), ("window_id", win.wid.clone()), ("limits", limits)]));
@@ -785,7 +991,7 @@ fn task(env: &Env, desk: &mut Desk, instruction: &str, pace_ms: u64, shared: &Sh
     };
     // a request that says exactly one command is not sent to the model: the loop gets the command itself
     let instant = instant::line(instruction, &policy);
-    let hooks = Hooks { hold: Some(&hold), inbox: Some(&mut inbox), pace_ms, instant };
+    let hooks = Hooks { hold: Some(&hold), inbox: Some(&mut inbox), pace_ms, instant, ahead, short: asks_short(env) };
     if let Err(why) = run_task_with(&mut eng, d, &mut win, &policy, instruction, None, &mut on_event, &should_stop, Some(&mut on_need), hooks) {
         // the conversation with the Driver broke: the next task starts a new one
         emit("end", &Json::obj([("stop", Json::from(format!("error: {why}")))]));

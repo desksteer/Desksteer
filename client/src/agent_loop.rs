@@ -24,6 +24,10 @@
 //! A yes is bound to what the user was shown: the window is read again before anything is sent, and when the control,
 //! its place, the window's title or the controls a key may press are no longer the same, nothing is sent.
 //!
+//! In a window that lists files the app selects the next item by itself when the selected one goes to the Trash. A model
+//! that is not sure of its first cmd+delete and sends it again would lose a file nobody named, so the second one is
+//! not sent until something was selected.
+//!
 //! [`Hooks`] holds what a window on the desktop needs on top of that: a hold while the user is using the computer, new
 //! instructions during a task, and a pause after every action.
 //!
@@ -37,7 +41,8 @@ use crate::driver::{failed, hide, index_of, is_secure, kind_of, Driver, Win, DEG
 use crate::engine::{ask, Engine, Line};
 use crate::grammar::{self, Arg, Command, Kind, Parsed};
 use crate::json::{first_truthy, py_eq, Json};
-use crate::policy::{takes_text, text_fields, text_moves, Key, Policy, AREA, MOVES_ON, NOT_KNOWN};
+use crate::policy::{is_file_name, takes_text, text_fields, text_moves, FileKey, Key, Policy, AREA, MOVES_ON, NOT_KNOWN, OPENS, TRASHED};
+use crate::short::{self, Act, After};
 use crate::text::{fmt_g, head, is_space, is_word, lstrip, round, round1, strip};
 
 pub const TURNS: usize = 10;
@@ -81,6 +86,11 @@ pub struct TaskResult {
     pub paced_ms: Option<f64>,
     /// the task was one command the client wrote itself ([`Hooks::instant`]): no request was sent
     pub instant: bool,
+    /// the first turn was the reply that had been asked for ahead ([`Hooks::ahead`])
+    pub ahead: bool,
+    /// the task ended on a short question ([`Hooks::short`]), on its command or on its `decline`: no long request
+    /// was sent
+    pub short: bool,
 }
 
 /// What a window on the desktop adds to a run. `Hooks::default()` changes nothing.
@@ -104,6 +114,51 @@ pub struct Hooks<'a> {
     /// after it. It ends as "done" when the command was sent and as "refused" when nothing was; the end event and
     /// the result say that it was an instant one.
     pub instant: Option<String>,
+    /// The first reply, asked for before the task was started ([`read_ahead`]), from this same `win`. When the Driver
+    /// says that nothing in the window has changed since that read, the reply's lines are the first turn: they go the
+    /// way the lines of any reply go, and neither a read nor a request is made for them. When something has changed, or
+    /// cannot be told, it is dropped and the task begins as always. Event "ahead". An instant task and one with
+    /// `short` do not use it.
+    pub ahead: Option<Ahead>,
+    /// One short question before the first request of a task ([`crate::short`]): the element list, the request and
+    /// the question, no screenshot, a reply of one line. When the line is one command it goes the way a line of the
+    /// model goes, and no long request is sent in that turn. After a click on something that is on or off, and after
+    /// text for a field, the window is read again and asked about once: a yes ends the task as "done", a no hands it
+    /// to the loop. A `decline` ends the task as a fail. Every other reply, and an error, hand the task to the loop at
+    /// once. Events "short", "check" and "shown" (after a click or a key: whether the window showed a change);
+    /// the end event and the result say when a task ended this way. An instant task is not asked.
+    pub short: bool,
+}
+
+/// The first reply of a task that is not started yet: what was read, and what the model said to it. Nothing of it
+/// has reached the desktop.
+pub struct Ahead {
+    jpeg: Option<Vec<u8>>,
+    w: Json,
+    h: Json,
+    lines: Vec<String>,
+    rec: Json,
+}
+
+/// Ask for the first reply of a task that may be started in a moment: the window is read and the request of the
+/// first turn is sent, the same one the task itself would send. The desktop is only read. `wanted` is asked before
+/// anything is sent and at every line of the reply: once it returns false the reply is dropped. `None`: it was, or
+/// the window or the endpoint had no answer; the task then finds that out itself.
+pub fn read_ahead(eng: &mut Engine, drv: &mut Driver, win: &mut Win, instruction: &str, wanted: &dyn Fn() -> bool) -> Option<Ahead> {
+    let (jpeg, w, h, _) = win.observe(drv, true).ok()?;
+    let text = hide(&grammar::user_text(instruction, &w.py_str(), &h.py_str(), &[], &[], 1, TURNS, &win.rows(), &[], ""), &win.hidden);
+    let body = eng.body(&grammar::system_prompt(PER_TURN), &text, jpeg.as_deref());
+    if !wanted() {
+        return None;
+    }
+    let mut lines = Vec::new();
+    let mut keep = |line: &str, _: &dyn Fn() -> f64| {
+        lines.push(line.to_string());
+        let command = matches!(grammar::parse(strip(line)), Some(Parsed::Command(_))) || id_form(strip(line)).is_some();
+        Ok::<Line, String>(if wanted() { Line::from(command) } else { Line::Cut })
+    };
+    let rec = ask(eng, &body, PER_TURN, &mut keep).ok()?;
+    wanted().then_some(Ahead { jpeg, w, h, lines, rec })
 }
 
 /// The user's answer to a need.
@@ -416,10 +471,9 @@ fn look(drv: &mut Driver, win: &mut Win, should_stop: &dyn Fn() -> bool) -> Resu
 /// After a turn: "" or the reason the task has to stop (a window of another app appeared, the task window left its
 /// allowed titles). `base` holds the (app, title) pairs of the windows that were open when the task started.
 pub fn watch(drv: &mut Driver, win: &Win, base: &[(Json, Json)], titles: Option<&[String]>) -> Result<String, String> {
-    let pair = |w: &Json| (w.get("app_name").cloned().unwrap_or(Json::Null), w.get("title").cloned().unwrap_or(Json::Null));
     let ws = drv.windows()?;
-    if let Some(foreign) = ws.iter().find(|w| !py_eq(w.get("app_name"), Some(&win.app_name)) && !base.contains(&pair(w))) {
-        return Ok(format!("outside: a window of {} appeared", pair(foreign).0.py_str()));
+    if let Some(why) = foreign(&ws, win, base) {
+        return Ok(why);
     }
     let find = |ws: &[Json]| ws.iter().find(|w| py_eq(w.get("window_id"), Some(&win.wid))).cloned();
     let Some(mut mine) = find(&ws) else { return Ok("window_gone".into()) };
@@ -432,6 +486,72 @@ pub fn watch(drv: &mut Driver, win: &Win, base: &[(Json, Json)], titles: Option<
         }
     }
     Ok(String::new())
+}
+
+/// The stop reason when `ws` holds a window of another app that was not open when the task started.
+fn foreign(ws: &[Json], win: &Win, base: &[(Json, Json)]) -> Option<String> {
+    let pair = |w: &Json| (w.get("app_name").cloned().unwrap_or(Json::Null), w.get("title").cloned().unwrap_or(Json::Null));
+    let other = ws.iter().find(|w| !py_eq(w.get("app_name"), Some(&win.app_name)) && !base.contains(&pair(w)))?;
+    Some(format!("outside: a window of {} appeared", pair(other).0.py_str()))
+}
+
+/// The titles of the app's windows among (app, title) pairs, in order: two lists that differ say that a window
+/// opened, closed, or shows something else now.
+fn own_titles<'a>(pairs: impl Iterator<Item = (&'a Json, &'a Json)>, app: &Json) -> Vec<String> {
+    let mut titles: Vec<String> = pairs.filter(|(name, _)| py_eq(Some(name), Some(app))).map(|(_, title)| title.py_str()).collect();
+    titles.sort();
+    titles
+}
+
+/// How long the window is given to show what a short click or key did: it is looked at after each of these pauses, the
+/// first time at once, and the first look that finds a change ends the wait.
+pub const SHOWN_AFTER_MS: [u64; 4] = [0, 80, 170, 350];
+
+/// What the window shows after a short click or key ([`After::Shown`], [`After::Opened`]).
+#[derive(Debug, PartialEq, Eq)]
+enum Shown {
+    /// something changed: an element, a title, the app's windows, or the window itself is gone
+    Change,
+    /// nothing did within [`SHOWN_AFTER_MS`], or the Driver could not say
+    Nothing,
+    /// the task has to stop: a window of another app appeared
+    Stop(String),
+}
+
+/// Whether what the Driver says about the window since the last read ([`Win::changes`]) is a change: its rows, and
+/// neither "no change" nor the empty line of an answer that could not say.
+fn is_change(line: &str) -> bool {
+    !line.is_empty() && line != "no change"
+}
+
+/// After a short click or key was sent: does the window show it? `opens`: something has to appear or go away, a value
+/// that is different is not enough ([`After::Opened`]). Nothing is sent to the desktop here.
+fn shown(drv: &mut Driver, win: &Win, opens: bool, base: &[(Json, Json)], should_stop: &dyn Fn() -> bool) -> Result<Shown, String> {
+    let before = own_titles(base.iter().map(|(app, title)| (app, title)), &win.app_name);
+    for pause in SHOWN_AFTER_MS {
+        if should_stop() {
+            break;
+        }
+        sleep(Duration::from_millis(pause));
+        let ws = drv.windows()?;
+        if let Some(why) = foreign(&ws, win, base) {
+            return Ok(Shown::Stop(why));
+        }
+        if !ws.iter().any(|w| py_eq(w.get("window_id"), Some(&win.wid))) {
+            return Ok(Shown::Change); // the window closed
+        }
+        const NULL: Json = Json::Null;
+        if own_titles(ws.iter().map(|w| (w.get("app_name").unwrap_or(&NULL), w.get("title").unwrap_or(&NULL))), &win.app_name) != before {
+            return Ok(Shown::Change);
+        }
+        match win.since(drv) {
+            Ok(sc) if if opens { win.comes_or_goes(sc.as_ref()) } else { is_change(&win.changes(sc.as_ref())) } => return Ok(Shown::Change),
+            Ok(_) => {}
+            Err(e) if e.contains("window_not_found") => return Ok(Shown::Change),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(Shown::Nothing)
 }
 
 /// The window's (app, title) pair list that [`watch`] compares against.
@@ -485,6 +605,11 @@ struct Task {
     started: Instant,
     /// where the cursor is, from what was sent
     cursor: Cursor,
+    /// in a window that lists files: the key that moves the selection to the Trash was sent, and nothing was selected
+    /// since (the app has selected the next item by itself)
+    trashed: bool,
+    /// in a window that lists files: the last click landed on an item with a file's name, and no key moved on from it
+    on_file: bool,
     /// the text fields of the read before
     fields: Option<Vec<Vec<String>>>,
     /// the window has a password field
@@ -699,6 +824,18 @@ impl Turn<'_> {
                 return Ok(true);
             }
         }
+        let why = match self.policy.file_key(c) {
+            Some(FileKey::Trash) if self.task.trashed => TRASHED,
+            Some(FileKey::Open) if self.task.on_file => OPENS,
+            _ => "",
+        };
+        if !why.is_empty() {
+            self.task.fb.push(format!("not sent: {} ({why})", head(&shown, 40)));
+            self.task.refused += 1;
+            self.note(line, "reject", Some(why), got);
+            (self.on_event)("command", &self.cmds[self.cmds.len() - 1]);
+            return Ok(true);
+        }
         if self.policy.confirm && matches!(c.kind, Kind::Click | Kind::Double) {
             let e = target(self.win, c, self.w, self.h, token);
             let control = e.filter(|e| self.policy.click(self.win, Some(e)).is_empty()).and_then(|e| self.policy.consequential(self.win, Some(e)));
@@ -729,6 +866,7 @@ impl Turn<'_> {
     /// Send one command that passed the checks, and write down what came of it. `extra` goes into its record.
     fn perform(&mut self, c: &Command, line: &str, shown: &str, got: f64, token: Option<i64>, extra: &[(&str, Json)]) -> Result<(), String> {
         let landed = target(self.win, c, self.w, self.h, token);
+        let landed_on = landed.map(|e| (kind_of(e), self.win.name_of(e)));
         let area = matches!(self.task.cursor, Cursor::Ordinary { area: true });
         let t = Instant::now();
         let (why, hitname) = execute(self.drv, self.win, self.policy, c, self.w, self.h, token)?;
@@ -767,6 +905,9 @@ impl Turn<'_> {
             } else if self.policy.leaves_field(c, area) {
                 self.task.cursor = Cursor::Unknown; // Tab, Enter: the cursor may be in another field now
             }
+            if self.policy.files {
+                self.selection(c, landed_on.as_ref().map(|(kind, name)| (kind.as_str(), name.as_str())));
+            }
             if c.kind.is_ui() {
                 self.acted = true;
                 self.task.actions += 1;
@@ -790,6 +931,29 @@ impl Turn<'_> {
             self.task.paced = Some(round1(self.task.paced.unwrap_or(0.0) + t.elapsed().as_secs_f64() * 1000.0));
         }
         Ok(())
+    }
+
+    /// What a command that was sent means for the selection in a window that lists files. `on`: the kind and the name
+    /// of the element a click landed on.
+    fn selection(&mut self, c: &Command, on: Option<(&str, &str)>) {
+        if self.policy.file_key(c) == Some(FileKey::Trash) {
+            (self.task.trashed, self.task.on_file) = (true, false);
+            return;
+        }
+        match c.kind {
+            Kind::Click | Kind::Double => match on {
+                // a button of the toolbar selects nothing
+                Some((kind, _)) if short::PRESSED.contains(&kind) => {}
+                Some((_, name)) => (self.task.trashed, self.task.on_file) = (false, is_file_name(name)),
+                None => self.task.on_file = false,
+            },
+            Kind::Press | Kind::Type => {
+                // a key moves the selection; with shift the item that was clicked stays in it
+                let extends = c.kind == Kind::Press && c.args.first().is_some_and(|a| a.text().starts_with("Shift+"));
+                (self.task.trashed, self.task.on_file) = (false, self.task.on_file && extends);
+            }
+            _ => {}
+        }
     }
 
     /// The reply stopped at a command that is the user's to do or to allow: ask, then act on the answer.
@@ -1028,6 +1192,25 @@ pub fn run_task(
     run_task_with(eng, drv, win, policy, instruction, titles, on_event, should_stop, on_need, Hooks::default())
 }
 
+/// One short question ([`crate::short`]): the reply's first line, and what is kept of the request for the record.
+/// An error is kept as its first words; nothing is said then.
+fn short_ask(eng: &mut Engine, text: &str, max_tokens: i64) -> (String, Json) {
+    let body = eng.body_short(short::SYSTEM, text, max_tokens);
+    match ask(eng, &body, 1, &mut |_: &str, _: &dyn Fn() -> f64| Ok::<bool, String>(false)) {
+        Ok(rec) => {
+            let said = rec.str_at("raw").and_then(|raw| raw.lines().find(|l| !strip(l).is_empty())).map(|l| strip(l).to_string()).unwrap_or_default();
+            let mut kept = Json::obj([("said", Json::from(said.as_str())), ("body_bytes", Json::from(body.len()))]);
+            for k in ["first_token_ms", "end_ms", "usage"] {
+                if let Some(v) = rec.get(k) {
+                    kept.set(k, v.clone());
+                }
+            }
+            (said, kept)
+        }
+        Err(e) => (String::new(), Json::obj([("error", Json::from(head(&e, 200)))])),
+    }
+}
+
 /// [`run_task`] with what a window on the desktop adds (see [`Hooks`]): more events, "hold", "hold_end" and "said".
 #[allow(clippy::too_many_arguments)]
 pub fn run_task_with(
@@ -1054,6 +1237,8 @@ pub fn run_task_with(
         refused: 0,
         started: Instant::now(),
         cursor: Cursor::Unknown,
+        trashed: false,
+        on_file: false,
         fields: None,
         has_secure: false,
         waited: None,
@@ -1073,6 +1258,15 @@ pub fn run_task_with(
     // the task is one command of the client's own: its only turn sends no request
     let mut instant = hooks.instant.take();
     let was_instant = instant.is_some();
+    // the first reply, when it was asked for before the task began
+    let mut ahead = hooks.ahead.take().filter(|_| !was_instant && !hooks.short);
+    let mut was_ahead = false;
+    // one short question before the first request, unless the task is an instant one
+    let mut short_first = hooks.short && !was_instant;
+    // the short command that was sent and is asked about at the next read of the window
+    let mut check: Option<String> = None;
+    // the task ended on a short command
+    let mut was_short = false;
     // a task that is held again and again ends by the stop flag or the time limit only
     while n - task.free < TURNS {
         n += 1;
@@ -1092,8 +1286,20 @@ pub fn run_task_with(
             }
         }
         let t0 = Instant::now();
-        let since = if n > 1 { win.since(drv)? } else { None };
-        let (jpeg, w, h) = match look(drv, win, should_stop) {
+        let mut since = if n > 1 || ahead.is_some() { win.since(drv)? } else { None };
+        if n == 1 && ahead.is_some() {
+            // it was asked about the window as it was then: good only if that is the window now
+            let same = win.still(since.as_ref());
+            on_event("ahead", &Json::obj([("used", Json::Bool(same))]));
+            if !same {
+                (ahead, since) = (None, None);
+            }
+        }
+        let read = match ahead.as_mut() {
+            Some(a) => Ok((a.jpeg.take(), a.w.clone(), a.h.clone(), 0.0)),
+            None => look(drv, win, should_stop),
+        };
+        let (jpeg, w, h) = match read {
             Ok((jpeg, w, h, _)) => (jpeg, w, h),
             Err(e) => {
                 // the window is gone, or it is there and could not be read: the person is told which, and for the
@@ -1112,7 +1318,7 @@ pub fn run_task_with(
         let read_ms = round1(t0.elapsed().as_secs_f64() * 1000.0);
         // made after the read: what a password field holds by now is hidden in it
         let d = win.changes(since.as_ref());
-        if !d.is_empty() {
+        if n > 1 && !d.is_empty() {
             task.fb.push(format!("after turn {}, changes in the window: {}", n - 1, d));
         }
         let fields = text_fields(win);
@@ -1132,6 +1338,7 @@ pub fn run_task_with(
         let told = hide(&told.split(is_space).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" "), &win.hidden);
         let told = head(&told, SAID_MAX).to_string();
         if !told.is_empty() {
+            ahead = None; // the reply does not know of it
             task.said.push(format!("the user says: {told}"));
             on_event("said", &Json::obj([("turn", Json::from(n)), ("text", Json::from(told.as_str()))]));
         }
@@ -1141,9 +1348,54 @@ pub fn run_task_with(
         let pinned = &task.said[task.said.len().saturating_sub(SAID_KEPT)..];
         let (title, nodes) = win.nodes();
         let since_start = views.line(&title, nodes, &win.hidden);
+        on_event("turn", &Json::obj([("turn", Json::from(n)), ("read_ms", Json::from(read_ms)), ("elements", Json::from(n_rows))]));
+        // what the short questions of this turn add to its record
+        let mut shorts: Vec<(&str, Json)> = Vec::new();
+        let app = first_truthy(&[Some(&win.app_name)]).map(Json::py_str).unwrap_or_default();
+        // the short command of the turn before: is the request done, in the window as it is now? A view that is
+        // new has no line to compare with, and is left to the loop.
+        if let Some(carried) = check.take().filter(|_| !since_start.is_empty()) {
+            let extra = [short::carried(&carried), since_start.clone()];
+            let (said, mut kept) = short_ask(eng, &hide(&short::user_text(&app, &title, &rows, instruction, &extra, short::DONE), &win.hidden), short::DONE_TOKENS);
+            let yes = short::yes(&said);
+            on_event("check", &Json::obj([("turn", Json::from(n)), ("done", yes.map_or(Json::Null, Json::Bool)), ("end_ms", kept.get("end_ms").cloned().unwrap_or(Json::Null))]));
+            if yes == Some(true) {
+                kept.set("turn", Json::from(n));
+                kept.set("read_ms", Json::from(read_ms));
+                kept.set("check", Json::Bool(true));
+                turns.push(kept);
+                was_short = true;
+                stop = "done".into();
+                break;
+            }
+            shorts.push(("check", kept));
+        }
+        // the short question: a reply that is one command is this turn's line, and no long request is sent
+        let mut short_cmd: Option<(Act, String)> = None;
+        if std::mem::take(&mut short_first) && n == 1 {
+            let (said, kept) = short_ask(eng, &hide(&short::user_text(&app, &title, &rows, instruction, &[], short::ACT), &win.hidden), short::ACT_TOKENS);
+            let act = short::read(&said);
+            let declined = act == Some(Act::Decline);
+            short_cmd = act.and_then(|act| short::command(&act).map(|line| (act, line)));
+            on_event(
+                "short",
+                &Json::obj([("turn", Json::from(n)), ("said", Json::from(said.as_str())), ("command", Json::Bool(short_cmd.is_some())), ("end_ms", kept.get("end_ms").cloned().unwrap_or(Json::Null))]),
+            );
+            if declined {
+                // what the request names is not in the window: the task ends here, and nothing is tried in its place
+                let mut kept = kept;
+                kept.set("turn", Json::from(n));
+                kept.set("read_ms", Json::from(read_ms));
+                turns.push(kept);
+                task.fail = Some(short::NOT_HERE.to_string());
+                was_short = true;
+                stop = "fail".into();
+                break;
+            }
+            shorts.push(("short", kept));
+        }
         let text = hide(&grammar::user_text(instruction, &w.py_str(), &h.py_str(), &task.hist, &task.fb, n, TURNS + task.free, &rows, pinned, &since_start), &win.hidden);
         let body = eng.body(&system, &text, jpeg.as_deref());
-        on_event("turn", &Json::obj([("turn", Json::from(n)), ("read_ms", Json::from(read_ms)), ("elements", Json::from(n_rows))]));
         let mut turn = Turn {
             n,
             drv: &mut *drv,
@@ -1169,12 +1421,33 @@ pub fn run_task_with(
             hold: hooks.hold,
             pace_ms: hooks.pace_ms,
         };
-        let asked = match instant.take() {
-            // the client's own line: it is handled where a line of the model is, and nothing is asked
+        let asked = match instant.take().or_else(|| short_cmd.as_ref().map(|(_, line)| line.clone())) {
+            // the client's own line, or the line of a short question: it is handled where a line of the model is,
+            // and nothing more is asked
             Some(line) => {
                 let t = Instant::now();
                 let ms = move || round1(t.elapsed().as_secs_f64() * 1000.0);
                 turn.on_line(&line, &ms).map(|_| Json::obj([("raw", Json::from(line.as_str())), ("instant", Json::Bool(true)), ("end_ms", Json::from(ms()))]))
+            }
+            None if ahead.is_some() => {
+                was_ahead = true;
+                let Ahead { lines, mut rec, .. } = ahead.take().expect("just seen");
+                let t = Instant::now();
+                let ms = move || round1(t.elapsed().as_secs_f64() * 1000.0);
+                let mut sent = 0;
+                let ran = lines.iter().try_for_each(|line| {
+                    if sent < PER_TURN && !turn.cut() {
+                        sent += turn.on_line(line, &ms)? as usize;
+                    }
+                    Ok::<(), String>(())
+                });
+                ran.and_then(|()| {
+                    if turn.tc.is_some() && turn.task.done.is_none() && turn.task.fail.is_none() && !turn.cut() {
+                        turn.flush_tc(&ms)?;
+                    }
+                    rec.set("ahead", Json::Bool(true));
+                    Ok(rec)
+                })
             }
             None => {
                 // a need ends the reading of this reply, and so does a hold
@@ -1218,6 +1491,9 @@ pub fn run_task_with(
         rec.set("img", Json::arr([w, h]));
         rec.set("rows", Json::from(n_rows));
         rec.set("cmds", Json::Arr(cmds));
+        for (k, v) in shorts {
+            rec.set(k, v);
+        }
         if !told.is_empty() {
             rec.set("said", Json::from(told.as_str()));
         }
@@ -1235,6 +1511,43 @@ pub fn run_task_with(
         if should_stop() || task.quit {
             stop = "stopped".into();
             break;
+        }
+        // a short command that was sent: asked about at the next read, done when the window shows a change, or
+        // done as it is ([`short::after`]). One that was not sent (refused, or the user said no) leaves the task to
+        // the loop, which is told so like after any line; so does one that the window does not show.
+        if let Some((act, line)) = short_cmd.take().filter(|_| task.actions > 0) {
+            let next = short::after(&act, &rows);
+            let ended = match next {
+                After::Asked => {
+                    check = Some(line);
+                    None
+                }
+                After::Sent => Some("done".to_string()),
+                After::Loop => None,
+                After::Shown | After::Opened => {
+                    let t = Instant::now();
+                    let seen = shown(drv, win, next == After::Opened, &base, should_stop)?;
+                    let ms = round1(t.elapsed().as_secs_f64() * 1000.0);
+                    on_event("shown", &Json::obj([("turn", Json::from(n)), ("change", Json::Bool(seen == Shown::Change)), ("ms", Json::from(ms))]));
+                    if let Some(rec) = turns.last_mut() {
+                        rec.set("shown", Json::obj([("change", Json::Bool(seen == Shown::Change)), ("ms", Json::from(ms))]));
+                    }
+                    match seen {
+                        // the titles a task may show are still the watch's to judge; a window that closed is the change
+                        Shown::Change => Some(match titles.map(|_| watch(drv, win, &base, titles)).transpose()? {
+                            Some(left) if !left.is_empty() && left != "window_gone" => left,
+                            _ => "done".to_string(),
+                        }),
+                        Shown::Stop(why) => Some(why),
+                        Shown::Nothing => None,
+                    }
+                }
+            };
+            if let Some(ended) = ended {
+                was_short = ended == "done";
+                stop = ended;
+                break;
+            }
         }
         if !acted {
             task.fb.push(format!("turn {n}: no command was executed"));
@@ -1258,6 +1571,12 @@ pub fn run_task_with(
     ]);
     if was_instant {
         end.set("instant", Json::Bool(true)); // only for a task that was one command of the client's own
+    }
+    if was_ahead {
+        end.set("ahead", Json::Bool(true)); // only for a task whose first reply was asked for before it began
+    }
+    if was_short {
+        end.set("short", Json::Bool(true)); // only for a task that ended on a short question: its command, or its decline
     }
     if let Some(broke) = &broke {
         end.set("error", Json::from(broke.as_str())); // only when the task ended on an error
@@ -1286,6 +1605,8 @@ pub fn run_task_with(
         held_ms: task.held,
         paced_ms: task.paced,
         instant: was_instant,
+        ahead: was_ahead,
+        short: was_short,
     })
 }
 
@@ -1307,6 +1628,8 @@ mod tests {
             refused: 0,
             started,
             cursor: Cursor::Unknown,
+            trashed: false,
+            on_file: false,
             fields: None,
             has_secure: false,
             waited: None,
@@ -1321,6 +1644,30 @@ mod tests {
         assert!((5_000.0..6_000.0).contains(&task.ep()), "5 s of work and 95 s of waiting are not: {}", task.ep());
         (task.waited, task.held) = (Some(40_000.0), Some(57_000.0));
         assert!((3_000.0..4_000.0).contains(&task.ep()), "nor are 3 s of work, 40 s of waiting and 57 s on hold: {}", task.ep());
+    }
+
+    /// A short click or key counts when the Driver names a change; "no change" and an answer that could not say do not.
+    #[test]
+    fn what_counts_as_a_change() {
+        assert!(is_change("[12] AXStaticText \"7\" (was \"0\")"));
+        assert!(!is_change("no change"));
+        assert!(!is_change(""));
+    }
+
+    /// The app's own window titles: another app's windows do not count, the order does not, a second window does.
+    #[test]
+    fn the_titles_of_the_apps_windows() {
+        let s = |t: &str| Json::from(t);
+        let (finder, mail, null) = (s("Finder"), s("Mail"), Json::Null);
+        let at_start = [(finder.clone(), s("work")), (mail.clone(), s("Inbox")), (finder.clone(), s("Desktop"))];
+        let titles = |pairs: &[(Json, Json)]| own_titles(pairs.iter().map(|(app, title)| (app, title)), &finder);
+        assert_eq!(titles(&at_start), ["Desktop", "work"]);
+        // the same windows in another order, and a new mail window: no change for this app
+        assert_eq!(titles(&[(mail.clone(), s("New Message")), (finder.clone(), s("Desktop")), (finder.clone(), s("work")), (mail.clone(), s("Inbox"))]), titles(&at_start));
+        // the folder was opened in the same window; a window closed; a window without a title appeared
+        assert_ne!(titles(&[(finder.clone(), s("notes")), (finder.clone(), s("Desktop"))]), titles(&at_start));
+        assert_ne!(titles(&[(finder.clone(), s("work"))]), titles(&at_start));
+        assert_ne!(titles(&[(finder.clone(), s("work")), (finder.clone(), s("Desktop")), (finder.clone(), null)]), titles(&at_start));
     }
 
     #[test]

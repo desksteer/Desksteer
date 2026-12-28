@@ -8,7 +8,8 @@ It speaks the same JSON-RPC over stdio and answers from a canned, invented calcu
 
 Every tool call is appended to FILE as one JSON line {"tool": ..., "args": {...}}, so a test can check what was sent.
 The window keeps one piece of state, the number of actions it has received; the display shows that number.
-A read with `since` reports a change when that number differs from what it was at the read named.
+A read with `since` reports a change when that number differs from what it was at the read named. Like the real Driver's
+it is a read of its own (`snapshot_id`), and references to elements of the reads before are refused from then on.
 Some rows show an invented serial number and hardware UUID (MACHINE): the client is told to treat them as its machine's.
 
 A second window (510:3, a note with a sign-in form) has password fields that hold invented values (PASSWORDS) and
@@ -20,6 +21,11 @@ Send button. It takes typed text. Once it has been scrolled it lists one more te
 window from the first read without a picture on (the read a client makes to check the window before it acts on a yes):
 see CHANGES. With --focus its answer to a `since` read that has no change is the one of a Driver that knows where the
 cursor is: `since_status` "no_change" and the row of the element with that index as `focused_element`.
+
+With --prefs the list has one more window (730:12, the preferences of an invented app): a checkbox "Night Mode" that
+is off and that a click on it turns on, a text field "Font size" that holds what was typed last, and a button "Reset".
+With `--prefs stuck` the click and the text are taken and change nothing. With `--prefs files` it also lists three rows,
+"a.log", "b.log" and "archive".
 
 The window list says how the windows are stacked (`z_index`, larger = nearer the front; `is_on_screen`): the calculator
 is in front. --front names another window that is; with --no-order the stacking is unknown (`z_index` null), as the
@@ -178,6 +184,27 @@ UNREADABLE = {"app_name": "Calculator", "window_id": 77, "window_title": "Calcul
               "screenshot_width": 400, "screenshot_height": 300,
               "degraded_reason": "ax_window_unresolved: window_id 77 exists and is owned by pid 4242, but none of the 0 AXWindow element(s) under that pid "
                                  "reports this CGWindowID. The tree is returned EMPTY on purpose: presenting other surfaces would misground the next action."}
+PREFS = {"pid": 730, "window_id": 12, "app_name": "Lamp", "title": "Preferences", "layer": 0, "z_index": 2, "is_on_screen": True, "bounds": {"x": 300, "y": 200, "width": 400, "height": 300}}
+PREFS_TREE = """- [0] AXWindow "Preferences" [id=main]
+  - AXStaticText = "Appearance"
+  - [1] AXCheckBox "Night Mode" = "{night}" [actions=AXPress]
+  - [2] AXTextField "Font size"{size}
+  - [3] AXButton "Reset" [actions=AXPress]
+"""
+
+
+ROWS = ("a.log", "b.log", "archive")
+
+
+def prefs_elements(night, size, rows=()):
+    return [{"element_index": 4 + i, "role": "AXRow", "title": name, "frame": {"x": 500, "y": 260 + 30 * i, "w": 180, "h": 24}, "parent_index": 0, "depth": 1} for i, name in enumerate(rows)] + [
+        {"element_index": 0, "role": "AXWindow", "title": "Preferences", "frame": {"x": 300, "y": 200, "w": 400, "h": 300}, "depth": 0},
+        {"element_index": 1, "role": "AXCheckBox", "title": "Night Mode", "value": str(night), "frame": {"x": 320, "y": 260, "w": 120, "h": 20}, "parent_index": 0, "depth": 1},
+        dict({"element_index": 2, "role": "AXTextField", "title": "Font size", "frame": {"x": 320, "y": 300, "w": 120, "h": 24}, "parent_index": 0, "depth": 1}, **({"value": size} if size else {})),
+        {"element_index": 3, "role": "AXButton", "title": "Reset", "frame": {"x": 320, "y": 350, "w": 80, "h": 30}, "parent_index": 0, "depth": 1},
+    ]
+
+
 FORM_PAY = {"element_index": 8, "role": "AXButton", "title": "Pay", "frame": {"x": 320, "y": 330, "w": 80, "h": 30}, "parent_index": 0, "depth": 1}
 
 
@@ -211,22 +238,33 @@ SOURCE = {"attribution": "host", "embedded": True, "responsible_executable": "/A
 
 
 class Fake:
-    def __init__(self, log_path=None, changes=None, focus=None, front=None, order=True, desk=False, unreadable=0):
+    def __init__(self, log_path=None, changes=None, focus=None, front=None, order=True, desk=False, unreadable=0, prefs=None):
+        self.prefs, self.night, self.size, self.last = prefs, 0, "", None   # the preferences window (see the module's text), and the window read last
         self.unreadable = unreadable                         # how many reads of the first window get no read: see UNREADABLE
         self.focus = focus                                   # the index of the element the third window reports as focused
         self.front, self.order, self.desk = front, order, desk   # the window list: see the module's text
         self.log_path, self.log, self.actions, self.reads, self.seen, self.scrolled = log_path, [], 0, 0, 0, False
         self.changes, self.checked = changes, False          # how the third window changes, and whether it has by now
+        self.newer, self.current = 0, None                   # answers to `since` so far, and the read whose element references count
         self.at = {}                                         # the number of actions at each read: `since` names the read to compare with
 
     def tool(self, name, a):
+        sc, error = self.answer(name, a)
+        if name == "get_window_state" and sc and "since" in a and "since_status" in sc:
+            self.newer += 1
+            sc["snapshot_id"] = "n%d" % self.newer
+        if name == "get_window_state" and sc and "snapshot_id" in sc:
+            self.current = sc["snapshot_id"]
+        return sc, error
+
+    def answer(self, name, a):
         self.log.append({"tool": name, "args": a})
         if self.log_path:
             with open(self.log_path, "a") as fh:
                 fh.write(json.dumps(self.log[-1]) + "\n")
         if name == "list_windows":
             stack = lambda w: None if not self.order else FRONT if w["window_id"] == self.front else w["z_index"]   # noqa: E731
-            return {"windows": [dict(w, z_index=stack(w)) for w in WINDOWS + (DESK if self.desk else [])]}, None
+            return {"windows": [dict(w, z_index=stack(w)) for w in WINDOWS + (DESK if self.desk else []) + ([PREFS] if self.prefs else [])]}, None
         if name == "check_permissions":
             # an invented shape: what a running Driver answers has not been seen
             answer = {"permissions": {"accessibility": True, "screen_recording": {"granted": False}}}
@@ -241,6 +279,20 @@ class Fake:
             return {"name": "Calculator", "launch_state": {"pid": 4242}}, None
         if name == "bring_to_front":
             return dict(SENT), None
+        if name == "get_window_state":
+            self.last = a.get("window_id")
+        if name == "get_window_state" and a.get("window_id") == 12 and self.prefs:
+            if "since" in a:
+                diff = "1 change\n  ~ [1] AXCheckBox \"Night Mode\" = \"%d\"\n" % self.night if self.prefs != "stuck" and self.actions != self.at.get(a["since"], self.seen) else ""
+                return {"since_status": "diff", "tree_diff": diff}, None
+            self.reads, self.seen = self.reads + 1, self.actions
+            self.at["s%d" % self.reads] = self.actions
+            rows = ROWS if self.prefs == "files" else ()
+            sc = {"snapshot_id": "s%d" % self.reads, "elements": prefs_elements(self.night, self.size, rows), "window_bounds": {"x": 300, "y": 200, "w": 400, "h": 300},
+                  "tree_markdown": PREFS_TREE.format(night=self.night, size=' = "%s"' % self.size if self.size else "") + "".join('  - [%d] AXRow "%s"\n' % (4 + i, name) for i, name in enumerate(rows))}
+            if a.get("include_screenshot") is not False:
+                sc.update(screenshot_width=400, screenshot_height=300)
+            return sc, None
         if name == "get_window_state" and a.get("window_id") == 3:
             if "since" in a:
                 diff = NOTE_DIFF % (self.actions, NEW_PASSWORD, SHORT_PASSWORD, NEW_PASSWORD) if self.actions != self.at.get(a["since"], self.seen) else ""
@@ -294,9 +346,16 @@ class Fake:
                 sc.update(screenshot_width=240, screenshot_height=400)
             return sc, None
         if name in ("click", "double_click"):
+            if "element_token" in a and str(a["element_token"]).split(":")[0] != self.current:
+                return None, "unknown element_token: read the window again"
             if str(a.get("element_token", "")).endswith((":12", ":24")):   # 24 has no frame: the client cannot fall back to a point
                 return {"code": "no_action", "effect": "refused", "reason": "the element takes no press action"}, None
-        if name == "type_text" and a.get("window_id") not in (3, 9):
+        if self.prefs and self.prefs != "stuck" and self.last == 12:
+            if name == "click" and str(a.get("element_token", "")).endswith(":1"):
+                self.night = 1 - self.night
+            if name == "type_text":
+                self.size = a.get("text", "")
+        if name == "type_text" and a.get("window_id") not in (3, 9, 12):
             return {"code": "no_focused_text_input", "reason": "no text field has the focus"}, None
         if name in ("click", "double_click", "press_key", "hotkey", "scroll", "type_text"):
             self.actions += 1
@@ -334,7 +393,8 @@ def main():
     arg = lambda flag: sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else None   # noqa: E731
     if arg("--changes") not in (None,) + CHANGES:
         sys.exit("fake_driver: --changes takes one of " + ", ".join(CHANGES))
-    fake = Fake(arg("--log"), arg("--changes"), int(arg("--focus")) if arg("--focus") else None, int(arg("--front")) if arg("--front") else None, "--no-order" not in sys.argv, "--desk" in sys.argv, int(arg("--unreadable") or 0))
+    fake = Fake(arg("--log"), arg("--changes"), int(arg("--focus")) if arg("--focus") else None, int(arg("--front")) if arg("--front") else None, "--no-order" not in sys.argv, "--desk" in sys.argv, int(arg("--unreadable") or 0),
+                None if "--prefs" not in sys.argv else next((how for how in ("stuck", "files") if sys.argv[sys.argv.index("--prefs") + 1:][:1] == [how]), "on"))
     for line in sys.stdin:
         if not line.strip():
             continue

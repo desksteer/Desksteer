@@ -651,6 +651,32 @@ impl Win {
         }
     }
 
+    /// The answer to `since` says that nothing at all is different: the elements of the last read are the window as it
+    /// is, with the same numbers. The Driver counts that answer as a read of its own and takes no element reference of
+    /// the read before any more, so its id is the one to use from now on. `false`: something is different, or the
+    /// answer does not say, and the window has to be read again.
+    pub fn still(&mut self, sc: Option<&Json>) -> bool {
+        let Some(sc) = sc else { return false };
+        let rows = first_truthy(&[sc.get("tree_diff")]).map(Json::py_str).unwrap_or_default();
+        let same = match sc.str_at("since_status") {
+            Some("no_change") => true,
+            Some("diff") => rows.split('\n').skip(1).all(|row| strip(row).is_empty()),
+            _ => false,
+        };
+        if let Some(id) = sc.get("snapshot_id").filter(|id| same && id.truthy()) {
+            self.sid = id.clone();
+        }
+        same
+    }
+
+    /// Whether an answer to `since` names an element that appeared or went away (a row that starts with + or -), and
+    /// not only values that are different. Selecting a row changes values (a count in the status line, a button that
+    /// can be used now); opening something brings other elements.
+    pub fn comes_or_goes(&self, sc: Option<&Json>) -> bool {
+        let d = sc.and_then(|sc| first_truthy(&[sc.get("tree_diff")])).map(Json::py_str).unwrap_or_default();
+        d.split('\n').skip(1).map(strip).any(|row| (row.starts_with("+ ") || row.starts_with("- ")) && !row.contains("AXMenuBar"))
+    }
+
     /// FOCUS SIGNAL: where the cursor is, in the Driver's own words. An answer to `since` that reports no change names
     /// the focused element: `focused_element`, a row like `[9] AXTextField "Password"` (the same row follows
     /// "focused element is" in `tree_diff`). -> that element of the last read, or `None`: the answer does not say (it

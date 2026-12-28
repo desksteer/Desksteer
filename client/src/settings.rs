@@ -11,6 +11,7 @@
 //!   "speed": "fast",
 //!   "shortcut": "control+space",
 //!   "voice_language": "en-US",
+//!   "voice_start": "after",
 //!   "limits": "standard"
 //! }
 //! ```
@@ -19,6 +20,9 @@
 //! same environment variables (`DESKSTEER_ENDPOINT`, `DESKSTEER_MODEL`, `DESKSTEER_API_KEY`). `api_key_env` names
 //! another variable instead of a file. `speed` is "deliberate", "balanced" or "fast"; `shortcut` shows and hides the
 //! window from anywhere. `voice_language` is the language voice listens for (left out: the system's language).
+//! `voice_start` is "after" (also when it is left out: nothing begins before the person has said yes to the words) or
+//! "early" ([`crate::voice`], rule 7). With "early" the picture of the window in front and the words go to the endpoint
+//! while the words still wait for the yes, and also when the person then drops them.
 //! `limits` is "standard" (also when it is left out) or "relaxed", the window's setting for testing
 //! ([`crate::policy::Limits`]); the command-line program does not read it.
 
@@ -45,6 +49,8 @@ pub struct Settings {
     pub shortcut: Shortcut,
     /// the language voice listens for, as a tag like "en-US" (`None`: the system's language)
     pub voice_language: Option<String>,
+    /// what can be done while the person is still speaking is done then (`"voice_start": "early"`)
+    pub voice_early: bool,
     /// how much of the per-app limits the window applies (left out: all of them)
     pub limits: Limits,
 }
@@ -173,12 +179,17 @@ pub fn parse(text: &str) -> Result<Settings, String> {
     if voice_language.as_ref().is_some_and(|t| !tag(t)) {
         return Err(words::BAD_LANGUAGE.to_string());
     }
+    let voice_early = match text_at("voice_start")?.as_deref() {
+        None | Some("after") => false,
+        Some("early") => true,
+        Some(_) => return Err(words::BAD_VOICE_START.to_string()),
+    };
     let limits = match text_at("limits")? {
         None => Limits::Standard,
         Some(word) => Limits::parse(&word).ok_or(words::BAD_LIMITS)?,
     };
     let settings =
-        Settings { endpoint: text_at("endpoint")?, model: text_at("model")?, api_key_file: text_at("api_key_file")?, api_key_env: text_at("api_key_env")?, speed, shortcut, voice_language, limits };
+        Settings { endpoint: text_at("endpoint")?, model: text_at("model")?, api_key_file: text_at("api_key_file")?, api_key_env: text_at("api_key_env")?, speed, shortcut, voice_language, voice_early, limits };
     if settings.api_key_file.is_some() && settings.api_key_env.is_some() {
         return Err(words::TWO_KEYS.to_string());
     }
@@ -362,26 +373,33 @@ pub fn save(path: Option<&Path>, endpoint: &str, model: &str, limits: Limits) ->
     std::fs::write(path, text).map_err(|_| words::not_written(&name))
 }
 
-/// Write `voice_language` to the settings file, for the small window's menu, and touch nothing else in it
-/// ([`with_values`]). The folder and the file are made when they are missing: a file with this one member, which
-/// names no model yet. A file that is there and cannot be used is not written to.
+/// Write `voice_language` to the settings file, for the small window's menu, and touch nothing else in it.
 pub fn save_voice_language(path: Option<&Path>, language: &str) -> Result<(), String> {
+    save_one(path, "voice_language", language, |settings| Settings { voice_language: Some(language.to_string()), ..settings })
+}
+
+/// Write `voice_start` to the settings file, for the small window's menu, and touch nothing else in it.
+pub fn save_voice_early(path: Option<&Path>, early: bool) -> Result<(), String> {
+    save_one(path, "voice_start", if early { "early" } else { "after" }, |settings| Settings { voice_early: early, ..settings })
+}
+
+/// Write one member that is a text to the settings file and touch nothing else in it ([`with_values`]). The folder
+/// and the file are made when they are missing: a file with this one member, which names no model yet. A file that is
+/// there and cannot be used is not written to. `with`: the settings with the new value.
+fn save_one(path: Option<&Path>, member: &str, value: &str, with: impl Fn(Settings) -> Settings) -> Result<(), String> {
     let path = path.ok_or(words::NO_HOME)?;
     let name = shown(path);
     let (text, before) = match std::fs::read_to_string(path) {
         Ok(text) => {
             let before = parse(&text).map_err(|why| words::left_as_it_is(&name, &why))?;
-            (with_values(&text, &[("voice_language", language)]).ok_or_else(|| words::left_as_it_is(&name, words::NOT_AN_OBJECT))?, Some(before))
+            (with_values(&text, &[(member, value)]).ok_or_else(|| words::left_as_it_is(&name, words::NOT_AN_OBJECT))?, before)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (format!("{{\n  \"voice_language\": {}\n}}\n", Json::from(language).dumps(false)), None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (format!("{{\n  \"{member}\": {}\n}}\n", Json::from(value).dumps(false)), parse("{}")?),
         Err(_) => return Err(words::left_as_it_is(&name, words::NOT_READABLE)),
     };
-    // what is about to be written is read once more: the settings as they were, with this language, or nothing
-    let wanted = before.map(|settings| Settings { voice_language: Some(language.to_string()), ..settings });
-    match (parse(&text), wanted) {
-        (Ok(after), Some(wanted)) if after == wanted => {}
-        (Ok(after), None) if after.voice_language.as_deref() == Some(language) => {}
-        _ => return Err(words::not_written(&name)),
+    // what is about to be written is read once more: the settings as they were, with this value, or nothing
+    if parse(&text) != Ok(with(before)) {
+        return Err(words::not_written(&name));
     }
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder).map_err(|_| words::not_written(&name))?;
@@ -587,6 +605,28 @@ mod tests {
     }
 
     /// The language voice listens for, as the menu writes it: this one member, and nothing else in the file changes.
+    #[test]
+    fn when_voice_begins() {
+        assert!(!parse("{}").unwrap().voice_early && !parse(r#"{"voice_start": "after"}"#).unwrap().voice_early);
+        assert!(parse(r#"{"voice_start": "early"}"#).unwrap().voice_early);
+        assert_eq!(parse(r#"{"voice_start": "now"}"#).unwrap_err(), words::BAD_VOICE_START);
+        // the menu writes this member and leaves the others alone
+        let folder = std::env::temp_dir().join(format!("desksteer-voice-start-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join(FILE);
+        std::fs::write(&file, r#"{"model": "m", "voice_language": "zh-CN"}"#).unwrap();
+        let before = load(Some(&file)).unwrap();
+        for early in [true, false] {
+            assert_eq!(save_voice_early(Some(&file), early), Ok(()));
+            assert_eq!(load(Some(&file)).unwrap(), Settings { voice_early: early, ..before.clone() });
+        }
+        std::fs::write(&file, "[]").unwrap();
+        assert!(save_voice_early(Some(&file), true).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "[]");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     #[test]
     fn saving_the_voice_language() {
         let dir = std::env::temp_dir().join(format!("desksteer-test-settings-voice-{}", std::process::id()));

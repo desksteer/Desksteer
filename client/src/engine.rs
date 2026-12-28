@@ -97,6 +97,8 @@ pub struct Engine {
     pub port: u16,
     pub path: String,
     pub model: String,
+    /// the model the short questions go to ([`crate::short`]), when it is not `model`
+    pub short_model: Option<String>,
     url: String,
     auth: Option<String>,
     extra: Vec<(String, Json)>,
@@ -156,10 +158,17 @@ impl Engine {
             port,
             path,
             model: model.to_string(),
+            short_model: None,
             extra,
             reconnects: 0,
             drops: 0,
         })
+    }
+
+    /// Whether this is the engine that [`Engine::connect`] would make from these.
+    pub fn is_for(&self, endpoint: &str, model: &str, api_key: &str) -> bool {
+        let auth = (!api_key.is_empty()).then(|| format!("Bearer {api_key}"));
+        split_endpoint(endpoint).is_ok_and(|(tls, host, port, path)| url_of(tls, &host, port, &path) == self.url) && self.model == model && self.auth == auth
     }
 
     /// The request body of one turn: the system prompt, then the screenshot (when there is one) and the text.
@@ -179,6 +188,31 @@ impl Engine {
             ("stream_options", Json::obj([("include_usage", Json::Bool(true))])),
             ("temperature", Json::Int(0)),
             ("max_tokens", Json::Int(MAX_TOKENS)),
+        ]);
+        for (k, v) in &self.extra {
+            body.set(k, v.clone());
+        }
+        body.dumps(true).into_bytes()
+    }
+
+    /// The request body of one short question ([`crate::short`]): text only, a reply of one line and of at most
+    /// `max_tokens` tokens, without thinking (a reply that begins with thoughts would end at their first line break).
+    /// It goes to `short_model` when one is set. The members of `DESKSTEER_EXTRA_BODY` are merged in as in
+    /// [`Engine::body`].
+    pub fn body_short(&self, system: &str, text: &str, max_tokens: i64) -> Vec<u8> {
+        let s = Json::from;
+        let content = vec![Json::obj([("type", s("text")), ("text", s(text))])];
+        let messages = [Json::obj([("role", s("system")), ("content", s(system))]), Json::obj([("role", s("user")), ("content", Json::Arr(content))])];
+        let mut body = Json::obj([
+            ("model", s(self.short_model.as_deref().unwrap_or(&self.model))),
+            ("messages", Json::arr(messages)),
+            ("stream", Json::Bool(true)),
+            ("stream_options", Json::obj([("include_usage", Json::Bool(true))])),
+            ("temperature", Json::Int(0)),
+            ("max_tokens", Json::Int(max_tokens)),
+            ("stop", Json::arr([s("\n")])),
+            ("reasoning_effort", s("none")),
+            ("seed", Json::Int(0)),
         ]);
         for (k, v) in &self.extra {
             body.set(k, v.clone());

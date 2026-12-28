@@ -431,6 +431,8 @@ pub fn run_scenario(name: &str) -> Ran {
         inbox: if sc.has("inbox") { Some(&mut inbox) } else { None },
         pace_ms: sc.get("pace_ms").and_then(Json::as_i64).unwrap_or(0) as u64,
         instant: None,
+        ahead: None,
+        short: false,
     };
     let was_held = std::cell::Cell::new(false);
     let stop_when_held = sc.get("stop_when_held").is_some_and(Json::truthy);

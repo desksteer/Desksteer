@@ -1,8 +1,9 @@
 //! Voice (`desksteer::voice`): tables of what is heard, what the window shows and what time it is, with what must
 //! come back. No microphone and no recogniser: the events are written down here.
 
+use desksteer::early::Step;
 use desksteer::panel::{words, AskKind, Input, Kind, Panel};
-use desksteer::voice::{normalise, phrases_for, Audio, Event, Heard, Out, Scene, Unavailable, Voice, ERRORS_MAX, PHRASES, QUESTION_LEAD_MS, RETRY_MS, UTTERANCE_GAP_MS};
+use desksteer::voice::{normalise, phrases_for, Audio, Event, Heard, Out, Scene, Unavailable, Voice, COMMAND_GAP_MS, EARLY_GAP_MS, ERRORS_MAX, PHRASES, QUESTION_LEAD_MS, RETRY_MS, UTTERANCE_GAP_MS};
 
 /// What came back, as a table writes it.
 fn show(out: &Out) -> String {
@@ -16,6 +17,11 @@ fn show(out: &Out) -> String {
         Out::Audio(Audio::Stop) => "off".to_string(),
         Out::Field(text) => format!("field({text})"),
         Out::Send => "send".to_string(),
+        Out::Ready => "ready".to_string(),
+        Out::Early { n, step: Step::Scroll(line) } => format!("early({n}, {line})"),
+        Out::Early { n, step: Step::Switch(app) } => format!("early({n}, switch {app})"),
+        Out::Ahead(Some(text)) => format!("ahead({text})"),
+        Out::Ahead(None) => "ahead()".to_string(),
     }
 }
 
@@ -573,4 +579,194 @@ fn chinese_words_of_command() {
         let outs: &'static str = Box::leak(format!("{answer}, field(), start(3)").into_boxed_str());
         play("zh question", &mut voice, vec![(1000, scene(CLICK), "start(2)", true, "*"), (1000 + LEAD, partial(2, said), Box::leak(format!("field({said})").into_boxed_str()), true, "*"), (1900, last(2, said), outs, true, "*")]);
     }
+}
+
+/// Listening with no task and with `voice_start` set to "early", from time 0: take 1.
+fn eager(name: &str) -> Voice {
+    let mut voice = Voice::new(None);
+    voice.set_early(true);
+    play(name, &mut voice, vec![(0, Event::Unmute, "start(1)", true, words::LISTENING)]);
+    voice
+}
+
+fn early_done(n: u64, ok: bool) -> Event {
+    Event::EarlyDone { n, ok }
+}
+
+const DOWN: &str = "early(1, scroll 500 500 0 600)";
+
+/// Rule 7: a first step that can be taken back is taken while the person is still speaking; the rest waits for a
+/// yes, and the model is asked about the rest only.
+#[test]
+fn a_first_step_while_the_person_speaks() {
+    let mut voice = eager("scroll, then more");
+    play(
+        "scroll, then more",
+        &mut voice,
+        vec![
+            (300, partial(1, "scroll"), "ready, field(scroll)", true, "*"),
+            (500, partial(1, "scroll down"), "field(scroll down)", true, "*"),
+            (700, partial(1, "scroll down and"), "field(scroll down and)", true, "*"),
+            (900, partial(1, "scroll down and then"), "field(scroll down and then), early(1, scroll 500 500 0 600)", true, "*"),
+            (1000, early_done(1, true), "", true, "*"),
+        ],
+    );
+    assert_eq!(voice.shown().hint, "Scrolled down. Go on.");
+    play(
+        "scroll, then more",
+        &mut voice,
+        vec![
+            (1200, partial(1, "Scroll down, and then click Reports"), "field(Scroll down, and then click Reports)", true, "*"),
+            (1500, last(1, "Scroll down, and then click Reports."), "field(click Reports.), ahead(click Reports.), start(2)", true, "*"),
+            (2500, partial(2, "go"), "", true, "*"),
+            (2500 + COMMAND_GAP_MS - 1, Event::Tick, "", true, "*"),
+            (2500 + COMMAND_GAP_MS, Event::Tick, "send, start(3)", true, "*"),
+        ],
+    );
+
+    // two steps, one after the other: the second only when the first is over
+    let mut voice = eager("two steps");
+    play(
+        "two steps",
+        &mut voice,
+        vec![
+            (300, partial(1, "switch to Notes then scroll down then click"), "ready, field(switch to Notes then scroll down then click), early(1, switch Notes)", true, "*"),
+            (400, Event::Tick, "", true, "*"),
+            (800, early_done(1, true), "early(2, scroll 500 500 0 600)", true, "*"),
+            (900, early_done(2, true), "", true, "*"),
+            (1000, last(1, "switch to Notes then scroll down then click Save"), "field(click Save), ahead(click Save), start(2)", true, "*"),
+        ],
+    );
+}
+
+/// Words that are one whole step and nothing else: taken after a pause, and nothing waits for a yes afterwards.
+#[test]
+fn a_whole_utterance_that_is_an_early_step() {
+    let mut voice = eager("alone");
+    play("alone", &mut voice, vec![(500, partial(1, "scroll down"), "ready, field(scroll down)", true, "*")]);
+    assert_eq!(voice.deadline(), Some(500 + EARLY_GAP_MS));
+    play(
+        "alone",
+        &mut voice,
+        vec![
+            (500 + EARLY_GAP_MS - 1, Event::Tick, "", true, "*"),
+            (500 + EARLY_GAP_MS, Event::Tick, DOWN, true, "*"),
+            (1100, early_done(1, true), "", true, "*"),
+            (500 + GAP, Event::Tick, "field(), start(2)", true, "*"),
+        ],
+    );
+    assert_eq!(voice.deadline(), None);
+    // ended by the recogniser before the pause was over, and the step reports back afterwards
+    let mut voice = eager("ended first");
+    play("ended first", &mut voice, vec![(500, last(1, "Scroll down."), "early(1, scroll 500 500 0 600), start(2)", true, "*"), (700, early_done(1, true), "field()", true, "*")]);
+}
+
+/// A step that was not taken: all the words wait for a yes, and no later step is taken from them.
+#[test]
+fn an_early_step_that_was_not_taken() {
+    let said = "switch to Nowhere and scroll down and click Save";
+    let mut voice = eager("no such app");
+    play(
+        "no such app",
+        &mut voice,
+        vec![
+            (300, partial(1, said), Box::leak(format!("ready, field({said}), early(1, switch Nowhere)").into_boxed_str()), true, "*"),
+            (400, early_done(1, false), "", true, "*"),
+            (900, last(1, said), Box::leak(format!("field({said}), ahead({said}), start(2)").into_boxed_str()), true, "*"),
+        ],
+    );
+    // the words were over before the step was
+    let mut voice = eager("late no");
+    play("late no", &mut voice, vec![(300, last(1, "switch to Nowhere"), "early(1, switch Nowhere), start(2)", true, "*"), (900, early_done(1, false), "field(switch to Nowhere), ahead(switch to Nowhere)", true, "*")]);
+    // late, and the person has sent the field meanwhile: nothing is put into it again
+    let mut voice = eager("sent meanwhile");
+    play("sent meanwhile", &mut voice, vec![(300, last(1, "scroll down"), "early(1, scroll 500 500 0 600), start(2)", true, "*"), (400, Event::Taken, "", true, "*"), (900, early_done(1, true), "", true, "*")]);
+    // the microphone went off in the middle: what comes back belongs to nothing, also not to the next words
+    let mut voice = eager("muted");
+    play(
+        "muted",
+        &mut voice,
+        vec![
+            (300, partial(1, "scroll down and"), "ready, field(scroll down and)", true, "*"),
+            (400, partial(1, "scroll down and click"), "field(scroll down and click), early(1, scroll 500 500 0 600)", true, "*"),
+            (500, Event::Mute, "field(), off", false, "*"),
+            (600, Event::Unmute, "start(2)", true, "*"),
+            (700, partial(2, "click Save"), "ready, field(click Save)", true, "*"),
+            (800, early_done(1, true), "", true, "*"),
+            (900, last(2, "click Save"), "field(click Save), ahead(click Save), start(3)", true, "*"),
+        ],
+    );
+}
+
+/// The recogniser changed the words of a step that was taken: all the words it settled on wait, none is lost.
+#[test]
+fn words_that_changed_after_the_step() {
+    let mut voice = eager("changed");
+    play(
+        "changed",
+        &mut voice,
+        vec![
+            (300, partial(1, "scroll down and click"), "ready, field(scroll down and click), early(1, scroll 500 500 0 600)", true, "*"),
+            (400, early_done(1, true), "", true, "*"),
+            (900, last(1, "scroll town and click it"), "field(scroll town and click it), ahead(scroll town and click it), start(2)", true, "*"),
+        ],
+    );
+}
+
+/// What is never early: anything but a scroll and a switch, anything while a task runs or words wait, and anything
+/// at all unless it was chosen.
+#[test]
+fn nothing_else_happens_early() {
+    for said in ["click Save and then scroll down", "delete it and then close the window", "press enter then scroll down", "type hello and then press enter"] {
+        let mut voice = eager(said);
+        let outs: &'static str = Box::leak(format!("ready, field({said})").into_boxed_str());
+        play(said, &mut voice, vec![(300, partial(1, said), outs, true, "*"), (300 + EARLY_GAP_MS, Event::Tick, "", true, "*")]);
+    }
+    // while a task runs, words are for the task
+    let mut voice = Voice::new(None);
+    voice.set_early(true);
+    play(
+        "task",
+        &mut voice,
+        vec![
+            (0, scene(Scene::Working), "", false, ""),
+            (0, Event::Unmute, "start(1)", true, words::LISTENING),
+            (300, partial(1, "scroll down and click"), "field(scroll down and click)", true, "*"),
+            (900, last(1, "scroll down"), "field(scroll down), start(2)", true, "*"),
+        ],
+    );
+    // while words wait, new ones only replace them; and "cancel" drops them and what was asked about them
+    let mut voice = eager("waiting");
+    play(
+        "waiting",
+        &mut voice,
+        vec![
+            (300, last(1, "click Save"), "field(click Save), ahead(click Save), start(2)", true, "*"),
+            (900, partial(2, "scroll down and click"), "", true, "*"),
+            (1500, last(2, "scroll down and click Open"), "field(scroll down and click Open), ahead(scroll down and click Open), start(3)", true, "*"),
+            (2500, last(3, "cancel"), "ahead(), field(), start(4)", true, "*"),
+        ],
+    );
+    // not chosen: the words wait for a yes, all of them, as before
+    let mut voice = listening("not chosen");
+    play(
+        "not chosen",
+        &mut voice,
+        vec![(300, partial(1, "scroll down and click"), "field(scroll down and click)", true, "*"), (900, last(1, "scroll down"), "field(scroll down), start(2)", true, "*"), (1500, partial(2, "go"), "", true, "*")],
+    );
+    assert_eq!(voice.deadline(), Some(1500 + GAP), "go takes its time as before");
+}
+
+/// "stop" does not wait for the whole pause; a sentence that begins with it is a sentence.
+#[test]
+fn stop_counts_sooner() {
+    let mut voice = working("stop");
+    play("stop", &mut voice, vec![(1000, partial(1, "stop"), "field(stop)", true, "*"), (1000 + COMMAND_GAP_MS - 1, Event::Tick, "", true, "*"), (1000 + COMMAND_GAP_MS, Event::Tick, "stop, field(), start(2)", true, "*")]);
+    let mut voice = working("a sentence");
+    play(
+        "a sentence",
+        &mut voice,
+        vec![(1000, partial(1, "stop"), "field(stop)", true, "*"), (1300, partial(1, "stop at the second one"), "field(stop at the second one)", true, "*"), (1300 + COMMAND_GAP_MS, Event::Tick, "", true, "*")],
+    );
+    assert_eq!(voice.deadline(), Some(1300 + GAP));
 }
