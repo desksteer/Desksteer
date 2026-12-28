@@ -75,6 +75,8 @@ const TAG_QUIT: isize = 11;
 /// The languages voice can be told to listen for in the menu: the menu item's tag, its words, the language tag that
 /// goes into the settings file. Any other language is written into the file by hand.
 const VOICE_LANGUAGES: [(isize, &str, &str); 2] = [(12, words::VOICE_ENGLISH, "en-US"), (13, words::VOICE_CHINESE, "zh-CN")];
+/// Whether voice begins while the person is still speaking.
+const TAG_EARLY: isize = 14;
 
 thread_local! {
     /// The app's state. Only the main thread has one.
@@ -141,6 +143,7 @@ define_class!(
                 TAG_QUIT => quit(),
                 TAG_HIDE => with_app(|app| app.intent(Input::Close)),
                 TAG_SETUP => with_app(App::show_setup),
+                TAG_EARLY => with_app(App::choose_early),
                 tag => with_app(|app| {
                     if let Some((_, _, language)) = VOICE_LANGUAGES.iter().find(|(t, _, _)| *t == tag) {
                         app.choose_language(language);
@@ -612,6 +615,7 @@ impl App {
         let mut entries = vec![(words::SPEED, 0)];
         entries.extend(SPEEDS.iter().enumerate().map(|(i, speed)| (speed.label(), i as isize + 1)));
         entries.extend(VOICE_LANGUAGES.iter().map(|(tag, text, _)| (*text, *tag)));
+        entries.push((words::VOICE_EARLY, TAG_EARLY));
         entries.extend([(words::HIDE, TAG_HIDE), (words::SHOW_SETUP, TAG_SETUP), (words::QUIT, TAG_QUIT)]);
         for (i, (text, tag)) in entries.iter().enumerate() {
             menu.addItemWithTitle(&ns(text));
@@ -751,6 +755,7 @@ impl App {
         if std::mem::take(&mut self.taken) {
             queue.push_front((now, Event::Taken));
         }
+        queue.extend(self.session.steps().into_iter().map(|(n, ok)| (now, Event::EarlyDone { n, ok })));
         queue.extend(self.of_view(now));
         queue.push_back((now, Event::Tick));
         let mut settled = false;
@@ -765,6 +770,13 @@ impl App {
                     }
                     Out::Audio(Audio::Stop) => self.ear.stop(),
                     Out::Field(text) => self.field.setStringValue(&ns(&text)),
+                    Out::Ready => self.session.ready(),
+                    Out::Early { n, step } => {
+                        self.session.early(n, step);
+                        // one that could not even be asked for is over at once
+                        queue.extend(self.session.steps().into_iter().map(|(n, ok)| (now, Event::EarlyDone { n, ok })));
+                    }
+                    Out::Ahead(words) => self.session.ahead(words),
                     Out::Send => {
                         // the words that waited in the field, as the person left them: what Return does
                         if let Some(text) = self.take_field() {
@@ -884,12 +896,32 @@ impl App {
         }
     }
 
+    /// "Voice: begin while I speak" was chosen in the menu: on when it was off, and off when it was on.
+    fn choose_early(&mut self) {
+        let early = self.session.settings().as_ref().is_ok_and(|s| s.voice_early);
+        match self.session.set_voice_early(self.session.now(), !early) {
+            Ok(view) => {
+                self.render(view);
+                self.follow_language();
+                self.listen();
+                self.fill_setup();
+                self.schedule();
+            }
+            Err(why) => self.note.setStringValue(&ns(&why)),
+        }
+    }
+
     /// Another language to listen for in the settings: voice begins again with it. The menu shows which one it is.
     fn follow_language(&mut self) {
         let language = self.session.settings().as_ref().ok().and_then(|s| s.voice_language.clone());
         if language != self.language {
             self.ear = audio::Ear::new(language.clone(), self.session.epoch());
             (self.voice, self.voice_on, self.language) = (Voice::new(language.as_deref()), false, language);
+        }
+        let early = self.session.settings().as_ref().is_ok_and(|s| s.voice_early);
+        self.voice.set_early(early);
+        if let Some(item) = self.menu.itemAtIndex(self.menu.indexOfItemWithTag(TAG_EARLY)) {
+            item.setState(if early { NSControlStateValueOn } else { NSControlStateValueOff });
         }
         for (tag, _, tagged) in VOICE_LANGUAGES {
             let index = self.menu.indexOfItemWithTag(tag);

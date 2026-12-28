@@ -11,10 +11,11 @@ use std::time::{Duration, Instant};
 
 use common::{calls, fake_found, fixture, log_file, machine, sse_reply, Endpoint, Keys, Reply, REFUSED};
 use desksteer::driver::{Found, Kind as DriverKind};
+use desksteer::early::Step;
 use desksteer::json::Json;
 use desksteer::keys::{account_of, KeyStore};
 use desksteer::panel::{words, Input, Kind, Mode, Press, Speed, HOLD_MS, REST_MS};
-use desksteer::session::{granted, pick_window, setup_rows, Allowed, Env, Own, Pane, Session, Target, View, POLL_MS};
+use desksteer::session::{granted, pick_window, setup_rows, window_of, Allowed, Env, Own, Pane, Session, Target, View, POLL_MS};
 use desksteer::settings::{self, Shortcut, HOSTED_ENDPOINT, HOSTED_MODEL};
 use desksteer::setup::{self, Choice, Fill, Typed};
 
@@ -932,4 +933,161 @@ fn the_window_between_tasks() {
     // activity while nothing runs holds nothing
     assert_eq!(s.intent(s.now(), Input::Activity).kind, Kind::Idle);
     assert!(!world.log.exists());
+}
+
+/// Poll until the early step with this number has reported back. -> it was taken
+fn step_over(s: &mut Session, n: u64) -> bool {
+    let give_up = Instant::now() + Duration::from_secs(30);
+    loop {
+        s.poll(s.now());
+        if let Some((_, ok)) = s.steps().into_iter().find(|(m, _)| *m == n) {
+            return ok;
+        }
+        assert!(Instant::now() < give_up, "waited in vain for step {n}");
+        assert!(s.deadline().is_some(), "a step that was asked for is polled for");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Wait until the endpoint has had `n` requests, then a moment for the reply to be read.
+fn asked(world: &World, n: usize) {
+    let give_up = Instant::now() + Duration::from_secs(30);
+    while world.endpoint.requests().len() < n {
+        assert!(Instant::now() < give_up, "waited in vain for request {n}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Steps that can be taken back, while the person is still speaking: a scroll in the window in front, and an app
+/// brought to the front. The model is not asked, and the window goes on saying that it is ready.
+#[test]
+fn early_steps() {
+    let world = World::new("early", Vec::new());
+    let mut s = world.session("", "com.apple.calculator");
+    s.ready();
+    s.early(1, Step::Scroll("scroll 500 500 0 600".into()));
+    assert!(step_over(&mut s, 1));
+    assert_eq!(world.acted(), ["scroll"]);
+    let last = calls(&world.log).into_iter().rfind(|c| c.str_at("tool") == Some("scroll")).unwrap();
+    assert_eq!(last.get("args").and_then(|a| a.get("window_id")), Some(&Json::Int(77)));
+
+    s.early(2, Step::Switch("notes".into()));
+    assert!(step_over(&mut s, 2));
+    let last = calls(&world.log).pop().unwrap();
+    assert_eq!((last.str_at("tool"), last.get("args").and_then(|a| a.get("window_id"))), (Some("bring_to_front"), Some(&Json::Int(3))));
+    // no app of that name, one on another desktop, and Desksteer itself
+    for (n, name) in [(3, "Nowhere"), (4, "Elsewhere"), (5, "Desksteer")] {
+        s.early(n, Step::Switch(name.into()));
+        assert!(!step_over(&mut s, n), "{name}");
+    }
+    // a line that is no scroll is never sent from here, whoever made it
+    s.early(6, Step::Scroll("click #af".into()));
+    assert!(!step_over(&mut s, 6));
+    assert_eq!(world.acted(), ["scroll"]);
+    assert_eq!(world.tools().iter().filter(|t| *t == "bring_to_front").count(), 1);
+    assert_eq!((s.view().kind, world.endpoint.requests().len()), (Kind::Idle, 0));
+}
+
+/// The app that is meant: by its name in the window list, or by the last part of its bundle id where the list has the
+/// name in another language; the window nearest the front, and never a part of a name.
+#[test]
+fn the_window_of_an_app_that_was_named() {
+    let window = |pid: i64, id: i64, app: &str, z: i64| {
+        Json::parse(&format!(r#"{{"pid": {pid}, "window_id": {id}, "app_name": "{app}", "layer": 0, "z_index": {z}, "is_on_screen": true, "bounds": {{"x": 0, "y": 0, "width": 400, "height": 300}}}}"#)).unwrap()
+    };
+    let windows = [window(1, 10, "计算器", 3), window(2, 20, "Text Edit", 2), window(2, 21, "Text Edit", 5), window(3, 30, "Notes", 9)];
+    let bundle = |pid: i64| ["", "com.apple.calculator", "com.apple.TextEdit", ""][pid as usize].to_string();
+    let found = |name: &str| window_of(&windows, 3, name, &bundle).and_then(|w| w.get("window_id")).and_then(Json::as_i64);
+    for (name, id) in [("Calculator", Some(10)), ("计算器", Some(10)), ("textedit", Some(21)), ("Text Edit", Some(21)), ("calc", None), ("apple", None), ("Notes", None), ("", None), ("Mail", None)] {
+        assert_eq!(found(name), id, "{name:?}");
+    }
+}
+
+/// An app a task may not work in is not scrolled and not brought to the front either.
+#[test]
+fn no_early_step_where_no_task_may_start() {
+    let world = World::new("early-no", Vec::new());
+    let mut s = world.session("", "org.example.unknown");
+    for (n, step) in [(1, Step::Scroll("scroll 500 500 0 600".into())), (2, Step::Switch("Notes".into()))] {
+        s.early(n, step);
+        assert!(!step_over(&mut s, n));
+    }
+    assert!(world.acted().is_empty() && !world.tools().contains(&"bring_to_front".to_string()));
+}
+
+/// The model is asked while the words wait for a yes. Until the yes nothing reaches the desktop, and after it the
+/// first turn is that reply: no second request for it, and no second read with a picture.
+#[test]
+fn a_reply_asked_for_ahead_is_the_first_turn() {
+    let replies = || vec![sse_reply("click #af\nclick #ah\n", 7), sse_reply("done \"15\"\n", 7)];
+    let world = World::new("ahead", replies());
+    let mut s = world.session("", "com.apple.calculator");
+    let mut drafts = Vec::new();
+    s.ahead(Some("add 7 and 8".into()));
+    asked(&world, 1);
+    std::thread::sleep(Duration::from_millis(300));
+    s.poll(s.now());
+    assert!(world.acted().is_empty() && !world.tools().contains(&"bring_to_front".to_string()), "before the yes the desktop is only read: {:?}", world.tools());
+    assert_eq!(s.view().kind, Kind::Idle);
+
+    s.intent(s.now(), Input::Submit("add 7 and 8".into()));
+    let done = until(&mut s, &mut drafts, "the end of the task", |v| !v.busy);
+    assert_eq!((done.kind, done.note.as_str()), (Kind::Done, "15"));
+    assert_eq!(world.acted(), ["click", "click"]);
+    assert_eq!(world.endpoint.requests().len(), 2, "one for each turn");
+
+    // the request is the one the task would have sent
+    let plain = World::new("not-ahead", replies());
+    let mut s = plain.session("", "com.apple.calculator");
+    s.intent(s.now(), Input::Submit("add 7 and 8".into()));
+    until(&mut s, &mut drafts, "the end of the plain task", |v| !v.busy);
+    assert_eq!(world.prompt(1), plain.prompt(1));
+    let pictures = |w: &World| calls(&w.log).iter().filter(|c| c.str_at("tool") == Some("get_window_state") && c.get("args").is_some_and(|a| a.has("screenshot_format"))).count();
+    assert_eq!(pictures(&world), pictures(&plain));
+}
+
+/// A reply that was asked for ahead is dropped when the person sends other words, drops them, or when the window is
+/// another one or looks different by then: the task begins with a request of its own.
+#[test]
+fn a_reply_asked_for_ahead_that_does_not_fit() {
+    let wrong = || sse_reply("click #ag\n", 7);
+    let rest = || vec![wrong(), sse_reply("click #af\n", 7), sse_reply("done\n", 7)];
+    type Meanwhile = fn(&mut Session);
+    let cases: [(&str, &str, Meanwhile); 3] = [
+        ("other words", "press the 8 button", |_| {}),
+        ("dropped", "press the 7 button", |s| s.ahead(None)),
+        ("a step in between", "press the 7 button", |s| {
+            s.early(1, Step::Scroll("scroll 500 500 0 600".into()));
+            assert!(step_over(s, 1));
+        }),
+    ];
+    for (name, sent, meanwhile) in cases {
+        let world = World::new("ahead-dropped", rest());
+        let mut s = world.session("", "com.apple.calculator");
+        let mut drafts = Vec::new();
+        s.ahead(Some("press the 7 button".into()));
+        asked(&world, 1);
+        std::thread::sleep(Duration::from_millis(300));
+        meanwhile(&mut s);
+        s.intent(s.now(), Input::Submit(sent.into()));
+        until(&mut s, &mut drafts, name, |v| !v.busy);
+        assert_eq!(world.endpoint.requests().len(), 3, "{name}: the task asked for itself");
+        assert_eq!(world.acted().iter().filter(|t| *t == "click").count(), 1, "{name}: nothing of the dropped reply was sent");
+        assert!(world.prompt(2).contains(&format!("Task: {sent}")), "{name}");
+    }
+}
+
+/// A step or a question ahead is nothing while a task runs.
+#[test]
+fn nothing_early_while_a_task_runs() {
+    let world = World::new("early-busy", vec![slow("wait 1\nclick #af\n", 60), sse_reply("done\n", 7)]);
+    let mut s = world.session("", "com.apple.calculator");
+    let mut drafts = Vec::new();
+    s.intent(s.now(), Input::Submit("press the 7 button".into()));
+    s.ready();
+    s.ahead(Some("something else".into()));
+    s.early(4, Step::Scroll("scroll 500 500 0 600".into()));
+    assert_eq!(s.steps(), [(4, false)], "it is over at once");
+    until(&mut s, &mut drafts, "the end of the task", |v| !v.busy);
+    assert_eq!((world.acted(), world.endpoint.requests().len()), (vec!["click".to_string()], 2));
 }

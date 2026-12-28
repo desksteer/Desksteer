@@ -9,7 +9,9 @@
 //!   * text is never sent into a password field: the user is asked to enter it (see `agent_loop`);
 //!   * in a window that has a password field, text is not sent while the client does not know where the cursor is;
 //!   * with `confirm` on, a click on a control whose name says it sends, deletes, pays or publishes waits for the
-//!     user's yes, and so does a key that may press such a control.
+//!     user's yes, and so does a key that may press such a control;
+//!   * in a window that lists files, the key that moves the selected item to the Trash is sent once for one
+//!     selection, and the keys that open an item are not sent after a click on a file (see `agent_loop`).
 //!
 //! A refused command is logged and reported back to the model as feedback; it is never sent.
 //!
@@ -173,11 +175,33 @@ pub struct Policy {
     pub keys_as_text: bool,
     /// ask the user before a click on a control whose name is in the list above, and before a key that may press one
     pub confirm: bool,
+    /// the window lists files: two keys do more there than a model expects ([`Policy::file_key`])
+    pub files: bool,
+}
+
+/// What a key does to the files of a window that lists files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKey {
+    /// cmd+delete: what is selected goes to the Trash, and the app selects the next item by itself
+    Trash,
+    /// cmd+down, cmd+o: what is selected is opened, a file in another app
+    Open,
+}
+
+/// Why a second cmd+delete is not sent when nothing was selected since the first one.
+pub const TRASHED: &str = "this key was sent already, and what is selected now was not chosen by you: if one more item has to go, click it first";
+/// Why cmd+down and cmd+o are not sent after a click on a file.
+pub const OPENS: &str = "this key opens the selected file in another app; to select one more item press shift+down; to open the file, double click it";
+
+/// A name with a file's extension: a dot that is not the first character, then one to eight ASCII letters and digits
+/// with at least one letter ("a.log", "clip.mp4"; not "notes", "v1.2", ".hidden").
+pub fn is_file_name(name: &str) -> bool {
+    name.trim().rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=8).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_alphanumeric()) && ext.bytes().any(|b| b.is_ascii_alphabetic()))
 }
 
 impl Default for Policy {
     fn default() -> Policy {
-        Policy { combos: edit_combos(), read_only: false, nav_buttons: &[], blocked: &[], keys_as_text: false, confirm: false }
+        Policy { combos: edit_combos(), read_only: false, nav_buttons: &[], blocked: &[], keys_as_text: false, confirm: false, files: false }
     }
 }
 
@@ -282,6 +306,22 @@ impl Policy {
         None
     }
 
+    /// What a key press does to the files of a window that lists files (`None`: another key, another window, or a
+    /// key that would be refused).
+    pub fn file_key(&self, c: &Command) -> Option<FileKey> {
+        if !self.files || c.kind != Kind::Press {
+            return None;
+        }
+        match self.key(c.args.first().map_or("", Arg::text)) {
+            Key::Send { key, mods } if mods == ["cmd"] => match key.as_str() {
+                "delete" => Some(FileKey::Trash),
+                "down" | "o" => Some(FileKey::Open),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// "" when typing may be sent.
     pub fn typing(&self) -> String {
         if self.read_only { "read-only: typing is not available here" } else { "" }.to_string()
@@ -381,6 +421,7 @@ pub fn entry(bundle_id: &str) -> Option<Policy> {
         }
         "com.apple.finder" => Policy {
             combos: set(&["cmd+shift+n", "cmd+delete", "cmd+d", "cmd+a", "cmd+c", "cmd+v", "cmd+z", "cmd+down", "cmd+up", "cmd+o", "shift+up", "shift+down"]),
+            files: true,
             ..Policy::default()
         },
         "com.apple.systempreferences" => Policy {

@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::Duration;
 
-use crate::agent_loop::{run_task, Answer, Need};
+use crate::agent_loop::{run_task_with, Answer, Hooks, Need};
 use crate::driver::{hide, is_secure, Driver, Kind, Win};
 use crate::engine::Engine;
 use crate::json::{first_truthy, py_eq, Json};
@@ -40,7 +40,7 @@ use crate::text::strip;
 
 const USAGE: &str = "usage: desksteer windows [--json]
        desksteer run (--app BUNDLE | --window PID:WINDOW_ID) [--open PATH] [--endpoint URL] [--model NAME] [--events]
-                     [--no-confirm] TASK
+                     [--no-confirm] [--title NAME] [--short [--short-model NAME]] TASK
        desksteer doctor";
 
 const HELP: &str = "
@@ -55,6 +55,12 @@ run       run one task on one app window
   --model NAME           overrides DESKSTEER_MODEL
   --events               print one JSON object per step
   --no-confirm           do not ask before a click or a key that sends, deletes, pays or publishes
+  --title NAME           the task ends when the window's title is no longer NAME (may be repeated: any of them),
+                         for example a Finder window that is to stay in one folder
+  --short                ask one short question first: a request that is one action on one listed element is
+                         done from its one-line reply, once the window shows it; a request that names something
+                         the window does not have ends there
+  --short-model NAME     with --short: the model the short questions go to (default: the model of the task)
 
 doctor    print, as JSON, which Driver is used and the shape of what it answers: its permissions, the window in
           front, one read of that window and what changed since. Nothing is sent to any window, and no value of a
@@ -106,6 +112,12 @@ pub struct RunArgs {
     pub model: Option<String>,
     pub events: bool,
     pub no_confirm: bool,
+    /// the titles the window may show; none: any
+    pub titles: Vec<String>,
+    /// one short question before the first request ([`crate::short`])
+    pub short: bool,
+    /// the model the short questions go to, when it is not the model of the task
+    pub short_model: Option<String>,
     pub task: String,
 }
 
@@ -153,6 +165,9 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
             ("run", "--model") => run.model = Some(value()?),
             ("run", "--events") => run.events = true,
             ("run", "--no-confirm") => run.no_confirm = true,
+            ("run", "--title") => run.titles.push(value()?),
+            ("run", "--short") => run.short = true,
+            ("run", "--short-model") => run.short_model = Some(value()?),
             _ => return Err(format!("unknown option {name}")),
         }
     }
@@ -322,6 +337,7 @@ fn run_command(drv: &mut Driver, a: &RunArgs) -> Result<i32, String> {
         }
     };
     let mut eng = Engine::new(a.endpoint.as_deref(), a.model.as_deref(), None)?;
+    eng.short_model = a.short_model.clone().filter(|name| !name.is_empty());
     let (mut win, bundle) = if let Some((pid, wid)) = a.window {
         let mine = drv.windows()?.into_iter().find(|w| py_eq(w.get("pid"), Some(&Json::Int(pid))) && py_eq(w.get("window_id"), Some(&Json::Int(wid))));
         let Some(mine) = mine else {
@@ -353,7 +369,9 @@ fn run_command(drv: &mut Driver, a: &RunArgs) -> Result<i32, String> {
             ("read_only", Json::Bool(policy.read_only)),
         ]),
     );
-    let out = run_task(&mut eng, drv, &mut win, &policy, &a.task, None, &mut emit, &|| STOP.load(Ordering::SeqCst), Some(&mut ask_user))?;
+    let hooks = Hooks { short: a.short, ..Hooks::default() };
+    let titles = (!a.titles.is_empty()).then_some(a.titles.as_slice());
+    let out = run_task_with(&mut eng, drv, &mut win, &policy, &a.task, titles, &mut emit, &|| STOP.load(Ordering::SeqCst), Some(&mut ask_user), hooks)?;
     if !events {
         say(&Json::obj([
             ("stop", Json::from(out.stop)),
@@ -554,6 +572,10 @@ mod tests {
             run(RunArgs { app: Some("a.b".into()), no_confirm: true, task: "task".into(), ..RunArgs::default() })
         );
         assert_eq!(
+            parse(&["run", "--app", "a.b", "--title", "Reports", "--title=Reports — Edited", "task"]),
+            run(RunArgs { app: Some("a.b".into()), titles: vec!["Reports".into(), "Reports — Edited".into()], task: "task".into(), ..RunArgs::default() })
+        );
+        assert_eq!(
             parse(&["run", "--app", "a.b", "--open", "one", "--open", "two", "--", "-5 + 3"]),
             run(RunArgs { app: Some("a.b".into()), open: vec!["one".into(), "two".into()], task: "-5 + 3".into(), ..RunArgs::default() })
         );
@@ -575,6 +597,8 @@ mod tests {
             &["run", "--app", "a.b", "one", "two"],
             &["run", "--app", "a.b", "--json", "task"],
             &["run", "--app"],
+            &["run", "--app", "a.b", "task", "--title"],
+            &["windows", "--title", "x"],
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }

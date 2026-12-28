@@ -498,3 +498,25 @@ Do: write `"limits": "off"` into the settings file and press "Check again".
 Expect: the small window says "Set up" and that the settings file cannot be used: `"limits" is "standard" or
 "relaxed"`; the form says the same in red. No task starts, and no mark is shown. Remove the member and press "Check
 again" to finish.
+
+**38. Beginning while you speak.**
+Do: choose "Voice: begin while I speak" in the small window's menu.
+Expect: the item has a check mark, and the settings file has `"voice_start": "early"` and is otherwise as it was.
+Do: bring a long text in TextEdit to the front, switch voice on and say "scroll down and then select all the text"
+without a pause.
+Expect: the text scrolls while you are still speaking. The line above the field says "Scrolled down. Go on." After
+the sentence only "select all the text" waits in the field. Nothing is selected before you say "go".
+Do: say "go".
+Expect: the task begins with what the model was asked while the words waited. If the first command misses its
+control, or the window is read again although nothing in it changed, report it: the Driver may not take the
+elements of a read that was followed by a question about changes.
+Do: open a window of Calculator behind TextEdit and say "switch to Calculator and then press seven".
+Expect: Calculator comes to the front while you speak; "press seven" waits.
+Do: say "scroll down" and nothing else.
+Expect: it scrolls about half a second after you stop, and nothing waits in the field.
+Do: say "delete everything and then scroll down".
+Expect: nothing happens; the whole sentence waits. Say "cancel": the field is empty and nothing was done.
+Do: while a task runs, say "stop".
+Expect: it stops about half a second after the word.
+Do: choose the menu item again.
+Expect: no check mark, and nothing happens any more before you have said "go" or pressed Return.

@@ -38,12 +38,12 @@ const END: [char; 10] = ['.', '!', '?', ',', '。', '！', '？', '，', ' ', '\
 const QUOTES: [(char, char); 4] = [('"', '"'), ('\u{201c}', '\u{201d}'), ('\u{300c}', '\u{300d}'), ('\'', '\'')];
 
 /// `s` after one of `starts` (upper and lower case are the same), when it begins with one.
-fn after<'a>(s: &'a str, starts: &[&str]) -> Option<&'a str> {
+pub(crate) fn after<'a>(s: &'a str, starts: &[&str]) -> Option<&'a str> {
     starts.iter().find_map(|p| s.get(..p.len()).filter(|head| head.eq_ignore_ascii_case(p)).map(|_| &s[p.len()..]))
 }
 
 /// The request without the polite start and the punctuation at its end.
-fn core(request: &str) -> &str {
+pub(crate) fn core(request: &str) -> &str {
     let mut s = request.trim();
     while let Some(rest) = after(s, &POLITE) {
         s = rest.trim_start();
@@ -56,7 +56,7 @@ fn without<'a>(s: &'a str, words: &[&str]) -> Option<&'a str> {
     words.iter().find_map(|w| s.strip_suffix(w)).map(|rest| rest.trim_end().trim_end_matches('的').trim_end())
 }
 
-fn scroll(s: &str) -> Option<String> {
+pub(crate) fn scroll(s: &str) -> Option<String> {
     let s = s.to_lowercase();
     let (s, by) = match (without(&s, &LITTLE), without(&s, &LOT)) {
         (Some(rest), _) => (rest, SMALL),

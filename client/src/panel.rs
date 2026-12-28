@@ -95,6 +95,7 @@ pub mod words {
     // the small window's menu: the language voice listens for
     pub const VOICE_ENGLISH: &str = "Voice: English";
     pub const VOICE_CHINESE: &str = "Voice: 中文（普通话）";
+    pub const VOICE_EARLY: &str = "Voice: begin while I speak";
     pub const VOICE_ERRORS: &str = "Voice stopped after repeated errors. Press the microphone to try again.";
     pub const VOICE_ASKING: &str = "Waiting for your answer to the system's question.";
     pub const VOICE_NOT_ON_DEVICE: &str = "Voice is off: this Mac cannot recognise this language on the device, and Desksteer never sends audio to a server.";
@@ -197,6 +198,15 @@ pub mod words {
         with_said("The address or the model name is not known to the server.", said)
     }
 
+    /// A step that was taken while the person is still speaking.
+    pub fn done_early(step: &crate::early::Step) -> String {
+        match step {
+            crate::early::Step::Scroll(line) if line.contains(" 0 -") => "Scrolled up. Go on.".to_string(),
+            crate::early::Step::Scroll(_) => "Scrolled down. Go on.".to_string(),
+            crate::early::Step::Switch(app) => format!("Switched to {app}. Go on."),
+        }
+    }
+
     /// What is heard while other words wait in the text field.
     pub fn heard_meanwhile(text: &str) -> String {
         format!("Heard: {text}")
@@ -274,6 +284,7 @@ pub mod words {
     pub const BAD_SPEED: &str = "\"speed\" is \"deliberate\", \"balanced\" or \"fast\"";
     pub const BAD_LIMITS: &str = "\"limits\" is \"standard\" or \"relaxed\"";
     pub const BAD_LANGUAGE: &str = "\"voice_language\" is a language tag like \"en-US\"";
+    pub const BAD_VOICE_START: &str = "\"voice_start\" is \"after\" or \"early\"";
     pub const BAD_SHORTCUT: &str = "\"shortcut\" is a key with Control, Option or Command, like \"control+space\"";
     pub const TWO_KEYS: &str = "name the key file or the environment variable, not both";
     pub const NO_KEY_FILE: &str = "the key file it names cannot be read";

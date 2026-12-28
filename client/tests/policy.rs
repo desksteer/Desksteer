@@ -6,7 +6,7 @@ use desksteer::agent_loop::target;
 use desksteer::driver::Win;
 use desksteer::grammar::{parse, Arg, Command, Kind, Parsed};
 use desksteer::json::Json;
-use desksteer::policy::{edit_combos, for_task, policy_for, says_consequences, Key, Limits, NoEntry, Policy, CONFIRM_PARTS, CONFIRM_WORDS};
+use desksteer::policy::{edit_combos, for_task, is_file_name, policy_for, says_consequences, FileKey, Key, Limits, NoEntry, Policy, CONFIRM_PARTS, CONFIRM_WORDS};
 
 /// A window with a few invented elements; no Driver is involved.
 fn window() -> Win {
@@ -122,6 +122,20 @@ fn keys_per_app() {
     assert_eq!(finder.key("Meta+ArrowDown"), send("down", &["cmd"]));
     assert_eq!(finder.key("Meta+s"), refuse("cmd+s is not available"));
     assert_eq!(finder.key("Meta+Alt+Escape"), refuse("cmd+option+escape is not available"));
+
+    // the keys that do something to files, in the window that lists files only
+    let press = |line: &str| match desksteer::grammar::parse(line) {
+        Some(desksteer::grammar::Parsed::Command(c)) => c,
+        other => panic!("{line}: {other:?}"),
+    };
+    for (line, does) in [("press cmd+backspace", Some(FileKey::Trash)), ("press cmd+delete", Some(FileKey::Trash)), ("press cmd+down", Some(FileKey::Open)), ("press cmd+o", Some(FileKey::Open)), ("press cmd+up", None), ("press shift+down", None), ("press down", None), ("press backspace", None)] {
+        assert_eq!(finder.file_key(&press(line)), does, "{line}");
+        assert_eq!(policy_for("org.example.other").file_key(&press(line)), None, "{line}");
+    }
+    assert!(for_task("com.apple.finder", Limits::Relaxed).unwrap().files, "it is how the app works, not a limit");
+    for (name, file) in [("a.log", true), ("clip.mp4", true), ("my notes.txt ", true), ("notes", false), ("v1.2", false), (".hidden", false), ("a.", false), ("St. Louis trip", false), ("a.verylongext", false), ("", false)] {
+        assert_eq!(is_file_name(name), file, "{name}");
+    }
 
     let settings = policy_for("com.apple.systempreferences");
     assert_eq!(settings.key("ArrowDown"), send("down", &[]));
